@@ -16,6 +16,9 @@ type FetchFunc func(ctx context.Context, first, last int, line func(num int, val
 // ScanOptions control Scan. Zero values take the defaults.
 type ScanOptions struct {
 	First, Last int
+	// Ranges, if set, are read instead of First..Last in chunks: one request each, in the
+	// given order (e.g. the article ranges holding the hits).
+	Ranges [][2]int
 	// Center: chunks are read in order of their distance to it (the article at the date of
 	// the post). 0 = newest first.
 	Center int
@@ -118,15 +121,25 @@ func (c *chunk) covered(finished [][2]int) int {
 func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num int, value []byte) (stop bool)) (ScanStats, error) {
 	opts.defaults()
 	var st ScanStats
-	if opts.First > opts.Last {
+	var chunks []*chunk
+	if opts.Ranges != nil {
+		for _, r := range opts.Ranges {
+			if r[0] <= r[1] {
+				chunks = append(chunks, &chunk{first: r[0], last: r[1], seen: make([]uint64, (r[1]-r[0]+64)/64)})
+			}
+		}
+	} else {
+		for a := opts.First; a <= opts.Last; a += opts.Chunk {
+			b := min(a+opts.Chunk-1, opts.Last)
+			chunks = append(chunks, &chunk{first: a, last: b, seen: make([]uint64, (b-a+64)/64)})
+		}
+	}
+	if len(chunks) == 0 {
 		return st, nil
 	}
-	var chunks []*chunk
-	for a := opts.First; a <= opts.Last; a += opts.Chunk {
-		b := min(a+opts.Chunk-1, opts.Last)
-		chunks = append(chunks, &chunk{first: a, last: b, seen: make([]uint64, (b-a+64)/64)})
-	}
-	if opts.Center == 0 {
+	if opts.Ranges != nil {
+		// keep the given order
+	} else if opts.Center == 0 {
 		sort.Slice(chunks, func(i, j int) bool { return chunks[i].first > chunks[j].first })
 	} else {
 		dist := func(c *chunk) int {

@@ -1,0 +1,123 @@
+package search
+
+import (
+	"context"
+	"sort"
+	"time"
+
+	"github.com/Tensai75/nzbparser"
+
+	"github.com/baunauhau/nzblnk-turbo/internal/match"
+	"github.com/baunauhau/nzblnk-turbo/internal/nzb"
+	"github.com/baunauhau/nzblnk-turbo/internal/pool"
+)
+
+// Request is one search for a header in a range of one group.
+type Request struct {
+	Group, Header string
+	First, Last   int
+	Center        int // article at the date of the post (0 = newest first)
+	Workers       int // requests at the same time (the pool's connections)
+	// StopWhenComplete ends the subject scan once the hits form a complete post.
+	StopWhenComplete bool
+	// Stall: a request that receives nothing for this long is aborted (default 20 s).
+	Stall time.Duration
+	// Progress, if set, is called after every hit (under a lock: keep it short).
+	Progress func(Progress)
+	// tuning for tests
+	scan ScanOptions
+}
+
+// Progress of a running search.
+type Progress struct {
+	Hits, Files, TotalFiles int
+	Complete                bool
+}
+
+// Result of a search.
+type Result struct {
+	NZBs           []*nzbparser.Nzb
+	Hits           int
+	Subjects       ScanStats
+	Overviews      ScanStats
+	SubjectTime    time.Duration
+	OverviewTime   time.Duration
+	OverviewRanges int
+}
+
+// Overview ranges: a new range starts after a gap of more than overviewGap articles or
+// when it would span more than overviewSpan (measured on a large provider: 2,000 is fastest).
+const (
+	overviewGap  = 1000
+	overviewSpan = 2000
+)
+
+// Search reads the subjects of the range, outward from Center, until the post is complete
+// (or the range is read), then the overview lines of the hits, and builds the NZBs.
+func Search(ctx context.Context, p *pool.Pool, req Request) (Result, error) {
+	var res Result
+	if req.Stall <= 0 {
+		req.Stall = 20 * time.Second
+	}
+	m := match.NewMatcher(req.Header)
+	seen := match.NewCompleteness()
+	hits := map[int]struct{}{}
+	o := req.scan
+	o.First, o.Last, o.Center, o.Workers = req.First, req.Last, req.Center, req.Workers
+	t0 := time.Now()
+	st, err := Scan(ctx, o, PoolHeaders(p, req.Group, req.Stall), func(n int, subject []byte) bool {
+		if !m.Match(subject) {
+			return false
+		}
+		hits[n] = struct{}{}
+		seen.Add(string(subject))
+		complete := seen.Complete()
+		if req.Progress != nil {
+			f, tf := seen.Progress()
+			req.Progress(Progress{Hits: len(hits), Files: f, TotalFiles: tf, Complete: complete})
+		}
+		return req.StopWhenComplete && complete
+	})
+	res.Subjects, res.SubjectTime, res.Hits = st, time.Since(t0), len(hits)
+	if err != nil || len(hits) == 0 {
+		return res, err
+	}
+
+	ranges := hitRanges(hits)
+	res.OverviewRanges = len(ranges)
+	b := nzb.NewBuilder(req.Group, req.Header)
+	o = req.scan
+	o.Ranges, o.Workers = ranges, req.Workers
+	t1 := time.Now()
+	res.Overviews, err = Scan(ctx, o, PoolOverview(p, req.Group, req.Stall), func(n int, line []byte) bool {
+		if _, ok := hits[n]; ok {
+			b.Add(string(line))
+		}
+		return false
+	})
+	res.OverviewTime = time.Since(t1)
+	if err != nil {
+		return res, err
+	}
+	res.NZBs = b.NZBs()
+	return res, nil
+}
+
+// hitRanges groups the hit articles into ranges for the overview requests.
+func hitRanges(hits map[int]struct{}) [][2]int {
+	nums := make([]int, 0, len(hits))
+	for n := range hits {
+		nums = append(nums, n)
+	}
+	sort.Ints(nums)
+	var out [][2]int
+	lo, prev := nums[0], nums[0]
+	for _, n := range nums[1:] {
+		if n-prev > overviewGap || n-lo >= overviewSpan {
+			out = append(out, [2]int{lo, prev})
+			lo = n
+		}
+		prev = n
+	}
+	return append(out, [2]int{lo, prev})
+}
