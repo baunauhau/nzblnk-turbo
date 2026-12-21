@@ -1,0 +1,87 @@
+package platform
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+)
+
+// desktopName is this program's desktop entry; the one of nzb-monkey-go (nzblnk.desktop)
+// is left alone, so it can be made the handler again.
+const desktopName = "nzblnk-turbo.desktop"
+
+// xdgMime runs xdg-mime (replaced in tests).
+var xdgMime = func(args ...string) (string, error) {
+	out, err := exec.Command("xdg-mime", args...).Output()
+	return strings.TrimSpace(string(out)), err
+}
+
+func applications() (string, error) {
+	if d := os.Getenv("XDG_DATA_HOME"); d != "" {
+		return filepath.Join(d, "applications"), nil
+	}
+	h, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(h, ".local", "share", "applications"), nil
+}
+
+// Register makes exe the handler of nzblnk links and remembers the earlier one.
+func Register(d Dirs, exe string) (string, error) {
+	apps, err := applications()
+	if err != nil {
+		return "", err
+	}
+	prev, _ := xdgMime("query", "default", "x-scheme-handler/"+Scheme)
+	if prev != desktopName {
+		if err := savePrevious(d, prev); err != nil {
+			return "", err
+		}
+	}
+	entry := fmt.Sprintf(`[Desktop Entry]
+Type=Application
+Name=nzblnk-turbo
+Comment=Find the NZB for an NZBLNK link
+Exec="%s" %%u
+MimeType=x-scheme-handler/%s;
+NoDisplay=true
+Terminal=true
+`, strings.ReplaceAll(exe, `"`, `\"`), Scheme)
+	if err := os.MkdirAll(apps, 0o755); err != nil {
+		return "", err
+	}
+	file := filepath.Join(apps, desktopName)
+	if err := os.WriteFile(file, []byte(entry), 0o644); err != nil {
+		return "", err
+	}
+	if _, err := xdgMime("default", desktopName, "x-scheme-handler/"+Scheme); err != nil {
+		return "", fmt.Errorf("xdg-mime: %w", err)
+	}
+	return fmt.Sprintf("%s (earlier handler: %s)", file, orNone(prev)), nil
+}
+
+// Unregister makes the earlier handler the default again and removes this program's entry.
+func Unregister(d Dirs) (string, error) {
+	prev, err := loadPrevious(d)
+	if err != nil {
+		return "", err
+	}
+	if _, err := xdgMime("default", prev, "x-scheme-handler/"+Scheme); err != nil {
+		return "", fmt.Errorf("xdg-mime: %w", err)
+	}
+	if apps, err := applications(); err == nil {
+		os.Remove(filepath.Join(apps, desktopName))
+	}
+	os.Remove(statePath(d))
+	return prev, nil
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "none"
+	}
+	return s
+}

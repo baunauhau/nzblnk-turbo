@@ -1,0 +1,99 @@
+package config
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+// Text returns c as a commented configuration file.
+func (c Config) Text() string {
+	q := func(s string) string { return `"` + s + `"` } // raw, see parseINI
+	b := func(v bool) string { return strconv.FormatBool(v) }
+	return fmt.Sprintf(`# nzblnk-turbo configuration
+
+[general]
+# Where the NZB goes: folder or sabnzbd
+target = %s
+# Seconds the window stays open after success / after an error
+success_wait = %d
+error_wait = %d
+# Write a debug log for every run (no passwords in it)
+debug = %s
+
+[folder]
+path = %s
+# A sub-folder per category
+category_folder = %s
+# Append {{password}} to the file name (SABnzbd and NZBGet read it from there)
+password_in_name = %s
+
+[sabnzbd]
+host = %s
+port = %d
+ssl = %s
+# Do not verify the TLS certificate (self-signed)
+skip_check = %s
+api_key = %s
+basicauth_username = %s
+basicauth_password = %s
+basepath = %s
+category = %s
+add_paused = %s
+
+[check]
+# An NZB counts as complete with at most this much missing
+max_missing_segments_percent = %s
+max_missing_files = %d
+
+[sources]
+# Tried in this order until a complete NZB is found: nzbindex, binsearch, easynews, directsearch
+order = %s
+
+[easynews]
+username = %s
+password = %s
+
+[directsearch]
+host = %s
+port = %d
+ssl = %s
+username = %s
+password = %s
+connections = %d
+# Searched before and after the date of the link
+hours = %d
+forward_hours = %d
+# Remember article numbers per day and where post names were seen (faster next time)
+date_cache = %s
+header_index = %s
+header_index_max_mb = %d
+`, q(c.General.Target), c.General.SuccessWait, c.General.ErrorWait, b(c.General.Debug),
+		q(c.Folder.Path), b(c.Folder.CategoryFolder), b(c.Folder.PasswordInName),
+		q(c.SABnzbd.Host), c.SABnzbd.Port, b(c.SABnzbd.SSL), b(c.SABnzbd.SkipCheck), q(c.SABnzbd.APIKey),
+		q(c.SABnzbd.BasicAuthUser), q(c.SABnzbd.BasicAuthPass), q(c.SABnzbd.BasePath), q(c.SABnzbd.Category), b(c.SABnzbd.AddPaused),
+		strconv.FormatFloat(c.Check.MaxMissingSegmentsPercent, 'f', -1, 64), c.Check.MaxMissingFiles,
+		q(strings.Join(c.Sources, ", ")),
+		q(c.Easynews.Username), q(c.Easynews.Password),
+		q(c.DirectSearch.Host), c.DirectSearch.Port, b(c.DirectSearch.SSL), q(c.DirectSearch.Username), q(c.DirectSearch.Password),
+		c.DirectSearch.Connections, c.DirectSearch.Hours, c.DirectSearch.ForwardHours,
+		b(c.DirectSearch.DateCache), b(c.DirectSearch.HeaderIndex), c.DirectSearch.HeaderIndexMB)
+}
+
+// Write saves c to path (0600: it holds passwords); an existing file is not overwritten.
+func (c Config) Write(path string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.WriteString(c.Text()); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}

@@ -1,0 +1,58 @@
+package platform
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestRegisterLinux(t *testing.T) {
+	data := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", data)
+	d := Dirs{Config: filepath.Join(t.TempDir(), "cfg")}
+	current := "nzblnk.desktop"
+	xdgMime = func(args ...string) (string, error) {
+		switch args[0] {
+		case "query":
+			return current, nil
+		case "default":
+			current = args[1]
+		}
+		return "", nil
+	}
+	if _, err := Unregister(d); !errors.Is(err, ErrNoPrevious) {
+		t.Fatalf("unregister before register: %v", err)
+	}
+	msg, err := Register(d, `/opt/my dir/nzblnk-turbo`)
+	if err != nil || current != desktopName || !strings.Contains(msg, "nzblnk.desktop") {
+		t.Fatalf("%q %v %s", msg, err, current)
+	}
+	b, _ := os.ReadFile(filepath.Join(data, "applications", desktopName))
+	if !strings.Contains(string(b), `Exec="/opt/my dir/nzblnk-turbo" %u`) || !strings.Contains(string(b), "x-scheme-handler/nzblnk;") {
+		t.Fatalf("%s", b)
+	}
+	// registering again keeps the first earlier handler
+	if _, err := Register(d, "/x"); err != nil {
+		t.Fatal(err)
+	}
+	prev, err := Unregister(d)
+	if err != nil || prev != "nzblnk.desktop" || current != "nzblnk.desktop" {
+		t.Fatalf("%q %v %s", prev, err, current)
+	}
+	if _, err := os.Stat(filepath.Join(data, "applications", desktopName)); !os.IsNotExist(err) {
+		t.Fatal("desktop file left")
+	}
+	xdgMime = func(args ...string) (string, error) { return "", errors.New("no xdg-mime") }
+	if _, err := Register(d, "/x"); err == nil {
+		t.Fatal("xdg-mime error ignored")
+	}
+}
+
+func TestUserDirs(t *testing.T) {
+	d, err := UserDirs()
+	if err != nil || !strings.HasSuffix(d.Config, "nzblnk-turbo") || !strings.HasSuffix(d.Logs, filepath.Join("nzblnk-turbo", "logs")) {
+		t.Fatalf("%+v %v", d, err)
+	}
+}

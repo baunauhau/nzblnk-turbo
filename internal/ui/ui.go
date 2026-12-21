@@ -1,0 +1,173 @@
+package ui
+
+import (
+	"bufio"
+	"fmt"
+	"io"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/term"
+)
+
+// Terminal shows a run on the console.
+type Terminal struct {
+	Out   io.Writer
+	In    io.Reader
+	Color bool // ANSI colours
+	Live  bool // overwrite the progress line (a real terminal)
+	mu    sync.Mutex
+	open  bool // a progress line is shown
+	input *bufio.Reader
+}
+
+// Console returns a Terminal on stdout/stdin; colours and the live line only on a terminal.
+func Console() *Terminal {
+	tty := term.IsTerminal(int(os.Stdout.Fd()))
+	return &Terminal{Out: os.Stdout, In: os.Stdin, Color: tty && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb", Live: tty}
+}
+
+const (
+	reset  = "\x1b[0m"
+	bold   = "\x1b[1m"
+	green  = "\x1b[32m"
+	yellow = "\x1b[33m"
+	red    = "\x1b[31m"
+)
+
+func (t *Terminal) print(color, prefix, format string, a ...any) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.clearLine()
+	msg := fmt.Sprintf(format, a...)
+	if t.Color && color != "" {
+		fmt.Fprintf(t.Out, "%s%s%s%s\n", color, prefix, msg, reset)
+		return
+	}
+	fmt.Fprintf(t.Out, "%s%s\n", prefix, msg)
+}
+
+func (t *Terminal) clearLine() {
+	if t.open {
+		fmt.Fprint(t.Out, "\r\x1b[2K")
+		t.open = false
+	}
+}
+
+func (t *Terminal) Step(format string, a ...any)    { t.print(bold, "", format, a...) }
+func (t *Terminal) Info(format string, a ...any)    { t.print("", "   ", format, a...) }
+func (t *Terminal) Warn(format string, a ...any)    { t.print(yellow, "   ", format, a...) }
+func (t *Terminal) Error(format string, a ...any)   { t.print(red, "", format, a...) }
+func (t *Terminal) Success(format string, a ...any) { t.print(green, "", format, a...) }
+
+// Progress shows a status line that the next one replaces (on a terminal), else a line.
+func (t *Terminal) Progress(msg string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.Live {
+		fmt.Fprintf(t.Out, "   %s\n", msg)
+		return
+	}
+	t.clearLine()
+	fmt.Fprintf(t.Out, "   %s", msg)
+	t.open = true
+}
+
+func (t *Terminal) readLine(timeout time.Duration) (string, bool) {
+	if t.input == nil {
+		t.input = bufio.NewReader(t.In)
+	}
+	ch := make(chan string, 1)
+	go func() {
+		line, err := t.input.ReadString('\n')
+		if err != nil && line == "" {
+			return // no input at all: the timeout answers
+		}
+		ch <- strings.TrimSpace(line)
+	}()
+	if timeout <= 0 {
+		return <-ch, true
+	}
+	select {
+	case s := <-ch:
+		return s, true
+	case <-time.After(timeout):
+		return "", false
+	}
+}
+
+// AskDate asks for the approximate date of a post; ok is false without an answer in time.
+func (t *Terminal) AskDate(timeout time.Duration) (time.Time, bool, bool) {
+	if !t.Live {
+		return time.Time{}, false, false
+	}
+	t.Info("No date in the link. Approximate posting date? (DD.MM.YYYY, YYYY-MM-DD, today, yesterday, 3d, 12h)")
+	t.mu.Lock()
+	fmt.Fprintf(t.Out, "   [Enter or %d s without input = search back from now]: ", int(timeout.Seconds()))
+	t.mu.Unlock()
+	wait := timeout
+	for {
+		s, ok := t.readLine(wait)
+		if !ok {
+			fmt.Fprintln(t.Out)
+			return time.Time{}, false, false
+		}
+		if s == "" {
+			return time.Time{}, false, false
+		}
+		d, exact, err := ParseHint(s, time.Now())
+		if err == nil {
+			return d, exact, true
+		}
+		t.mu.Lock()
+		fmt.Fprintf(t.Out, "   %v - try again (Enter = back from now): ", err)
+		t.mu.Unlock()
+		wait = 0 // no timeout once the user started typing
+	}
+}
+
+var (
+	reISODay    = regexp.MustCompile(`^(\d{4})-(\d{1,2})-(\d{1,2})$`)
+	reGermanDay = regexp.MustCompile(`^(\d{1,2})\.(\d{1,2})\.(\d{4})$`)
+	reRelative  = regexp.MustCompile(`^(\d+(?:\.\d+)?)\s*([dhm])$`)
+)
+
+// ParseHint reads a day (DD.MM.YYYY, YYYY-MM-DD, today/heute, yesterday/gestern: midnight,
+// exact false) or a time back from now (3d, 12h, 90m: exact true).
+func ParseHint(text string, now time.Time) (time.Time, bool, error) {
+	s := strings.ToLower(strings.TrimSpace(text))
+	day := func(y, m, d int) (time.Time, bool, error) {
+		t := time.Date(y, time.Month(m), d, 0, 0, 0, 0, time.Local)
+		if t.Month() != time.Month(m) || t.Day() != d {
+			return time.Time{}, false, fmt.Errorf("no such day %q", text)
+		}
+		if t.After(now) {
+			return time.Time{}, false, fmt.Errorf("%q is in the future", text)
+		}
+		return t, false, nil
+	}
+	atoi := func(s string) int { n, _ := strconv.Atoi(s); return n }
+	switch s {
+	case "today", "heute":
+		return day(now.Year(), int(now.Month()), now.Day())
+	case "yesterday", "gestern":
+		y := now.AddDate(0, 0, -1)
+		return day(y.Year(), int(y.Month()), y.Day())
+	}
+	if m := reISODay.FindStringSubmatch(s); m != nil {
+		return day(atoi(m[1]), atoi(m[2]), atoi(m[3]))
+	}
+	if m := reGermanDay.FindStringSubmatch(s); m != nil {
+		return day(atoi(m[3]), atoi(m[2]), atoi(m[1]))
+	}
+	if m := reRelative.FindStringSubmatch(s); m != nil {
+		v, _ := strconv.ParseFloat(m[1], 64)
+		unit := map[string]time.Duration{"d": 24 * time.Hour, "h": time.Hour, "m": time.Minute}[m[2]]
+		return now.Add(-time.Duration(v * float64(unit))), true, nil
+	}
+	return time.Time{}, false, fmt.Errorf("cannot read %q", text)
+}

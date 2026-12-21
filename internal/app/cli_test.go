@@ -1,0 +1,163 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/baunauhau/nzblnk-turbo/internal/platform"
+	"github.com/baunauhau/nzblnk-turbo/internal/testkit"
+)
+
+type recUI struct{ fakeUI }
+
+func (u *recUI) Error(f string, a ...any)   { u.lines = append(u.lines, "ERROR "+fmt.Sprintf(f, a...)) }
+func (u *recUI) Success(f string, a ...any) { u.lines = append(u.lines, "OK "+fmt.Sprintf(f, a...)) }
+func (u *recUI) text() string               { return strings.Join(u.lines, "\n") }
+
+func testEnv(t *testing.T) (Env, *recUI) {
+	root := t.TempDir()
+	u := &recUI{}
+	return Env{Dirs: platform.Dirs{Config: filepath.Join(root, "cfg"), Cache: filepath.Join(root, "cache"),
+		Logs: filepath.Join(root, "logs")}, UI: u, Version: "test"}, u
+}
+
+func TestMainEndToEnd(t *testing.T) {
+	base := time.Date(2026, 12, 1, 0, 0, 0, 0, time.Local)
+	g := testkit.Group{Name: "alt.binaries.test", First: 1, Last: 50_000, Article: func(n int) testkit.Article {
+		a := testkit.DefaultArticle(n)
+		a.Date = base.Add(time.Duration(n) * 5 * time.Second)
+		if n >= 20_000 && n < 20_006 {
+			f := (n-20_000)/2 + 1
+			a.Subject = fmt.Sprintf(`E2E Post [%d/3] - "e%d.rar" yEnc (%d/2)`, f, f, (n-20_000)%2+1)
+			a.MessageID = fmt.Sprintf("<e%d@testkit>", n)
+		}
+		return a
+	}}
+	s := testkit.Start(t, testkit.Options{User: "srvuser", Pass: "SrvSecret42", Groups: []testkit.Group{g}, MaxConns: 8,
+		Faults: testkit.Faults{Compress4K: true}})
+	host, port, _ := strings.Cut(s.Addr(), ":")
+	env, u := testEnv(t)
+	out := filepath.Join(t.TempDir(), "nzb")
+	cfg := filepath.Join(env.Dirs.Config, "nzblnk-turbo.conf")
+	os.MkdirAll(env.Dirs.Config, 0o700)
+	os.WriteFile(cfg, []byte(fmt.Sprintf(`[general]
+target = folder
+success_wait = 0
+error_wait = 0
+[folder]
+path = "%s"
+[sources]
+order = directsearch
+[directsearch]
+host = %s
+port = %s
+ssl = false
+username = srvuser
+password = SrvSecret42
+connections = 8
+hours = 12
+forward_hours = 12
+`, out, host, port)), 0o600)
+	code := Main(context.Background(), env, []string{"--debug",
+		"nzblnk:?t=E2E%20Title&h=E2E%20Post&p=LinkPass77&g=a.b.test&d=" + fmt.Sprint(base.Add(100_000*time.Second).Unix())})
+	if code != 0 {
+		t.Fatalf("exit %d\n%s", code, u.text())
+	}
+	files, _ := filepath.Glob(filepath.Join(out, "*.nzb"))
+	if len(files) != 1 || filepath.Base(files[0]) != "E2E Title{{LinkPass77}}.nzb" {
+		t.Fatalf("%v\n%s", files, u.text())
+	}
+	b, _ := os.ReadFile(files[0])
+	if strings.Count(string(b), "<segment ") != 6 {
+		t.Fatalf("%s", b)
+	}
+	// the debug log has the run, but no secret
+	logs, _ := filepath.Glob(filepath.Join(env.Dirs.Logs, "*.log"))
+	if len(logs) != 1 {
+		t.Fatalf("logs %v", logs)
+	}
+	lb, _ := os.ReadFile(logs[0])
+	for _, secret := range []string{"SrvSecret42", "srvuser", "LinkPass77"} {
+		if strings.Contains(string(lb), secret) {
+			t.Fatalf("%s in the log", secret)
+		}
+	}
+	if !strings.Contains(string(lb), "delivered") {
+		t.Fatalf("log: %s", lb)
+	}
+	// the same post by -s/-g/-d; nothing for an unknown header
+	if code := Main(context.Background(), env, []string{"-s", "E2E Post", "-g", "a.b.test", "-d", fmt.Sprint(base.Add(100_000 * time.Second).Unix())}); code != 0 {
+		t.Fatalf("exit %d\n%s", code, u.text())
+	}
+	if code := Main(context.Background(), env, []string{"-s", "Missing", "-g", "a.b.test", "-d", "01.12.2026"}); code != 1 {
+		t.Fatalf("exit %d", code)
+	}
+}
+
+func TestMainFirstRunAndImport(t *testing.T) {
+	env, u := testEnv(t)
+	cfg := filepath.Join(env.Dirs.Config, "nzblnk-turbo.conf")
+	if code := Main(context.Background(), env, []string{"nzblnk:?h=x"}); code != 0 || !strings.Contains(u.text(), "configuration was written") {
+		t.Fatalf("%d %s", code, u.text())
+	}
+	// the default configuration names no server yet: a clear error
+	if code := Main(context.Background(), env, []string{"nzblnk:?h=x"}); code != 1 || !strings.Contains(u.text(), "[directsearch] host and port are needed") {
+		t.Fatalf("%d %s", code, u.text())
+	}
+	os.Remove(cfg)
+	old := filepath.Join(t.TempDir(), "nzb-monkey-go.conf")
+	os.WriteFile(old, []byte("[GENERAL]\ntarget = \"SABNZBD\"\n[SABNZBD]\nnzbkey = \"k1234\"\n[SEARCHENGINES]\nnzbindex = 1\nnzbking = 2\n"), 0o600)
+	env.OldConfigs = []string{filepath.Join(t.TempDir(), "none.conf"), old}
+	if code := Main(context.Background(), env, []string{"nzblnk:?h=x"}); code != 0 || !strings.Contains(u.text(), "taking over the settings") ||
+		!strings.Contains(u.text(), "nzbking is not supported") {
+		t.Fatalf("%d %s", code, u.text())
+	}
+	b, _ := os.ReadFile(cfg)
+	if !strings.Contains(string(b), `target = "sabnzbd"`) || !strings.Contains(string(b), `api_key = "k1234"`) {
+		t.Fatalf("%s", b)
+	}
+	// --import-config does not overwrite
+	if code := Main(context.Background(), env, []string{"--import-config", old}); code != 1 {
+		t.Fatalf("overwrote: %d", code)
+	}
+}
+
+func TestMainArgs(t *testing.T) {
+	env, u := testEnv(t)
+	for _, tc := range []struct {
+		args []string
+		code int
+		want string
+	}{
+		{[]string{"--version"}, 0, "nzblnk-turbo test"},
+		{[]string{"--bogus"}, 2, "flag provided but not defined"},
+		{[]string{"--unregister"}, 1, "no earlier nzblnk handler"},
+		{[]string{"--import-config", "/does/not/exist"}, 1, "Import"},
+	} {
+		u.lines = nil
+		if code := Main(context.Background(), env, tc.args); code != tc.code || !strings.Contains(u.text(), tc.want) {
+			t.Errorf("%v: %d %s", tc.args, code, u.text())
+		}
+	}
+	os.MkdirAll(env.Dirs.Config, 0o700)
+	os.WriteFile(filepath.Join(env.Dirs.Config, "nzblnk-turbo.conf"), []byte("[sources]\norder = nzbindex\n"), 0o600)
+	for _, tc := range []struct {
+		args []string
+		code int
+		want string
+	}{
+		{nil, 2, "nzblnk-turbo test - finds"},
+		{[]string{"nzblnk:?t=no-header"}, 1, "missing h="},
+		{[]string{"-s", "x", "-d", "soon"}, 2, "unreadable date"},
+	} {
+		u.lines = nil
+		if code := Main(context.Background(), env, tc.args); code != tc.code || !strings.Contains(u.text(), tc.want) {
+			t.Errorf("%v: %d %s", tc.args, code, u.text())
+		}
+	}
+}

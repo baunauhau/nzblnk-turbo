@@ -1,0 +1,63 @@
+package link
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestParse(t *testing.T) {
+	l, err := Parse("nzblnk:?t=Some%20Title%20%26amp%3B%20more&h=abc123XYZ&p=s3cr%2Bt&g=a.b.test&g=alt.binaries.other,a.b.test;a.b.third&d=05.11.2022")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.Header != "abc123XYZ" || l.Title != "Some Title & more" || l.Password != "s3cr+t" {
+		t.Fatalf("%+v", l)
+	}
+	if fmt.Sprint(l.Groups) != "[alt.binaries.test alt.binaries.other alt.binaries.third]" {
+		t.Fatalf("groups %v", l.Groups)
+	}
+	if want := time.Date(2022, 11, 5, 0, 0, 0, 0, time.Local); !l.Date.Equal(want) || l.Exact || len(l.Warnings) != 0 {
+		t.Fatalf("date %v exact %v %v", l.Date, l.Exact, l.Warnings)
+	}
+	// nzblnk://, a timestamp, no title
+	l, err = Parse("NZBLNK://?h=only&d=1700000000")
+	if err != nil || l.Title != "only" || !l.Exact || l.Date.Unix() != 1700000000 || l.Groups != nil {
+		t.Fatalf("%v %+v", err, l)
+	}
+}
+
+func TestParseErrors(t *testing.T) {
+	if _, err := Parse("nzblnk:?t=x&g=a.b.test"); !errors.Is(err, ErrNoHeader) {
+		t.Fatalf("no header: %v", err)
+	}
+	if _, err := Parse("https://example.com/?h=x"); err == nil {
+		t.Fatal("other scheme accepted")
+	}
+	if _, err := Parse("nzblnk:?h=x&p=%zz"); err == nil {
+		t.Fatal("bad escape accepted")
+	}
+	for _, d := range []string{"31.02.2022", "2022-11-05", "123", "05.11.1899"} {
+		l, err := Parse("nzblnk:?h=x&d=" + d)
+		if err != nil || !l.Date.IsZero() || len(l.Warnings) != 1 {
+			t.Fatalf("%s: %v %+v", d, err, l)
+		}
+	}
+	if l, _ := Parse("nzblnk:?h=x&d=5.1.2023"); l.Date.Day() != 5 || l.Date.Month() != 1 {
+		t.Fatalf("short day: %v", l.Date)
+	}
+}
+
+func TestNoPasswordInLogs(t *testing.T) {
+	l, _ := Parse("nzblnk:?h=x&p=TopSecret99")
+	var buf bytes.Buffer
+	slog.New(slog.NewTextHandler(&buf, nil)).Info("link", "link", l)
+	fmt.Fprint(&buf, l, " ", fmt.Sprintf("%v %s", l, l))
+	if strings.Contains(buf.String(), "TopSecret99") {
+		t.Fatalf("password in log: %s", buf.String())
+	}
+}

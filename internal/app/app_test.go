@@ -1,0 +1,181 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Tensai75/nzbparser"
+
+	"github.com/baunauhau/nzblnk-turbo/internal/engines"
+	"github.com/baunauhau/nzblnk-turbo/internal/link"
+	"github.com/baunauhau/nzblnk-turbo/internal/logging"
+	"github.com/baunauhau/nzblnk-turbo/internal/targets"
+)
+
+// post makes an NZB with files of segs segments each; have files and segments of them exist.
+func post(files, have, segs, haveSegs int) *nzbparser.Nzb {
+	var b strings.Builder
+	b.WriteString(`<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb">`)
+	for f := 1; f <= have; f++ {
+		fmt.Fprintf(&b, `<file poster="p" date="1700000000" subject="Post [%d/%d] - &quot;f%d.rar&quot; yEnc (1/%d)"><groups><group>a.b.t</group></groups><segments>`, f, files, f, segs)
+		for s := 1; s <= haveSegs; s++ {
+			fmt.Fprintf(&b, `<segment bytes="10" number="%d">%d-%d@x</segment>`, s, f, s)
+		}
+		b.WriteString(`</segments></file>`)
+	}
+	b.WriteString(`</nzb>`)
+	n, err := nzbparser.ParseString(b.String())
+	if err != nil {
+		panic(err)
+	}
+	return n
+}
+
+type fakeEngine struct {
+	name  string
+	n     *nzbparser.Nzb
+	err   error
+	calls int
+	q     engines.Query
+}
+
+func (f *fakeEngine) Name() string { return f.name }
+func (f *fakeEngine) Search(_ context.Context, q engines.Query) (*nzbparser.Nzb, error) {
+	f.calls++
+	f.q = q
+	return f.n, f.err
+}
+
+type fakeTarget struct {
+	got  []byte
+	meta targets.Meta
+	err  error
+	loc  string
+}
+
+func (f *fakeTarget) Name() string { return "fake" }
+func (f *fakeTarget) Send(_ context.Context, nzb []byte, m targets.Meta) (string, error) {
+	f.got, f.meta = nzb, m
+	return f.loc, f.err
+}
+
+type fakeUI struct {
+	lines []string
+	date  time.Time
+	asked int
+}
+
+func (u *fakeUI) Step(f string, a ...any) { u.lines = append(u.lines, "STEP "+fmt.Sprintf(f, a...)) }
+func (u *fakeUI) Info(f string, a ...any) { u.lines = append(u.lines, "INFO "+fmt.Sprintf(f, a...)) }
+func (u *fakeUI) Warn(f string, a ...any) { u.lines = append(u.lines, "WARN "+fmt.Sprintf(f, a...)) }
+func (u *fakeUI) Progress(string)         {}
+func (u *fakeUI) AskDate(time.Duration) (time.Time, bool, bool) {
+	u.asked++
+	return u.date, true, !u.date.IsZero()
+}
+
+func newApp(es ...engines.Engine) (*App, *fakeTarget, *fakeUI) {
+	t, u := &fakeTarget{loc: "/x/y.nzb"}, &fakeUI{}
+	return &App{Engines: es, Target: t, UI: u, Log: logging.Discard(), Version: "test",
+		Limits: Limits{MaxMissingFiles: 1, MaxMissingSegmentsPercent: 1}}, t, u
+}
+
+func TestRunFirstComplete(t *testing.T) {
+	a1 := &fakeEngine{name: "A", err: engines.ErrNotFound}
+	a2 := &fakeEngine{name: "B", n: post(3, 3, 2, 2)}
+	a3 := &fakeEngine{name: "C", n: post(3, 3, 2, 2)}
+	a, tg, u := newApp(a1, a2, a3)
+	l, _ := link.Parse("nzblnk:?h=Post&t=My%20Title&p=pw%26x&g=a.b.t&d=01.12.2026")
+	res, err := a.Run(context.Background(), l)
+	if err != nil || res.Engine != "B" || !res.Check.Complete || res.Location != "/x/y.nzb" || a3.calls != 0 {
+		t.Fatalf("%v %+v %v", err, res, u.lines)
+	}
+	s := string(tg.got)
+	if !strings.Contains(s, `<meta type="password">pw&amp;x</meta>`) || !strings.Contains(s, `<meta type="title">My Title</meta>`) ||
+		!strings.Contains(s, "nzblnk-turbo test") || tg.meta.Password != "pw&x" || tg.meta.Title != "My Title" {
+		t.Fatalf("%s %+v", s, tg.meta)
+	}
+	if a2.q.Header != "Post" || len(a2.q.Groups) != 1 || a2.q.Date.IsZero() {
+		t.Fatalf("query %+v", a2.q)
+	}
+}
+
+func TestRunBest(t *testing.T) {
+	// one file missing (acceptable) from A, two missing from B: A is taken, with a warning
+	a, _, u := newApp(&fakeEngine{name: "A", n: post(10, 9, 2, 2)}, &fakeEngine{name: "B", n: post(10, 8, 2, 2)},
+		&fakeEngine{name: "C", err: errors.New("boom")})
+	res, err := a.Run(context.Background(), link.Link{Header: "Post", Title: "t"})
+	if err != nil || res.Engine != "A" || res.Check.Complete || !res.Check.Acceptable {
+		t.Fatalf("%v %+v", err, res)
+	}
+	all := strings.Join(u.lines, "\n")
+	if !strings.Contains(all, "probably incomplete") || !strings.Contains(all, "C: boom") {
+		t.Fatalf("%s", all)
+	}
+	// only NZBs beyond the limits
+	a, tg, _ := newApp(&fakeEngine{name: "A", n: post(10, 5, 2, 2)})
+	if _, err := a.Run(context.Background(), link.Link{Header: "Post", Title: "t"}); !errors.Is(err, ErrIncomplete) || tg.got != nil {
+		t.Fatalf("%v", err)
+	}
+	// nothing at all
+	a, _, _ = newApp(&fakeEngine{name: "A", err: engines.ErrNotFound})
+	if _, err := a.Run(context.Background(), link.Link{Header: "Post"}); !errors.Is(err, ErrNothingFound) {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestRunTarget(t *testing.T) {
+	a, tg, u := newApp(&fakeEngine{name: "A", n: post(1, 1, 1, 1)})
+	tg.err = errors.New("disk full")
+	tg.loc = ""
+	if _, err := a.Run(context.Background(), link.Link{Header: "Post"}); err == nil || !strings.Contains(err.Error(), "disk full") {
+		t.Fatalf("%v", err)
+	}
+	// delivered with a warning
+	tg.err, tg.loc = errors.New("password not in the name"), "/x.nzb"
+	if res, err := a.Run(context.Background(), link.Link{Header: "Post"}); err != nil || res.Location != "/x.nzb" ||
+		!strings.Contains(strings.Join(u.lines, "\n"), "WARN password not in the name") {
+		t.Fatalf("%v %+v", err, res)
+	}
+}
+
+func TestRunAsksDateForDirect(t *testing.T) {
+	d := &engines.Direct{}
+	a, _, u := newApp(&fakeEngine{name: "A", err: engines.ErrNotFound}, d)
+	a.DateTimeout = time.Second
+	u.date = time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	// Direct without groups fails fast with ErrNoGroups; the date was asked once before it
+	if _, err := a.Run(context.Background(), link.Link{Header: "Post"}); !errors.Is(err, ErrNothingFound) || u.asked != 1 {
+		t.Fatalf("%v asked %d", err, u.asked)
+	}
+	u.date = time.Time{}
+	a.Run(context.Background(), link.Link{Header: "Post"})
+	if !strings.Contains(strings.Join(u.lines, "\n"), "No date: searching back from now") {
+		t.Fatalf("%v", u.lines)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := a.Run(ctx, link.Link{Header: "Post"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestLogHasNoPassword(t *testing.T) {
+	var m logging.Masker
+	m.Add("TopSecret77")
+	var buf bytes.Buffer
+	a, _, _ := newApp(&fakeEngine{name: "A", n: post(1, 1, 1, 1)})
+	a.Log = logging.New(&buf, &m)
+	l, _ := link.Parse("nzblnk:?h=Post&p=TopSecret77")
+	if _, err := a.Run(context.Background(), l); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(buf.String(), "TopSecret77") || !strings.Contains(buf.String(), "password=true") {
+		t.Fatalf("%s", buf.String())
+	}
+}

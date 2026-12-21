@@ -1,0 +1,143 @@
+package engines
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/baunauhau/nzblnk-turbo/internal/nntp"
+	"github.com/baunauhau/nzblnk-turbo/internal/pool"
+	"github.com/baunauhau/nzblnk-turbo/internal/testkit"
+)
+
+const testNZB = `<?xml version="1.0" encoding="UTF-8"?>
+<nzb xmlns="http://www.newzbin.com/DTD/2003/nzb">
+ <file poster="p@example.com" date="1700000000" subject="Test Post [1/1] - &quot;a.rar&quot; yEnc (1/1)">
+  <groups><group>alt.binaries.test</group></groups>
+  <segments><segment bytes="100" number="1">a1@example</segment></segments>
+ </file>
+</nzb>`
+
+// fakeWeb serves a search page and an NZB; ua collects the user agents seen.
+func fakeWeb(t *testing.T, search string, ua *[]string) *httptest.Server {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		*ua = append(*ua, r.UserAgent())
+		switch {
+		case strings.Contains(r.URL.Path, "search"):
+			if !strings.Contains(r.URL.RawQuery, "q=Test+Post") {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			fmt.Fprint(w, search)
+		case strings.Contains(r.URL.Path, "download") || r.URL.Path == "/nzb":
+			fmt.Fprint(w, testNZB)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(s.Close)
+	return s
+}
+
+func TestWebEngines(t *testing.T) {
+	for _, tc := range []struct {
+		e      Engine
+		found  string
+		absent string
+	}{
+		{NZBIndex(), `{"data":{"content":[{"id":"abc-1"}]}}`, `{"data":{"content":[]}}`},
+		{NZBIndex(), `{"data":{"content":[{"id":12345}]}}`, `{"data":{"content":[{"id":null}]}}`},
+		{Binsearch(), `<a href="/details/xyz9">x</a>`, `<html>nothing</html>`},
+	} {
+		var ua []string
+		w := tc.e.(*web)
+		w.base = fakeWeb(t, tc.found, &ua).URL
+		n, err := w.Search(context.Background(), Query{Header: "Test Post"})
+		if err != nil || n.Files.Len() != 1 || ua[0] != UserAgent {
+			t.Fatalf("%s: %v %v", w.Name(), err, ua)
+		}
+		w.base = fakeWeb(t, tc.absent, &ua).URL
+		if _, err := w.Search(context.Background(), Query{Header: "Test Post"}); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("%s: want ErrNotFound, got %v", w.Name(), err)
+		}
+	}
+	// a broken search page, a server error, an empty NZB
+	w := NZBIndex().(*web)
+	var ua []string
+	w.base = fakeWeb(t, `not json`, &ua).URL
+	if _, err := w.Search(context.Background(), Query{Header: "Test Post"}); err == nil || errors.Is(err, ErrNotFound) {
+		t.Fatalf("broken JSON: %v", err)
+	}
+	if _, err := w.Search(context.Background(), Query{Header: "other"}); err == nil || !strings.Contains(err.Error(), "400") {
+		t.Fatalf("server error: %v", err)
+	}
+	empty := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "search") {
+			fmt.Fprint(rw, `{"data":{"content":[{"id":"1"}]}}`)
+			return
+		}
+		fmt.Fprint(rw, `<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"></nzb>`)
+	}))
+	defer empty.Close()
+	w.base = empty.URL
+	if _, err := w.Search(context.Background(), Query{Header: "Test Post"}); err == nil {
+		t.Fatal("empty NZB accepted")
+	}
+}
+
+func TestWindow(t *testing.T) {
+	now := time.Date(2026, 12, 21, 15, 0, 0, 0, time.UTC)
+	day := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	from, to, c := Window(Query{Date: day}, 12, 6, 72, now)
+	if !from.Equal(day.Add(-12*time.Hour)) || !to.Equal(day.Add(30*time.Hour)) || !c.Equal(day.Add(12*time.Hour)) {
+		t.Fatalf("day: %v %v %v", from, to, c)
+	}
+	from, to, c = Window(Query{Date: day, Exact: true}, 12, 6, 72, now)
+	if !from.Equal(day.Add(-12*time.Hour)) || !to.Equal(day.Add(6*time.Hour)) || !c.Equal(day) {
+		t.Fatalf("exact: %v %v %v", from, to, c)
+	}
+	from, to, c = Window(Query{}, 12, 6, 72, now)
+	if !from.Equal(now.Add(-72*time.Hour)) || !to.Equal(now) || !c.Equal(now) {
+		t.Fatalf("no date: %v %v %v", from, to, c)
+	}
+}
+
+func TestDirect(t *testing.T) {
+	base := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	g := testkit.Group{Name: "alt.binaries.test", First: 1, Last: 100_000, Article: func(n int) testkit.Article {
+		a := testkit.DefaultArticle(n)
+		a.Date = base.Add(time.Duration(n) * 10 * time.Second)
+		if n >= 50_000 && n < 50_004 {
+			a.Subject = fmt.Sprintf(`Direct Post [%d/2] - "d%d.rar" yEnc (%d/2)`, (n-50_000)/2+1, (n-50_000)/2+1, (n-50_000)%2+1)
+			a.MessageID = fmt.Sprintf("<d%d@testkit>", n)
+		}
+		return a
+	}}
+	s := testkit.Start(t, testkit.Options{Groups: []testkit.Group{g}, MaxConns: 8, Faults: testkit.Faults{Compress4K: true}})
+	p := pool.New(pool.Config{NNTP: nntp.Config{Addr: s.Addr(), Compress: true}, MaxConns: 8})
+	defer p.Close()
+	d := &Direct{Pool: p, Workers: 8, Hours: 24, Forward: 24, NoDate: 72}
+	var msgs []string
+	q := Query{Header: "Direct Post", Groups: []string{g.Name}, Date: base.Add(500_000 * time.Second), Exact: true,
+		Progress: func(m string) { msgs = append(msgs, m) }}
+	n, err := d.Search(context.Background(), q)
+	if err != nil || n.Files.Len() != 2 || n.Segments != 4 || len(msgs) == 0 {
+		t.Fatalf("%v %+v %v", err, n, msgs)
+	}
+	q.Header = "Not There"
+	if _, err := d.Search(context.Background(), q); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("want ErrNotFound, got %v", err)
+	}
+	q.Groups = nil
+	if _, err := d.Search(context.Background(), q); !errors.Is(err, ErrNoGroups) {
+		t.Fatalf("want ErrNoGroups, got %v", err)
+	}
+	if d.Name() == "" {
+		t.Fatal("no name")
+	}
+}

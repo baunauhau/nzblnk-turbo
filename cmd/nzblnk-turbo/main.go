@@ -4,18 +4,24 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"os/signal"
+
+	"github.com/baunauhau/nzblnk-turbo/internal/app"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "--version" {
-		fmt.Println("nzblnk-turbo", version)
-		return
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	env, err := app.DefaultEnv(version)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "nzblnk-turbo:", err)
+		os.Exit(1)
 	}
-	fmt.Fprintln(os.Stderr, "nzblnk-turbo: under construction")
-	os.Exit(2)
+	os.Exit(app.Main(ctx, env, os.Args[1:]))
 }

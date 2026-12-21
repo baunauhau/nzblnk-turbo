@@ -1,0 +1,117 @@
+package engines
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/Tensai75/nzbparser"
+)
+
+// UserAgent is sent to the web engines.
+var UserAgent = "nzblnk-turbo"
+
+const webTimeout = 30 * time.Second
+
+// web is an engine that finds an id on a search page and downloads the NZB for it.
+type web struct {
+	name     string
+	base     string // scheme and host, replaced in tests
+	search   string // path and query, %s = escaped header
+	download string // path, %s = id
+	id       func(body []byte) (string, error)
+	client   *http.Client
+}
+
+func (w *web) Name() string { return w.name }
+
+func (w *web) get(ctx context.Context, u string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", UserAgent)
+	resp, err := w.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 256<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("%s: %s", w.name, resp.Status)
+	}
+	return body, nil
+}
+
+func (w *web) Search(ctx context.Context, q Query) (*nzbparser.Nzb, error) {
+	body, err := w.get(ctx, w.base+fmt.Sprintf(w.search, url.QueryEscape(q.Header)))
+	if err != nil {
+		return nil, fmt.Errorf("%s search: %w", w.name, err)
+	}
+	id, err := w.id(body)
+	if err != nil {
+		return nil, err
+	}
+	body, err = w.get(ctx, w.base+fmt.Sprintf(w.download, id))
+	if err != nil {
+		return nil, fmt.Errorf("%s download: %w", w.name, err)
+	}
+	n, err := nzbparser.ParseString(string(body))
+	if err != nil {
+		return nil, fmt.Errorf("%s: not an NZB: %w", w.name, err)
+	}
+	if n.Files.Len() == 0 {
+		return nil, fmt.Errorf("%s: the NZB is empty", w.name)
+	}
+	return n, nil
+}
+
+// NZBIndex searches nzbindex.com (JSON API, first result).
+func NZBIndex() Engine {
+	return &web{name: "NZBIndex", base: "https://nzbindex.com", search: "/api/search?q=%s",
+		download: "/api/download/%s.nzb", client: &http.Client{Timeout: webTimeout},
+		id: func(body []byte) (string, error) {
+			var r struct {
+				Data struct {
+					Content []struct {
+						ID json.RawMessage `json:"id"`
+					} `json:"content"`
+				} `json:"data"`
+			}
+			if err := json.Unmarshal(body, &r); err != nil {
+				return "", fmt.Errorf("NZBIndex: unexpected answer: %w", err)
+			}
+			if len(r.Data.Content) == 0 || len(r.Data.Content[0].ID) == 0 {
+				return "", ErrNotFound
+			}
+			id := strings.Trim(string(r.Data.Content[0].ID), `"`) // number or string
+			if id == "" || id == "null" {
+				return "", ErrNotFound
+			}
+			return id, nil
+		}}
+}
+
+var reBinsearch = regexp.MustCompile(`href="/details/([^"]+)"`)
+
+// Binsearch searches binsearch.info (HTML, first result).
+func Binsearch() Engine {
+	return &web{name: "Binsearch", base: "https://binsearch.info", search: "/search?q=%s",
+		download: "/nzb?%s=on", client: &http.Client{Timeout: webTimeout},
+		id: func(body []byte) (string, error) {
+			m := reBinsearch.FindSubmatch(body)
+			if m == nil {
+				return "", ErrNotFound
+			}
+			return string(m[1]), nil
+		}}
+}

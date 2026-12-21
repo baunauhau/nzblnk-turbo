@@ -1,0 +1,173 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"html"
+	"log/slog"
+	"time"
+
+	"github.com/Tensai75/nzbparser"
+
+	"github.com/baunauhau/nzblnk-turbo/internal/engines"
+	"github.com/baunauhau/nzblnk-turbo/internal/link"
+	"github.com/baunauhau/nzblnk-turbo/internal/targets"
+)
+
+// UI is what the run shows and asks.
+type UI interface {
+	Step(format string, a ...any) // a new phase ("Searching NZBIndex ...")
+	Info(format string, a ...any)
+	Warn(format string, a ...any)
+	Progress(msg string) // live status of a running search
+	// AskDate asks for the date of a link without one; ok false when nothing was entered in time
+	AskDate(timeout time.Duration) (date time.Time, exact, ok bool)
+}
+
+// Limits decide when an NZB is good enough.
+type Limits struct {
+	MaxMissingFiles           int
+	MaxMissingSegmentsPercent float64
+}
+
+// App runs requests.
+type App struct {
+	Engines []engines.Engine // in order
+	Target  targets.Target
+	Limits  Limits
+	UI      UI
+	Log     *slog.Logger
+	Version string
+	// DateTimeout: how long to wait for a date when the link has none (0 = do not ask)
+	DateTimeout time.Duration
+}
+
+// Result is the outcome of a request.
+type Result struct {
+	Engine   string
+	NZB      *nzbparser.Nzb
+	Check    Check
+	Location string // where the target put it
+}
+
+// Check is the completeness of an NZB.
+type Check struct {
+	Files, TotalFiles       int
+	Segments, TotalSegments int
+	MissingSegmentsPercent  float64
+	Acceptable, Complete    bool
+}
+
+// ErrNothingFound: no source had an NZB; ErrIncomplete: only NZBs beyond the limits.
+var (
+	ErrNothingFound = errors.New("no NZB found")
+	ErrIncomplete   = errors.New("only incomplete NZBs found")
+)
+
+// Evaluate checks an NZB against the limits.
+func (l Limits) Evaluate(n *nzbparser.Nzb) Check {
+	c := Check{Files: n.Files.Len(), TotalFiles: max(n.TotalFiles, n.Files.Len()),
+		Segments: n.Segments, TotalSegments: max(n.TotalSegments, n.Segments)}
+	if c.TotalSegments > 0 {
+		c.MissingSegmentsPercent = float64(c.TotalSegments-c.Segments) * 100 / float64(c.TotalSegments)
+	}
+	c.Complete = c.Files == c.TotalFiles && c.Segments == c.TotalSegments
+	c.Acceptable = c.TotalFiles-c.Files <= l.MaxMissingFiles && c.MissingSegmentsPercent <= l.MaxMissingSegmentsPercent
+	return c
+}
+
+// better: acceptable beats not acceptable, then fewer missing segments, then more files.
+func better(a, b Check) bool {
+	if a.Acceptable != b.Acceptable {
+		return a.Acceptable
+	}
+	if a.MissingSegmentsPercent != b.MissingSegmentsPercent {
+		return a.MissingSegmentsPercent < b.MissingSegmentsPercent
+	}
+	return a.Files > b.Files
+}
+
+// Run handles one link: the sources in order until a complete NZB, then the best one goes
+// to the target.
+func (a *App) Run(ctx context.Context, l link.Link) (Result, error) {
+	log := a.Log
+	log.Info("request", "link", l)
+	for _, w := range l.Warnings {
+		a.UI.Warn("%s", w)
+	}
+	q := engines.Query{Header: l.Header, Groups: l.Groups, Date: l.Date, Exact: l.Exact, Progress: a.UI.Progress}
+	asked := false
+	var best *Result
+	for _, e := range a.Engines {
+		if ctx.Err() != nil {
+			return Result{}, ctx.Err()
+		}
+		if _, direct := e.(*engines.Direct); direct && q.Date.IsZero() && a.DateTimeout > 0 && !asked {
+			asked = true
+			if d, exact, ok := a.UI.AskDate(a.DateTimeout); ok {
+				q.Date, q.Exact = d, exact
+				log.Info("date entered", "date", d, "exact", exact)
+			} else {
+				a.UI.Warn("No date: searching back from now")
+			}
+		}
+		a.UI.Step("Searching %s ...", e.Name())
+		t0 := time.Now()
+		n, err := e.Search(ctx, q)
+		log.Info("engine done", "engine", e.Name(), "took", time.Since(t0).Round(time.Millisecond), "err", err)
+		if err != nil {
+			if errors.Is(err, engines.ErrNotFound) {
+				a.UI.Info("%s: nothing found", e.Name())
+			} else {
+				a.UI.Warn("%s: %v", e.Name(), err)
+			}
+			if ctx.Err() != nil {
+				return Result{}, ctx.Err()
+			}
+			continue
+		}
+		c := a.Limits.Evaluate(n)
+		a.UI.Info("%s: %d/%d files, %d/%d segments (%.2f %% missing)", e.Name(), c.Files, c.TotalFiles,
+			c.Segments, c.TotalSegments, c.MissingSegmentsPercent)
+		if best == nil || better(c, best.Check) {
+			best = &Result{Engine: e.Name(), NZB: n, Check: c}
+		}
+		if c.Complete {
+			break
+		}
+	}
+	if best == nil {
+		return Result{}, ErrNothingFound
+	}
+	if !best.Check.Acceptable {
+		return *best, fmt.Errorf("%w: best from %s with %d/%d files", ErrIncomplete, best.Engine, best.Check.Files, best.Check.TotalFiles)
+	}
+	if !best.Check.Complete {
+		a.UI.Warn("The NZB is probably incomplete")
+	}
+	n := best.NZB
+	n.Comment = fmt.Sprintf("Found by %s with nzblnk-turbo %s", best.Engine, a.Version)
+	if n.Meta == nil {
+		n.Meta = map[string]string{}
+	}
+	n.Meta["title"] = html.EscapeString(l.Title)
+	if l.Password != "" {
+		n.Meta["password"] = html.EscapeString(l.Password)
+	}
+	text, err := nzbparser.WriteString(n)
+	if err != nil {
+		return *best, fmt.Errorf("writing the NZB: %w", err)
+	}
+	a.UI.Step("Sending to %s ...", a.Target.Name())
+	loc, err := a.Target.Send(ctx, []byte(text), targets.Meta{Title: l.Title, Password: l.Password})
+	best.Location = loc
+	if err != nil && loc == "" {
+		return *best, fmt.Errorf("%s: %w", a.Target.Name(), err)
+	}
+	if err != nil {
+		a.UI.Warn("%v", err)
+	}
+	log.Info("delivered", "target", a.Target.Name(), "engine", best.Engine)
+	return *best, nil
+}

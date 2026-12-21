@@ -1,0 +1,63 @@
+package logging
+
+import (
+	"bytes"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestMask(t *testing.T) {
+	var m Masker
+	m.Add("pa ss+w/rd", "ab", "user1", `q"uo\te`)
+	var buf bytes.Buffer
+	log := New(&buf, &m).With("conn", "user1@host")
+	log.Info("login user1", "pw", "pa ss+w/rd", "url", "https://x/?p=pa+ss%2Bw%2Frd&q=1", "path", "/a/pa%20ss+w%2Frd",
+		"quoted", `q"uo\te`, "err", fmt.Errorf("failed for user1"), slog.Group("g", "k", "user1"), "n", 5)
+	out := buf.String()
+	for _, s := range []string{"pa ss", "user1", "pa+ss", "%2Bw", "pa%20ss", `uo\`, `uo\\`} {
+		if strings.Contains(out, s) {
+			t.Fatalf("%q in %s", s, out)
+		}
+	}
+	if !strings.Contains(out, "***") {
+		t.Fatalf("nothing masked: %s", out)
+	}
+	if (&Masker{}).Mask("x") != "x" {
+		t.Fatal("empty masker changed text")
+	}
+	Discard().Info("nothing")
+}
+
+func TestFile(t *testing.T) {
+	dir := t.TempDir()
+	for i := range Keep + 3 {
+		os.WriteFile(filepath.Join(dir, fmt.Sprintf("run-20200101-0000%02d-1.log", i)), nil, 0o600)
+	}
+	var m Masker
+	m.Add("secret9")
+	log, p, closeFn, err := File(dir, &m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log.Debug("value secret9")
+	if err := closeFn(); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(p)
+	if !strings.Contains(string(b), "value ***") {
+		t.Fatalf("%s", b)
+	}
+	if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v", fi.Mode())
+	}
+	if logs, _ := filepath.Glob(filepath.Join(dir, "run-*.log")); len(logs) != Keep {
+		t.Fatalf("%d logs kept", len(logs))
+	}
+	if _, _, _, err := File(filepath.Join(p, "sub"), &m); err == nil {
+		t.Fatal("folder below a file accepted")
+	}
+}
