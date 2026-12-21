@@ -10,13 +10,13 @@ const classes = `Software\Classes\` + Scheme
 
 // Register makes exe the handler of nzblnk links (current user) and remembers the earlier
 // open command.
-func Register(d Dirs, exe string) (string, error) {
+func Register(d Dirs, exe string, args ...string) (string, error) {
 	prev := ""
 	if k, err := registry.OpenKey(registry.CURRENT_USER, classes+`\shell\open\command`, registry.QUERY_VALUE); err == nil {
 		prev, _, _ = k.GetStringValue("")
 		k.Close()
 	}
-	cmd := fmt.Sprintf(`"%s" "%%1"`, exe)
+	cmd := fmt.Sprintf(`"%s"%s "%%1"`, exe, argList(args))
 	if prev != cmd {
 		if err := savePrevious(d, prev); err != nil {
 			return "", err

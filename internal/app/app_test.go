@@ -37,17 +37,24 @@ func post(files, have, segs, haveSegs int) *nzbparser.Nzb {
 }
 
 type fakeEngine struct {
-	name  string
-	n     *nzbparser.Nzb
-	err   error
-	calls int
-	q     engines.Query
+	name     string
+	n        *nzbparser.Nzb
+	err      error
+	calls    int
+	q        engines.Query
+	windowed bool
+	wide     *nzbparser.Nzb // returned when the window is widened
 }
+
+func (f *fakeEngine) TimeWindow() bool { return f.windowed }
 
 func (f *fakeEngine) Name() string { return f.name }
 func (f *fakeEngine) Search(_ context.Context, q engines.Query) (*nzbparser.Nzb, error) {
 	f.calls++
 	f.q = q
+	if q.Widen > 1 && f.wide != nil {
+		return f.wide, nil
+	}
 	return f.n, f.err
 }
 
@@ -65,9 +72,17 @@ func (f *fakeTarget) Send(_ context.Context, nzb []byte, m targets.Meta) (string
 }
 
 type fakeUI struct {
-	lines []string
-	date  time.Time
-	asked int
+	lines     []string
+	date      time.Time
+	asked     int
+	yes       bool // answer to Confirm
+	confirmed int
+}
+
+func (u *fakeUI) Confirm(q string, _ time.Duration) bool {
+	u.confirmed++
+	u.lines = append(u.lines, "ASK "+q)
+	return u.yes
 }
 
 func (u *fakeUI) Step(f string, a ...any) { u.lines = append(u.lines, "STEP "+fmt.Sprintf(f, a...)) }
@@ -177,5 +192,91 @@ func TestLogHasNoPassword(t *testing.T) {
 	}
 	if strings.Contains(buf.String(), "TopSecret77") || !strings.Contains(buf.String(), "password=true") {
 		t.Fatalf("%s", buf.String())
+	}
+}
+
+func TestRunWiden(t *testing.T) {
+	// nothing in the window, complete in the wider one: asked once, searched twice
+	d := &fakeEngine{name: "D", err: engines.ErrNotFound, windowed: true, wide: post(2, 2, 2, 2)}
+	a, _, u := newApp(&fakeEngine{name: "W", err: engines.ErrNotFound}, d)
+	a.WidenTimeout, u.yes = time.Second, true
+	l, _ := link.Parse("nzblnk:?h=Post&g=a.b.t&d=01.12.2026")
+	res, err := a.Run(context.Background(), l)
+	if err != nil || !res.Check.Complete || d.calls != 2 || u.confirmed != 1 || d.q.Widen != 2 {
+		t.Fatalf("%v %+v calls %d asked %d %v", err, res.Check, d.calls, u.confirmed, u.lines)
+	}
+
+	// still nothing: only once, then the user has to check the link
+	d = &fakeEngine{name: "D", err: engines.ErrNotFound, windowed: true}
+	a, _, u = newApp(d)
+	a.WidenTimeout, u.yes = time.Second, true
+	if _, err := a.Run(context.Background(), l); !errors.Is(err, ErrNothingFound) || d.calls != 2 || u.confirmed != 1 {
+		t.Fatalf("%v calls %d asked %d", err, d.calls, u.confirmed)
+	}
+
+	// an incomplete post: the wider window is offered, the better result is kept
+	d = &fakeEngine{name: "D", n: post(4, 2, 2, 2), windowed: true, wide: post(4, 4, 2, 2)}
+	a, _, u = newApp(d)
+	a.WidenTimeout, u.yes = time.Second, true
+	if res, err := a.Run(context.Background(), l); err != nil || !res.Check.Complete || d.calls != 2 {
+		t.Fatalf("%v %+v", err, res.Check)
+	}
+
+	// declined: one search
+	d = &fakeEngine{name: "D", err: engines.ErrNotFound, windowed: true, wide: post(2, 2, 2, 2)}
+	a, _, u = newApp(d)
+	a.WidenTimeout = time.Second
+	if _, err := a.Run(context.Background(), l); !errors.Is(err, ErrNothingFound) || d.calls != 1 || u.confirmed != 1 {
+		t.Fatalf("%v calls %d", err, d.calls)
+	}
+
+	// not offered: complete elsewhere, an engine without a window, an error, or switched off
+	for name, es := range map[string][]*fakeEngine{
+		"complete": {{name: "D", err: engines.ErrNotFound, windowed: true}, {name: "W", n: post(2, 2, 2, 2)}},
+		"web":      {{name: "W", err: engines.ErrNotFound}},
+		"error":    {{name: "D", err: errors.New("no groups"), windowed: true}},
+	} {
+		var list []engines.Engine
+		for _, e := range es {
+			list = append(list, e)
+		}
+		a, _, u = newApp(list...)
+		a.WidenTimeout, u.yes = time.Second, true
+		a.Run(context.Background(), l)
+		if u.confirmed != 0 {
+			t.Errorf("%s: asked %v", name, u.lines)
+		}
+	}
+	d = &fakeEngine{name: "D", err: engines.ErrNotFound, windowed: true}
+	a, _, u = newApp(d)
+	u.yes = true
+	if a.Run(context.Background(), l); u.confirmed != 0 || d.calls != 1 {
+		t.Fatalf("offered without WidenTimeout")
+	}
+}
+
+func TestRunAsksDateForWindowedOnly(t *testing.T) {
+	w := &fakeEngine{name: "W", err: engines.ErrNotFound}
+	d := &fakeEngine{name: "D", err: engines.ErrNotFound, windowed: true}
+	a, _, u := newApp(w, d)
+	a.DateTimeout = time.Second
+	u.date = time.Date(2026, 12, 1, 0, 0, 0, 0, time.Local)
+	l, _ := link.Parse("nzblnk:?h=Post&g=a.b.t")
+	a.Run(context.Background(), l)
+	if u.asked != 1 || !w.q.Date.IsZero() || !d.q.Date.Equal(u.date) {
+		t.Fatalf("asked %d, web %v, direct %v", u.asked, w.q.Date, d.q.Date)
+	}
+}
+
+func TestRerun(t *testing.T) {
+	l, _ := link.Parse("nzblnk:?h=It's%20a%20Post&t=T&p=secret&g=a.b.one,a.b.two&d=01.12.2026")
+	got := Rerun(l)
+	want := `nzblnk-turbo -s 'It'\''s a Post' -g alt.binaries.one -g alt.binaries.two -d 01.12.2026 -t T`
+	if got != want {
+		t.Fatalf("%s\n%s", got, want)
+	}
+	l, _ = link.Parse("nzblnk:?h=abc&g=a.b.x&d=1764547200")
+	if got := Rerun(l); got != "nzblnk-turbo -s abc -g alt.binaries.x -d 1764547200" {
+		t.Fatal(got)
 	}
 }

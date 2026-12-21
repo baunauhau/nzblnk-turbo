@@ -79,3 +79,26 @@ func TestAskDate(t *testing.T) {
 		t.Fatal("asked without a terminal")
 	}
 }
+
+func TestConfirm(t *testing.T) {
+	var out bytes.Buffer
+	for in, want := range map[string]bool{"\n": true, "y\n": true, "ja\n": true, "n\n": false, "Nein\n": false, "no\n": false} {
+		u := &Terminal{Out: &out, In: strings.NewReader(in), Live: true}
+		if got := u.Confirm("Wider?", time.Second); got != want {
+			t.Errorf("%q: %v", in, got)
+		}
+	}
+	r, w := io.Pipe() // no answer: yes after the timeout
+	defer w.Close()
+	u := &Terminal{Out: &out, In: r, Live: true}
+	t0 := time.Now()
+	if !u.Confirm("Wider?", 50*time.Millisecond) || time.Since(t0) > time.Second {
+		t.Fatal("timeout")
+	}
+	if !(&Terminal{Out: &out}).Confirm("Wider?", time.Second) {
+		t.Fatal("no terminal: yes")
+	}
+	if !strings.Contains(out.String(), "[Y/n, Enter or 1 s = yes]") {
+		t.Fatalf("%q", out.String())
+	}
+}

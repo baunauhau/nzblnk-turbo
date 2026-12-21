@@ -29,6 +29,9 @@ var ErrNoGroups = errors.New("the link names no groups")
 
 func (d *Direct) Name() string { return "Direct search" }
 
+// TimeWindow: the direct search reads a time window around the date of the post.
+func (d *Direct) TimeWindow() bool { return true }
+
 // Search returns the first complete post, else the largest one found.
 func (d *Direct) Search(ctx context.Context, q Query) (*nzbparser.Nzb, error) {
 	if len(q.Groups) == 0 {
@@ -38,10 +41,11 @@ func (d *Direct) Search(ctx context.Context, q Query) (*nzbparser.Nzb, error) {
 	if d.Now != nil {
 		now = d.Now()
 	}
-	from, to, center := Window(q, d.Hours, d.Forward, d.NoDate, now)
+	w := max(q.Widen, 1)
+	from, to, center := Window(q, d.Hours*w, d.Forward*w, d.NoDate*w, now)
 	res, err := search.Find(ctx, d.Pool, search.FindRequest{Header: q.Header, Groups: q.Groups,
 		From: from, To: to, Center: center, Workers: d.Workers, StopWhenComplete: true, Probing: true,
-		Dates: d.Dates, Index: d.Index, Log: q.Progress})
+		Dates: d.Dates, Index: d.Index, Log: q.Progress, Detail: q.Detail})
 	var best *nzbparser.Nzb
 	for _, n := range res.NZBs {
 		if nzb.Complete(n) {

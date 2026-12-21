@@ -34,8 +34,11 @@ func TestRegisterLinux(t *testing.T) {
 		t.Fatalf("%s", b)
 	}
 	// registering again keeps the first earlier handler
-	if _, err := Register(d, "/x"); err != nil {
+	if _, err := Register(d, "/x", "--debug"); err != nil {
 		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(data, "applications", desktopName)); !strings.Contains(string(b), `Exec="/x" --debug %u`) {
+		t.Fatalf("%s", b)
 	}
 	prev, err := Unregister(d)
 	if err != nil || prev != "nzblnk.desktop" || current != "nzblnk.desktop" {

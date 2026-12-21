@@ -21,8 +21,19 @@ type Query struct {
 	// Date of the post: a whole day (Exact false) or an exact time; zero = unknown
 	Date  time.Time
 	Exact bool
+	// Widen multiplies the time window of engines that search one (0 or 1 = as configured)
+	Widen int
 	// Progress, if set, gets short status messages
 	Progress func(string)
+	// Detail, if set, gets details for the debug log
+	Detail func(string)
+}
+
+// Windowed is an engine that searches a time window around the date of the post: it wants
+// a date and can search a wider window (Query.Widen).
+type Windowed interface {
+	Engine
+	TimeWindow() bool
 }
 
 // ErrNotFound: the engine has no NZB for the header.

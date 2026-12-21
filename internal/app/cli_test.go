@@ -87,6 +87,11 @@ forward_hours = 12
 			t.Fatalf("%s in the log", secret)
 		}
 	}
+	for _, want := range []string{"delivered", "rerun", "-s 'E2E Post' -g alt.binaries.test -d ", "ui step", "detail", "os=", "subjects"} {
+		if !strings.Contains(string(lb), want) {
+			t.Fatalf("%q missing in the log: %s", want, lb)
+		}
+	}
 	if !strings.Contains(string(lb), "delivered") {
 		t.Fatalf("log: %s", lb)
 	}
@@ -96,6 +101,9 @@ forward_hours = 12
 	}
 	if code := Main(context.Background(), env, []string{"-s", "Missing", "-g", "a.b.test", "-d", "01.12.2026"}); code != 1 {
 		t.Fatalf("exit %d", code)
+	}
+	if !strings.Contains(u.text(), "run again with --debug") {
+		t.Fatalf("no hint how to report:\n%s", u.text())
 	}
 }
 

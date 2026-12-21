@@ -16,8 +16,7 @@ type Config struct {
 	Folder       Folder
 	SABnzbd      SABnzbd
 	Check        Check
-	Sources      []string // in this order: nzbindex, binsearch, easynews, directsearch
-	Easynews     Easynews
+	Sources      []string // in this order: nzbindex, binsearch, directsearch
 	DirectSearch DirectSearch
 }
 
@@ -56,11 +55,6 @@ type Check struct {
 	MaxMissingFiles           int
 }
 
-// Easynews is the optional Easynews source.
-type Easynews struct {
-	Username, Password string
-}
-
 // DirectSearch is the Usenet server for the direct search.
 type DirectSearch struct {
 	Host          string
@@ -77,7 +71,7 @@ type DirectSearch struct {
 }
 
 // Sources known to this version.
-var Sources = []string{"nzbindex", "binsearch", "easynews", "directsearch"}
+var Sources = []string{"nzbindex", "binsearch", "directsearch"}
 
 // Default returns the configuration used for keys a file does not set.
 func Default() Config {
@@ -151,8 +145,6 @@ func Load(path string) (Config, error) {
 	if v, ok := in["sources"]["order"]; ok {
 		c.Sources = splitList(v)
 	}
-	r.str("easynews", "username", &c.Easynews.Username)
-	r.str("easynews", "password", &c.Easynews.Password)
 	d := &c.DirectSearch
 	r.str("directsearch", "host", &d.Host)
 	r.int("directsearch", "port", &d.Port)
@@ -219,9 +211,6 @@ func (c Config) Validate() error {
 		}
 		seen[s] = true
 	}
-	if seen["easynews"] && (c.Easynews.Username == "" || c.Easynews.Password == "") {
-		bad("[easynews] username and password are needed for the easynews source")
-	}
 	if seen["directsearch"] {
 		d := c.DirectSearch
 		if d.Host == "" || d.Port <= 0 || d.Port > 65535 {
@@ -252,8 +241,8 @@ func contains(list []string, s string) bool {
 // Secrets returns the values a log must never contain.
 func (c Config) Secrets() []string {
 	var out []string
-	for _, s := range []string{c.DirectSearch.Username, c.DirectSearch.Password, c.Easynews.Username,
-		c.Easynews.Password, c.SABnzbd.APIKey, c.SABnzbd.BasicAuthUser, c.SABnzbd.BasicAuthPass} {
+	for _, s := range []string{c.DirectSearch.Username, c.DirectSearch.Password,
+		c.SABnzbd.APIKey, c.SABnzbd.BasicAuthUser, c.SABnzbd.BasicAuthPass} {
 		if len(s) >= 3 { // shorter values would mask ordinary text
 			out = append(out, s)
 		}

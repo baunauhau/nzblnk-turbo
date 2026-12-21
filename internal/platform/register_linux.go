@@ -29,8 +29,9 @@ func applications() (string, error) {
 	return filepath.Join(h, ".local", "share", "applications"), nil
 }
 
-// Register makes exe the handler of nzblnk links and remembers the earlier one.
-func Register(d Dirs, exe string) (string, error) {
+// Register makes exe (with args before the link) the handler of nzblnk links and remembers
+// the earlier one.
+func Register(d Dirs, exe string, args ...string) (string, error) {
 	apps, err := applications()
 	if err != nil {
 		return "", err
@@ -45,11 +46,11 @@ func Register(d Dirs, exe string) (string, error) {
 Type=Application
 Name=nzblnk-turbo
 Comment=Find the NZB for an NZBLNK link
-Exec="%s" %%u
+Exec="%s"%s %%u
 MimeType=x-scheme-handler/%s;
 NoDisplay=true
 Terminal=true
-`, strings.ReplaceAll(exe, `"`, `\"`), Scheme)
+`, strings.ReplaceAll(exe, `"`, `\"`), argList(args), Scheme)
 	if err := os.MkdirAll(apps, 0o755); err != nil {
 		return "", err
 	}

@@ -39,7 +39,7 @@ func TestLoadErrors(t *testing.T) {
 		"[general]\ntarget = sabnzbd\n":               "api_key is empty",
 		"[sources]\norder = nzbking\n":                "unknown source",
 		"[sources]\norder = binsearch, binsearch\n":   "listed twice",
-		"[sources]\norder = easynews\n":               "username and password are needed",
+		"[sources]\norder = easynews\n":               "unknown source",
 		"[sources]\norder = directsearch\n":           "host and port are needed",
 		"[directsearch]\nconnections = many\n":        "not a number",
 		"[general]\ndebug = maybe\n":                  "not true or false",
@@ -121,7 +121,7 @@ connections = 40
 		t.Fatalf("sources %v", c.Sources)
 	}
 	all := strings.Join(notes, "\n")
-	for _, want := range []string{"nzbking", "categorize", "passtoclipboard", "easynews has no account"} {
+	for _, want := range []string{"nzbking", "categorize", "passtoclipboard", "search engine easynews is not supported"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("note %q missing:\n%s", want, all)
 		}
@@ -137,7 +137,7 @@ connections = 40
 
 func TestSecrets(t *testing.T) {
 	c := Default()
-	c.DirectSearch.Username, c.DirectSearch.Password, c.SABnzbd.APIKey, c.Easynews.Password = "user1", "longer-secret", "ab", "pw3"
+	c.DirectSearch.Username, c.DirectSearch.Password, c.SABnzbd.APIKey, c.SABnzbd.BasicAuthPass = "user1", "longer-secret", "ab", "pw3"
 	if got := c.Secrets(); !reflect.DeepEqual(got, []string{"longer-secret", "user1", "pw3"}) {
 		t.Fatalf("%v", got)
 	}

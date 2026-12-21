@@ -130,6 +130,29 @@ func (t *Terminal) AskDate(timeout time.Duration) (time.Time, bool, bool) {
 	}
 }
 
+// Confirm asks a yes/no question. Enter, no answer within timeout and a run without a
+// terminal mean yes; n, no, nein mean no.
+func (t *Terminal) Confirm(question string, timeout time.Duration) bool {
+	if !t.Live {
+		t.Info("%s yes", question)
+		return true
+	}
+	t.mu.Lock()
+	t.clearLine()
+	fmt.Fprintf(t.Out, "   %s [Y/n, Enter or %d s = yes]: ", question, int(timeout.Seconds()))
+	t.mu.Unlock()
+	s, ok := t.readLine(timeout)
+	if !ok {
+		fmt.Fprintln(t.Out, "yes")
+		return true
+	}
+	switch strings.ToLower(s) {
+	case "n", "no", "nein":
+		return false
+	}
+	return true
+}
+
 var (
 	reISODay    = regexp.MustCompile(`^(\d{4})-(\d{1,2})-(\d{1,2})$`)
 	reGermanDay = regexp.MustCompile(`^(\d{1,2})\.(\d{1,2})\.(\d{4})$`)

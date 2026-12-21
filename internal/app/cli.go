@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -62,11 +65,13 @@ const usage = `nzblnk-turbo %s - finds the NZB for an NZBLNK link
   nzblnk-turbo "nzblnk:?t=...&h=...&p=...&g=...&d=..."
   nzblnk-turbo -s <header> -g <group> [-g <group>] [-d DD.MM.YYYY|unix time] [-t title] [-p password]
 
-  --register             make this program the handler of nzblnk links (the earlier one is saved)
+  --register             make this program the handler of nzblnk links (the earlier one is saved;
+                         with --debug every run from a link writes a debug log)
   --unregister           make the earlier handler the default again
   --import-config <file> convert an nzb-monkey-go configuration file
   --config <file>        use this configuration file
-  --debug                write a debug log for this run (no passwords in it)
+  --debug                write a log of this run to send with a bug report (no passwords
+                         in it; debug = true in the configuration does this for every run)
   --version
 `
 
@@ -106,7 +111,11 @@ func Main(ctx context.Context, env Env, args []string) int {
 		u.Info("nzblnk-turbo %s", env.Version)
 		return 0
 	case register:
-		msg, err := platform.Register(env.Dirs, env.Exe)
+		var extra []string
+		if debug {
+			extra = append(extra, "--debug") // every run from a link writes a debug log
+		}
+		msg, err := platform.Register(env.Dirs, env.Exe, extra...)
 		if err != nil {
 			u.Error("Registering failed: %v", err)
 			return 1
@@ -166,20 +175,28 @@ func Main(ctx context.Context, env Env, args []string) int {
 	var mask logging.Masker
 	mask.Add(cfg.Secrets()...)
 	mask.Add(l.Password)
-	log := logging.Discard()
+	log, logPath := logging.Discard(), ""
 	if debug || cfg.General.Debug {
 		lg, path, closeLog, err := logging.File(env.Dirs.Logs, &mask)
 		if err != nil {
 			u.Warn("No debug log: %v", err)
 		} else {
 			defer closeLog()
-			log = lg
+			log, logPath = lg, path
+			u = &logUI{Console: u, log: lg} // the log shows what the user saw
 			u.Info("Debug log: %s", path)
 		}
 	}
-	log.Info("start", "version", env.Version, "config", cfgPath, "sources", cfg.Sources, "target", cfg.General.Target)
+	d := cfg.DirectSearch
+	log.Info("start", "version", env.Version, "os", runtime.GOOS, "arch", runtime.GOARCH, "go", runtime.Version(),
+		"config", cfgPath, "target", cfg.General.Target, "sources", cfg.Sources,
+		"check", cfg.Check, "server", net.JoinHostPort(d.Host, strconv.Itoa(d.Port)), "ssl", d.SSL,
+		"connections", d.Connections, "hours", d.Hours, "forward_hours", d.ForwardHours,
+		"date_cache", d.DateCache, "header_index", d.HeaderIndex, "header_index_max_mb", d.HeaderIndexMB)
+	log.Info("rerun", "command", Rerun(l))
 
-	a := &App{Target: buildTarget(cfg), UI: u, Log: log, Version: env.Version, DateTimeout: 5 * time.Second,
+	a := &App{Target: buildTarget(cfg), UI: u, Log: log, Version: env.Version,
+		DateTimeout: 5 * time.Second, WidenTimeout: 5 * time.Second,
 		Limits: Limits{MaxMissingFiles: cfg.Check.MaxMissingFiles, MaxMissingSegmentsPercent: cfg.Check.MaxMissingSegmentsPercent}}
 	var p *pool.Pool
 	for _, s := range cfg.Sources {
@@ -188,10 +205,7 @@ func Main(ctx context.Context, env Env, args []string) int {
 			a.Engines = append(a.Engines, engines.NZBIndex())
 		case "binsearch":
 			a.Engines = append(a.Engines, engines.Binsearch())
-		case "easynews":
-			u.Warn("Easynews is not available in this version yet: skipped")
 		case "directsearch":
-			d := cfg.DirectSearch
 			p = pool.New(pool.Config{MaxConns: d.Connections, NNTP: nntp.Config{Addr: net.JoinHostPort(d.Host, strconv.Itoa(d.Port)),
 				TLS: d.SSL, User: d.Username, Pass: d.Password, Compress: true, DialTimeout: 20 * time.Second}})
 			defer p.Close()
@@ -213,6 +227,11 @@ func Main(ctx context.Context, env Env, args []string) int {
 	log.Info("end", "took", time.Since(t0).Round(time.Millisecond), "err", err)
 	if err != nil {
 		u.Error("%v", err)
+		if logPath != "" {
+			u.Info("To report this, send the debug log (it holds no passwords): %s", logPath)
+		} else {
+			u.Info("To report this, run again with --debug (or set debug = true in %s) and send the log", cfgPath)
+		}
 		return env.done(1, cfg.General.ErrorWait)
 	}
 	u.Success("Done in %.1f s: %s from %s -> %s", time.Since(t0).Seconds(), l.Title, res.Engine, res.Location)
@@ -276,4 +295,53 @@ func firstRun(env Env, path string) int {
 	env.UI.Success("First run: a configuration was written to %s", path)
 	env.UI.Info("Enter your Usenet server (and SABnzbd, if you use it) there, then open the link again.")
 	return env.done(0, 10)
+}
+
+// logUI shows everything as before and writes it to the debug log as well.
+type logUI struct {
+	Console
+	log *slog.Logger
+}
+
+func (l *logUI) put(kind, format string, a []any) { l.log.Info(kind, "msg", fmt.Sprintf(format, a...)) }
+func (l *logUI) Step(f string, a ...any)          { l.put("ui step", f, a); l.Console.Step(f, a...) }
+func (l *logUI) Info(f string, a ...any)          { l.put("ui info", f, a); l.Console.Info(f, a...) }
+func (l *logUI) Warn(f string, a ...any)          { l.put("ui warn", f, a); l.Console.Warn(f, a...) }
+func (l *logUI) Error(f string, a ...any)         { l.put("ui error", f, a); l.Console.Error(f, a...) }
+func (l *logUI) Success(f string, a ...any)       { l.put("ui success", f, a); l.Console.Success(f, a...) }
+func (l *logUI) Progress(m string)                { l.log.Info("ui progress", "msg", m); l.Console.Progress(m) }
+func (l *logUI) AskDate(t time.Duration) (time.Time, bool, bool) {
+	d, exact, ok := l.Console.AskDate(t)
+	l.log.Info("ui date asked", "date", d, "exact", exact, "ok", ok)
+	return d, exact, ok
+}
+func (l *logUI) Confirm(q string, t time.Duration) bool {
+	yes := l.Console.Confirm(q, t)
+	l.log.Info("ui confirm", "question", q, "yes", yes)
+	return yes
+}
+
+// Rerun is the command line that repeats the search of l, without its password: a debug
+// log carries it, so a report can be tested again.
+func Rerun(l link.Link) string {
+	args := []string{"nzblnk-turbo", "-s", l.Header}
+	for _, g := range l.Groups {
+		args = append(args, "-g", g)
+	}
+	switch {
+	case l.Date.IsZero():
+	case l.Exact:
+		args = append(args, "-d", strconv.FormatInt(l.Date.Unix(), 10))
+	default:
+		args = append(args, "-d", l.Date.Format("02.01.2006"))
+	}
+	if l.Title != "" && l.Title != l.Header {
+		args = append(args, "-t", l.Title)
+	}
+	for i, a := range args[1:] {
+		if a == "" || strings.ContainsAny(a, " \t\n'\"\\$`!*?[]{}()<>|&;#~") {
+			args[i+1] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+		}
+	}
+	return strings.Join(args, " ")
 }

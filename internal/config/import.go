@@ -96,8 +96,6 @@ func Import(path string) (c Config, notes []string, err error) {
 			c.Sources = append(c.Sources, e.name)
 		}
 	}
-	r.str("easynews", "username", &c.Easynews.Username)
-	r.str("easynews", "password", &c.Easynews.Password)
 	d := &c.DirectSearch
 	r.str("directsearch", "host", &d.Host)
 	r.int("directsearch", "port", &d.Port)
@@ -112,10 +110,6 @@ func Import(path string) (c Config, notes []string, err error) {
 	r.int("directsearch", "header_index_max_mb", &d.HeaderIndexMB)
 	if r.err != nil {
 		return Config{}, notes, fmt.Errorf("%s: %w", path, r.err)
-	}
-	if contains(c.Sources, "easynews") && (c.Easynews.Username == "" || c.Easynews.Password == "") {
-		c.Sources = remove(c.Sources, "easynews")
-		note("easynews has no account and was dropped from the sources")
 	}
 	if contains(c.Sources, "directsearch") && c.DirectSearch.Host == "" {
 		c.Sources = remove(c.Sources, "directsearch")

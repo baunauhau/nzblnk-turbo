@@ -23,6 +23,8 @@ type UI interface {
 	Progress(msg string) // live status of a running search
 	// AskDate asks for the date of a link without one; ok false when nothing was entered in time
 	AskDate(timeout time.Duration) (date time.Time, exact, ok bool)
+	// Confirm asks a yes/no question; Enter or no answer within timeout means yes
+	Confirm(question string, timeout time.Duration) bool
 }
 
 // Limits decide when an NZB is good enough.
@@ -41,6 +43,9 @@ type App struct {
 	Version string
 	// DateTimeout: how long to wait for a date when the link has none (0 = do not ask)
 	DateTimeout time.Duration
+	// WidenTimeout: how long to wait before searching a twice as wide time window again
+	// when it held no complete post (0 = do not offer)
+	WidenTimeout time.Duration
 }
 
 // Result is the outcome of a request.
@@ -96,14 +101,15 @@ func (a *App) Run(ctx context.Context, l link.Link) (Result, error) {
 	for _, w := range l.Warnings {
 		a.UI.Warn("%s", w)
 	}
-	q := engines.Query{Header: l.Header, Groups: l.Groups, Date: l.Date, Exact: l.Exact, Progress: a.UI.Progress}
+	q := engines.Query{Header: l.Header, Groups: l.Groups, Date: l.Date, Exact: l.Exact, Progress: a.UI.Progress,
+		Detail: func(m string) { log.Info("detail", "msg", m) }}
 	asked := false
 	var best *Result
-	for _, e := range a.Engines {
-		if ctx.Err() != nil {
-			return Result{}, ctx.Err()
-		}
-		if _, direct := e.(*engines.Direct); direct && q.Date.IsZero() && a.DateTimeout > 0 && !asked {
+	// try runs one engine; done: a complete NZB; widen: a time window without a complete post
+	try := func(e engines.Engine) (done, widen bool) {
+		w, windowed := e.(engines.Windowed)
+		windowed = windowed && w.TimeWindow()
+		if windowed && q.Date.IsZero() && a.DateTimeout > 0 && !asked {
 			asked = true
 			if d, exact, ok := a.UI.AskDate(a.DateTimeout); ok {
 				q.Date, q.Exact = d, exact
@@ -115,17 +121,14 @@ func (a *App) Run(ctx context.Context, l link.Link) (Result, error) {
 		a.UI.Step("Searching %s ...", e.Name())
 		t0 := time.Now()
 		n, err := e.Search(ctx, q)
-		log.Info("engine done", "engine", e.Name(), "took", time.Since(t0).Round(time.Millisecond), "err", err)
+		log.Info("engine done", "engine", e.Name(), "widen", q.Widen, "took", time.Since(t0).Round(time.Millisecond), "err", err)
 		if err != nil {
 			if errors.Is(err, engines.ErrNotFound) {
 				a.UI.Info("%s: nothing found", e.Name())
-			} else {
-				a.UI.Warn("%s: %v", e.Name(), err)
+				return false, windowed
 			}
-			if ctx.Err() != nil {
-				return Result{}, ctx.Err()
-			}
-			continue
+			a.UI.Warn("%s: %v", e.Name(), err)
+			return false, false
 		}
 		c := a.Limits.Evaluate(n)
 		a.UI.Info("%s: %d/%d files, %d/%d segments (%.2f %% missing)", e.Name(), c.Files, c.TotalFiles,
@@ -133,8 +136,35 @@ func (a *App) Run(ctx context.Context, l link.Link) (Result, error) {
 		if best == nil || better(c, best.Check) {
 			best = &Result{Engine: e.Name(), NZB: n, Check: c}
 		}
-		if c.Complete {
+		return c.Complete, windowed && !c.Complete
+	}
+	var again engines.Engine // the engine whose window is worth widening
+	for _, e := range a.Engines {
+		if ctx.Err() != nil {
+			return Result{}, ctx.Err()
+		}
+		done, widen := try(e)
+		if done {
+			again = nil
 			break
+		}
+		if widen && again == nil {
+			again = e
+		}
+	}
+	if ctx.Err() != nil {
+		return Result{}, ctx.Err()
+	}
+	// once only: after that the link itself has to be checked (date, groups, header)
+	if again != nil && a.WidenTimeout > 0 && (best == nil || !best.Check.Complete) {
+		yes := a.UI.Confirm("No complete post in the time window. Search again with a twice as wide window?", a.WidenTimeout)
+		log.Info("widen window", "yes", yes)
+		if yes {
+			q.Widen = 2
+			try(again)
+			if ctx.Err() != nil {
+				return Result{}, ctx.Err()
+			}
 		}
 	}
 	if best == nil {

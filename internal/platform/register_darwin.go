@@ -12,7 +12,9 @@ const lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks
 // Register registers the app bundle exe lives in (nzblnk-turbo.app/Contents/MacOS/...).
 // macOS keeps no single "previous handler" that could be restored; Unregister removes
 // this bundle from LaunchServices, so the other registered app takes over again.
-func Register(d Dirs, exe string) (string, error) {
+// The bundle passes no arguments: args are not used (debug = true in the configuration
+// gives the debug log).
+func Register(d Dirs, exe string, args ...string) (string, error) {
 	macos := filepath.Dir(exe)
 	if filepath.Base(macos) != "MacOS" {
 		return "", errors.New("run --register from inside nzblnk-turbo.app (Contents/MacOS); see the release zip")

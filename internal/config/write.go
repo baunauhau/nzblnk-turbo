@@ -49,12 +49,8 @@ max_missing_segments_percent = %s
 max_missing_files = %d
 
 [sources]
-# Tried in this order until a complete NZB is found: nzbindex, binsearch, easynews, directsearch
+# Tried in this order until a complete NZB is found: nzbindex, binsearch, directsearch
 order = %s
-
-[easynews]
-username = %s
-password = %s
 
 [directsearch]
 host = %s
@@ -76,7 +72,6 @@ header_index_max_mb = %d
 		q(c.SABnzbd.BasicAuthUser), q(c.SABnzbd.BasicAuthPass), q(c.SABnzbd.BasePath), q(c.SABnzbd.Category), b(c.SABnzbd.AddPaused),
 		strconv.FormatFloat(c.Check.MaxMissingSegmentsPercent, 'f', -1, 64), c.Check.MaxMissingFiles,
 		q(strings.Join(c.Sources, ", ")),
-		q(c.Easynews.Username), q(c.Easynews.Password),
 		q(c.DirectSearch.Host), c.DirectSearch.Port, b(c.DirectSearch.SSL), q(c.DirectSearch.Username), q(c.DirectSearch.Password),
 		c.DirectSearch.Connections, c.DirectSearch.Hours, c.DirectSearch.ForwardHours,
 		b(c.DirectSearch.DateCache), b(c.DirectSearch.HeaderIndex), c.DirectSearch.HeaderIndexMB)

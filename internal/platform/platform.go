@@ -58,3 +58,11 @@ func loadPrevious(d Dirs) (string, error) {
 	}
 	return strings.TrimSpace(string(b)), err
 }
+
+// argList is args as " a b" for a command line (plain flags only, no quoting needed).
+func argList(args []string) string {
+	if len(args) == 0 {
+		return ""
+	}
+	return " " + strings.Join(args, " ")
+}
