@@ -10,13 +10,18 @@ import (
 // PoolHeaders is a FetchFunc reading Subject headers through the pool: one connection per
 // request, aborted when it receives nothing for stall (then discarded).
 func PoolHeaders(p *pool.Pool, group string, stall time.Duration) FetchFunc {
+	return PoolHeader(p, group, "Subject", stall)
+}
+
+// PoolHeader is PoolHeaders for any header field.
+func PoolHeader(p *pool.Pool, group, name string, stall time.Duration) FetchFunc {
 	return func(ctx context.Context, first, last int, line func(int, []byte)) error {
 		c, err := p.Get(ctx, group)
 		if err != nil {
 			return err
 		}
 		stop := pool.Watch(c, stall)
-		err = c.Headers(ctx, first, last, func(n int, v []byte) error { line(n, v); return nil })
+		err = c.Header(ctx, name, first, last, func(n int, v []byte) error { line(n, v); return nil })
 		stop()
 		if err != nil {
 			p.Discard(c)

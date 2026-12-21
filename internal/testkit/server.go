@@ -53,12 +53,19 @@ func DefaultArticle(n int) Article {
 	}
 }
 
-// Line returns the answer line for article n: cmd "XHDR" (Subject header) or "XOVER".
+// Line returns the answer line for article n: cmd "XHDR" (Subject header), "XHDR Date"
+// or "XOVER".
 func (g *Group) Line(cmd string, n int) []byte {
 	a := g.article(n)
-	if cmd == "XOVER" {
+	switch cmd {
+	case "XOVER":
 		return fmt.Appendf(nil, "%d\t%s\t%s\t%s\t%s\t\t%d\t%d", n, a.Subject, a.From,
 			a.Date.Format(time.RFC1123Z), a.MessageID, a.Bytes, a.Lines)
+	case "XHDR Date":
+		if a.Date.IsZero() {
+			return fmt.Appendf(nil, "%d ", n)
+		}
+		return fmt.Appendf(nil, "%d %s", n, a.Date.Format(time.RFC1123Z))
 	}
 	return fmt.Appendf(nil, "%d %s", n, a.Subject)
 }
@@ -333,11 +340,14 @@ func (x *session) ranged(cmd string, args []string) bool {
 	var spec string
 	kind := "XOVER"
 	if cmd == "XHDR" || cmd == "HDR" {
-		if len(args) != 2 || !strings.EqualFold(args[0], "Subject") {
-			x.reply("501 only the Subject header is supported")
+		if len(args) != 2 || !(strings.EqualFold(args[0], "Subject") || strings.EqualFold(args[0], "Date")) {
+			x.reply("501 only the Subject and Date headers are supported")
 			return true
 		}
 		spec, kind = args[1], "XHDR"
+		if strings.EqualFold(args[0], "Date") {
+			kind = "XHDR Date"
+		}
 	} else if len(args) == 1 {
 		spec = args[0]
 	} else {

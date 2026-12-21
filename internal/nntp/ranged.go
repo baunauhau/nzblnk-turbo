@@ -28,7 +28,12 @@ const maxRecoveries = 32
 // each line in ascending order, exactly once per article. Cut compressed answers are
 // re-requested. An error from fn stops the call after the current answer has been read.
 func (c *Conn) Headers(ctx context.Context, first, last int, fn func(num int, subject []byte) error) error {
-	return c.ranged(ctx, "XHDR Subject", first, last, func(num int, line []byte) error {
+	return c.Header(ctx, "Subject", first, last, fn)
+}
+
+// Header is Headers for any header field (e.g. "Date").
+func (c *Conn) Header(ctx context.Context, name string, first, last int, fn func(num int, value []byte) error) error {
+	return c.ranged(ctx, "XHDR "+name, first, last, func(num int, line []byte) error {
 		_, rest, _ := bytes.Cut(line, []byte{' '})
 		return fn(num, rest)
 	})
