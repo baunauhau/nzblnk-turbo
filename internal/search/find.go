@@ -127,9 +127,15 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 	bctx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	defer func() { cancel(); wg.Wait() }()
+	// While a search may already run (an index position to check, or an order from the
+	// cache), all lookups together get a quarter of the connections; else all of them.
 	dreq := req
-	if len(remembered) > 0 {
-		dreq.Workers = max(4, req.Workers/4)
+	all := make([]int, n)
+	for i := range all {
+		all[i] = i
+	}
+	if _, cached := cacheSizes(req, ranges, all); len(remembered) > 0 || cached {
+		dreq.Workers = max(2, req.Workers/4/n)
 	}
 	plans := make([]*Plan, n)
 	ready := make([]chan struct{}, n)
@@ -227,18 +233,28 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 			logf("Header index: the post is not at the remembered position in %s - searching normally", g)
 			continue
 		}
-		pl, err := planOf(i)
-		if err != nil {
-			return out, err
+		// the time window: estimated from the date cache at once (with a margin), else
+		// the lookup is waited for
+		var win [2]int
+		if est, ok := cacheWindow(req, g, r); ok {
+			win = est
+		} else {
+			pl, err := planOf(i)
+			if err != nil {
+				return out, err
+			}
+			if pl.err == nil {
+				win = [2]int{pl.First, pl.Last}
+			}
 		}
-		var plan Plan
-		if pl.err == nil && art >= pl.First && art <= pl.Last {
-			plan = *pl
-			plan.Center, plan.FromIndex = art, true
+		// no probing: the position is confirmed, the scan starts there
+		plan := Plan{Group: g, Center: art, FromIndex: true}
+		inside := win[1] > 0 && art >= win[0] && art <= win[1]
+		if inside {
+			plan.First, plan.Last = win[0], win[1]
 			logf("Header index: post confirmed in %s at article %d, inside the time window", g, art)
 		} else {
-			plan = Plan{Group: g, Center: art, FromIndex: true,
-				First: max(r[0], art-req.IndexWindow), Last: min(r[1], art+req.IndexWindow)}
+			plan.First, plan.Last = max(r[0], art-req.IndexWindow), min(r[1], art+req.IndexWindow)
 			logf("Header index: post confirmed in %s at article %d, outside the time window", g, art)
 		}
 		gr, done := run(plan, i == n-1 && len(remembered) == 1)
@@ -246,7 +262,7 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 			return out, nil
 		}
 		// the time window itself was searched, or a post was found: no second search there
-		if plan.First == pl.First && plan.Last == pl.Last || len(gr.Result.NZBs) > 0 {
+		if inside || len(gr.Result.NZBs) > 0 {
 			searched[i] = true
 		}
 		if ctx.Err() != nil {
@@ -262,7 +278,7 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 			order = append(order, i)
 		}
 	}
-	if est, ok := cacheSizes(req, order); ok {
+	if est, ok := cacheSizes(req, ranges, order); ok {
 		sort.SliceStable(order, func(a, b int) bool { return est[order[a]] < est[order[b]] })
 		if len(order) > 1 {
 			for _, i := range order {
@@ -370,21 +386,37 @@ func planGroup(ctx context.Context, p *pool.Pool, req FindRequest, group string,
 
 // cacheSizes estimates the window size of the groups idx from the date cache, without asking
 // the server (false if the cache cannot estimate every one of them).
-func cacheSizes(req FindRequest, idx []int) (map[int]int, bool) {
-	if req.Dates == nil {
-		return nil, false
-	}
+func cacheSizes(req FindRequest, ranges [][2]int, idx []int) (map[int]int, bool) {
 	out := map[int]int{}
 	for _, i := range idx {
-		pts := req.Dates.Points(req.Groups[i])
-		a, okA := estimateArticle(pts, req.From)
-		b, okB := estimateArticle(pts, req.To)
-		if !okA || !okB || b < a {
+		w, ok := cacheWindow(req, req.Groups[i], ranges[i])
+		if !ok {
 			return nil, false
 		}
-		out[i] = b - a + 1
+		out[i] = w[1] - w[0] + 1
 	}
 	return out, true
+}
+
+// cacheWindow estimates the time window of a group from the date cache, widened by a tenth
+// on each side and clipped to the group (false if the cache cannot estimate it). A window
+// reaching past the newest cached point ends at the newest article.
+func cacheWindow(req FindRequest, group string, r [2]int) ([2]int, bool) {
+	if req.Dates == nil {
+		return [2]int{}, false
+	}
+	pts := req.Dates.Points(group)
+	a, okA := estimateArticle(pts, req.From)
+	b, okB := estimateArticle(pts, req.To)
+	// the window reaches past the newest cached point, which is recent: up to the newest article
+	if nw := newest(pts); okA && !okB && req.To.After(nw) && time.Since(nw) < req.To.Sub(req.From) {
+		b, okB = r[1], true
+	}
+	if !okA || !okB || b < a {
+		return [2]int{}, false
+	}
+	m := (b - a) / 10
+	return [2]int{max(r[0], a-m), min(r[1], b+m)}, true
 }
 
 // indexPositions returns, for every group whose header index knows the header, the
@@ -476,6 +508,17 @@ func dateSpan(nzbs []*nzbparser.Nzb) []time.Time {
 		return nil
 	}
 	return []time.Time{time.Unix(int64(lo), 0), time.Unix(int64(hi), 0)}
+}
+
+// newest returns the latest date among the points.
+func newest(points []DatePoint) time.Time {
+	var t time.Time
+	for _, p := range points {
+		if p.Date.After(t) {
+			t = p.Date
+		}
+	}
+	return t
 }
 
 func abs(x int) int { return max(x, -x) }

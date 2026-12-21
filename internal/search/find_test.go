@@ -207,3 +207,27 @@ func TestEstimateAndSpan(t *testing.T) {
 		t.Fatal("span of nothing")
 	}
 }
+
+func TestCacheWindow(t *testing.T) {
+	now := time.Now()
+	pts := []DatePoint{{Article: 1000, Date: now.Add(-48 * time.Hour)}, {Article: 2000, Date: now.Add(-24 * time.Hour)}, {Article: 3000, Date: now.Add(-2 * time.Hour)}}
+	req := FindRequest{Groups: []string{"g"}, Dates: &memCache{pts: map[string][]DatePoint{"g": pts}},
+		From: now.Add(-36 * time.Hour), To: now.Add(-30 * time.Hour)}
+	if w, ok := cacheWindow(req, "g", [2]int{1, 5000}); !ok || w[0] > 1500 || w[1] < 1750 || w[1]-w[0] > 400 {
+		t.Fatalf("window %v %v", w, ok)
+	}
+	// past the newest point, which is recent: up to the newest article
+	req.From, req.To = now.Add(-12*time.Hour), now.Add(12*time.Hour)
+	if w, ok := cacheWindow(req, "g", [2]int{1, 5000}); !ok || w[1] != 5000 {
+		t.Fatalf("window %v %v", w, ok)
+	}
+	// the newest point is old: no estimate
+	req.Dates = &memCache{pts: map[string][]DatePoint{"g": pts[:2]}}
+	req.From, req.To = now.Add(-30*time.Hour), now.Add(-6*time.Hour)
+	if _, ok := cacheWindow(req, "g", [2]int{1, 5000}); ok {
+		t.Fatal("estimate from an old cache")
+	}
+	if _, ok := cacheWindow(FindRequest{}, "g", [2]int{1, 5000}); ok {
+		t.Fatal("estimate without a cache")
+	}
+}
