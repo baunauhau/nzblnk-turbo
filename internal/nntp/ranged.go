@@ -65,9 +65,8 @@ func (c *Conn) OverviewPipelined(ctx context.Context, ranges []Range, fn func(i,
 	return c.pipelined(ctx, "XOVER", ranges, fn)
 }
 
-func (c *Conn) pipelined(ctx context.Context, cmd string, ranges []Range, fn func(int, int, []byte) error) error {
-	stop := context.AfterFunc(ctx, c.Abort)
-	defer stop()
+func (c *Conn) pipelined(ctx context.Context, cmd string, ranges []Range, fn func(int, int, []byte) error) (err error) {
+	defer c.abortOnDone(ctx, &err)()
 	var cmds []string
 	for _, r := range ranges {
 		if r.First <= r.Last {
@@ -124,12 +123,11 @@ func (c *Conn) pipelined(ctx context.Context, cmd string, ranges []Range, fn fun
 	return nil
 }
 
-func (c *Conn) ranged(ctx context.Context, cmd string, first, last int, fn func(int, []byte) error) error {
+func (c *Conn) ranged(ctx context.Context, cmd string, first, last int, fn func(int, []byte) error) (err error) {
 	if first > last {
 		return nil
 	}
-	stop := context.AfterFunc(ctx, c.Abort)
-	defer stop()
+	defer c.abortOnDone(ctx, &err)()
 	todo := []span{{first, last}}
 	recoveries := 0
 	for len(todo) > 0 {
@@ -362,4 +360,16 @@ func leadingNumber(line []byte) (int, bool) {
 	}
 	n, err := strconv.Atoi(string(line[:i]))
 	return n, err == nil
+}
+
+// abortOnDone aborts the connection when ctx is done while a request runs. The returned
+// function ends the watch; if the abort has already started, it sets *err (when nil) to
+// ErrAborted, so the caller discards the connection instead of reusing a dying one.
+func (c *Conn) abortOnDone(ctx context.Context, err *error) func() {
+	stop := context.AfterFunc(ctx, c.Abort)
+	return func() {
+		if !stop() && *err == nil {
+			*err = ErrAborted
+		}
+	}
 }

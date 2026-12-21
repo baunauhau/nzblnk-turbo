@@ -160,6 +160,10 @@ func (p *Pool) takeIdle(group string) (idleConn, bool) {
 // prepare checks a long idle connection and selects the group; a failing one is discarded.
 func (p *Pool) prepare(ic idleConn, group string) (*nntp.Conn, error) {
 	c := ic.c
+	if !c.Usable() { // aborted after it was given back
+		p.Discard(c)
+		return nil, nntp.ErrAborted
+	}
 	if time.Since(ic.since) > p.cfg.CheckAfter {
 		p.mu.Lock()
 		p.stats.Pings++
@@ -290,12 +294,14 @@ func (p *Pool) janitor() {
 
 // Watch aborts c when no data has arrived for stall while a request runs; call the
 // returned function when the request is done. The silence is counted from the later of
-// the call and the last data.
+// the call and the last data. After stop returns, the watch can no longer abort c.
 func Watch(c *nntp.Conn, stall time.Duration) (stop func()) {
 	start := time.Now()
 	quit := make(chan struct{})
+	exited := make(chan struct{})
 	var once sync.Once
 	go func() {
+		defer close(exited)
 		t := time.NewTicker(max(stall/8, 5*time.Millisecond))
 		defer t.Stop()
 		for {
@@ -314,7 +320,10 @@ func Watch(c *nntp.Conn, stall time.Duration) (stop func()) {
 			}
 		}
 	}()
-	return func() { once.Do(func() { close(quit) }) }
+	return func() {
+		once.Do(func() { close(quit) })
+		<-exited
+	}
 }
 
 func sleep(ctx context.Context, d time.Duration) error {

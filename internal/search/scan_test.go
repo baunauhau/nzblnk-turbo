@@ -219,3 +219,43 @@ func TestScanPool(t *testing.T) {
 		t.Fatalf("stalled chunk not taken over in time: %s %+v", time.Since(t0), st)
 	}
 }
+
+func TestScanProbing(t *testing.T) {
+	inPost := func(n int) bool { return n >= 1_500_000 && n <= 1_540_000 && n%7 == 0 }
+	num := func(v []byte) int {
+		var n int
+		fmt.Sscanf(string(v), "subject %d", &n)
+		return n
+	}
+	f := &fake{delay: func(int, int) time.Duration { return 2 * time.Millisecond }}
+	o := quick(ScanOptions{First: 1, Last: 2_000_000, Center: 100_000, Workers: 16,
+		Probe: func(v []byte) bool { return inPost(num(v)) }})
+	o.Probes, o.ProbeCoarse = ProbeGrid(o.Center, o.First, o.Last, 100_000, 10_000, 20_000)
+	st, err := Scan(context.Background(), o, f.fetch, func(n int, _ []byte) bool { return inPost(n) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.Stopped || !inPost(st.ProbeHit) {
+		t.Fatalf("no probe hit: %+v", st)
+	}
+	if st.Copies > 60 {
+		t.Fatalf("%d chunk requests after a probe hit (without probing: ~290)", st.Copies)
+	}
+	t.Logf("probes %d, hit %d after %s, chunk requests %d", st.Probes, st.ProbeHit, st.ProbeHitAfter, st.Copies)
+}
+
+func TestProbeGrid(t *testing.T) {
+	got, coarse := ProbeGrid(50_000, 1, 100_000, 20_000, 5_000, 100)
+	if fmt.Sprint(got[:coarse]) != "[50000 70000 30000 90000 10000]" {
+		t.Fatalf("coarse %v", got[:coarse])
+	}
+	if fmt.Sprint(got[coarse:coarse+4]) != "[60000 40000 80000 20000]" || len(got) != 5+5+10 {
+		t.Fatalf("fine %v (%d)", got[coarse:], len(got))
+	}
+	if g, _ := ProbeGrid(50_000, 1, 100_000, 0, 5_000, 100); g != nil {
+		t.Fatal("spacing 0 probes")
+	}
+	if g, c := ProbeGrid(50_000, 1, 1_000_000_000, 10, 5, 7); len(g) != 7 || c != 7 {
+		t.Fatalf("limit: %d %d", len(g), c)
+	}
+}

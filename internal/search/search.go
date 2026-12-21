@@ -24,6 +24,10 @@ type Request struct {
 	Stall time.Duration
 	// Progress, if set, is called after every hit (under a lock: keep it short).
 	Progress func(Progress)
+	// ProbeSpacing enables battleship probing with this grid spacing (0 = off).
+	ProbeSpacing int
+	// Subjects, if set, gets every subject read (for the header index).
+	Subjects func(num int, subject []byte)
 	// tuning for tests
 	scan ScanOptions
 }
@@ -64,8 +68,19 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (Result, error) {
 	hits := map[int]struct{}{}
 	o := req.scan
 	o.First, o.Last, o.Center, o.Workers = req.First, req.Last, req.Center, req.Workers
+	if req.ProbeSpacing > 0 {
+		center := req.Center
+		if center <= 0 || center > req.Last {
+			center = req.Last
+		}
+		o.Probes, o.ProbeCoarse = ProbeGrid(center, req.First, req.Last, req.ProbeSpacing, 10_000, 20_000)
+		o.Probe = m.Match
+	}
 	t0 := time.Now()
 	st, err := Scan(ctx, o, PoolHeaders(p, req.Group, req.Stall), func(n int, subject []byte) bool {
+		if req.Subjects != nil {
+			req.Subjects(n, subject)
+		}
 		if !m.Match(subject) {
 			return false
 		}

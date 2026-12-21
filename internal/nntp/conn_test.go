@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -224,5 +225,27 @@ func TestPipelined(t *testing.T) {
 			}
 		}
 		collect(t, c, true, 8000, 8100) // still in sync
+	}
+}
+
+// a cancel that has already started aborting turns a finished request into ErrAborted
+func TestAbortOnDone(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var err error
+	a, b := net.Pipe()
+	defer b.Close()
+	c := &Conn{nc: a}
+	done := c.abortOnDone(ctx, &err)
+	cancel()
+	time.Sleep(20 * time.Millisecond) // the abort has run
+	done()
+	if !errors.Is(err, ErrAborted) {
+		t.Fatalf("err %v", err)
+	}
+	err = nil
+	done = c.abortOnDone(context.Background(), &err)
+	done()
+	if err != nil {
+		t.Fatalf("err %v without cancel", err)
 	}
 }

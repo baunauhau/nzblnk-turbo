@@ -37,6 +37,19 @@ type ScanOptions struct {
 	// Retries: a chunk whose copies all failed this often without any progress is given up
 	// (default 3); the scan goes on without it.
 	Retries int
+
+	// Battleship probing: before scanning outward, workers read ProbeWindow lines at each
+	// of Probes (a coarse grid first, then finer ones). Large posts span many articles, so
+	// a probe lands in one long before the outward scan gets there. The first probe line
+	// for which Probe returns true re-orders the chunks not started yet by their distance
+	// to it and ends probing. All workers probe the first ProbeCoarse positions; after that
+	// KeepProbing of them go on with the rest and the others scan. Probe lines are not
+	// passed to the sink (the scan reads them again).
+	Probes      []int
+	ProbeCoarse int
+	ProbeWindow int // default 100
+	KeepProbing int // default max(4, Workers/5)
+	Probe       func(value []byte) bool
 }
 
 func (o *ScanOptions) defaults() {
@@ -58,6 +71,16 @@ func (o *ScanOptions) defaults() {
 	if o.Retries <= 0 {
 		o.Retries = 3
 	}
+	if o.ProbeWindow <= 0 {
+		o.ProbeWindow = 100
+	}
+	if o.KeepProbing <= 0 {
+		o.KeepProbing = max(4, o.Workers/5)
+	}
+	o.KeepProbing = min(o.KeepProbing, o.Workers)
+	if o.Probe == nil || o.Ranges != nil {
+		o.Probes = nil
+	}
 }
 
 // ScanStats count what a scan did.
@@ -67,6 +90,9 @@ type ScanStats struct {
 	Lines                            int // lines delivered (each article once)
 	FailedArticles                   int
 	Stopped                          bool // the sink ended the scan early
+	Probes                           int  // probe requests sent
+	ProbeHit                         int  // article of the first probe hit (0 = none)
+	ProbeHitAfter                    time.Duration
 }
 
 // ErrScanFailed: more than half of the chunks were given up.
@@ -137,6 +163,13 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 	if len(chunks) == 0 {
 		return st, nil
 	}
+	byPos := append([]*chunk(nil), chunks...) // chunk mode: index (n-First)/Chunk
+	chunkAt := func(n int) *chunk {
+		if opts.Ranges != nil || n < opts.First || n > opts.Last {
+			return nil
+		}
+		return byPos[(n-opts.First)/opts.Chunk]
+	}
 	if opts.Ranges != nil {
 		// keep the given order
 	} else if opts.Center == 0 {
@@ -161,6 +194,11 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 		doneN    int
 		stopped  bool
 		fatal    error
+
+		probeNext int
+		probeDone bool
+		probing   = opts.Workers // workers still probing
+		start     = time.Now()
 	)
 	signal := func() { close(changed); changed = make(chan struct{}) } // holds mu
 
@@ -217,9 +255,65 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 		return nil, 0, changed, false
 	}
 
+	// nextProbe hands out the next probe position to a probing worker (holds mu).
+	nextProbe := func() (int, bool) {
+		for {
+			if stopped || probeDone || probeNext >= len(opts.Probes) || doneN == len(chunks) {
+				return 0, false
+			}
+			if probeNext >= opts.ProbeCoarse && probing > opts.KeepProbing {
+				probing-- // coarse grid done: this worker scans now
+				return 0, false
+			}
+			p := opts.Probes[probeNext]
+			probeNext++
+			if c := chunkAt(p); c != nil && (c.done || !c.sentAt.IsZero()) {
+				continue // the scan is already there
+			}
+			st.Probes++
+			return p, true
+		}
+	}
+	runProbe := func(p int) {
+		pctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		hit := 0
+		_ = fetch(pctx, p, min(p+opts.ProbeWindow-1, opts.Last), func(n int, v []byte) {
+			if hit == 0 && opts.Probe(v) {
+				hit = n
+				cancel()
+			}
+		})
+		if hit == 0 {
+			return
+		}
+		mu.Lock()
+		if st.ProbeHit == 0 {
+			probeDone = true
+			st.ProbeHit, st.ProbeHitAfter = hit, time.Since(start)
+			rest := chunks[next:]
+			dist := func(c *chunk) int {
+				d := (c.first+c.last)/2 - hit
+				return max(d, -d)
+			}
+			sort.SliceStable(rest, func(i, j int) bool { return dist(rest[i]) < dist(rest[j]) })
+			signal()
+		}
+		mu.Unlock()
+	}
+
 	worker := func() {
+		prober := len(opts.Probes) > 0
 		for {
 			mu.Lock()
+			if prober {
+				if p, ok := nextProbe(); ok {
+					mu.Unlock()
+					runProbe(p)
+					continue
+				}
+				prober = false
+			}
 			c, from, wait, over := pick()
 			if over {
 				mu.Unlock()
@@ -321,4 +415,39 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 		return st, ctx.Err()
 	}
 	return st, nil
+}
+
+// ProbeGrid returns probe positions outward from center: a coarse grid every spacing
+// articles (coarse is its length), then grids of half the pitch down to minPitch, at most
+// maxProbes in all.
+func ProbeGrid(center, first, last, spacing, minPitch, maxProbes int) (out []int, coarse int) {
+	if spacing <= 0 {
+		return nil, 0
+	}
+	add := func(off int) bool {
+		ok := false
+		if center+off <= last {
+			out = append(out, center+off)
+			ok = true
+		}
+		if off > 0 && center-off >= first {
+			out = append(out, center-off)
+			ok = true
+		}
+		return ok
+	}
+	for j := 0; add(j * spacing); j++ {
+		if len(out) >= maxProbes {
+			return out, len(out)
+		}
+	}
+	coarse = len(out)
+	for pitch := spacing; pitch/2 >= minPitch; pitch /= 2 {
+		for j := 0; add(j*pitch + pitch/2); j++ {
+			if len(out) >= maxProbes {
+				return out, coarse
+			}
+		}
+	}
+	return out, coarse
 }

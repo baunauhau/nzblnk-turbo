@@ -198,3 +198,36 @@ func TestClose(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// a connection aborted after it was given back (a late cancel) is not handed out again
+func TestAbortedAfterPut(t *testing.T) {
+	p, _ := newPool(t, 4, 4, testkit.Faults{}, nil)
+	c := get(t, p, "alt.binaries.a")
+	p.Put(c)
+	c.Abort()
+	c2 := get(t, p, "alt.binaries.a")
+	if c2 == c || !c2.Usable() {
+		t.Fatal("aborted connection handed out")
+	}
+	if p.Stats().Discarded == 0 {
+		t.Fatal("not discarded")
+	}
+}
+
+// after stop returns, the watch no longer aborts
+func TestWatchStopIsFinal(t *testing.T) {
+	p, _ := newPool(t, 4, 4, testkit.Faults{}, nil)
+	c := get(t, p, "alt.binaries.a")
+	for range 200 {
+		stop := Watch(c, time.Nanosecond)
+		stop()
+		ok := c.Usable()
+		time.Sleep(10 * time.Microsecond)
+		if ok != c.Usable() {
+			t.Fatal("aborted after stop returned")
+		}
+		if !ok {
+			return // aborted before stop: allowed
+		}
+	}
+}
