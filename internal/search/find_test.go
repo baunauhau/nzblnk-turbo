@@ -231,3 +231,27 @@ func TestCacheWindow(t *testing.T) {
 		t.Fatal("estimate without a cache")
 	}
 }
+
+// Several groups remember the post: the smallest time window is checked and searched first.
+func TestFindIndexSmallestFirst(t *testing.T) {
+	big := crossGroup("alt.binaries.big", 2_000_000, 500*time.Millisecond, 3, nil)
+	small := crossGroup("alt.binaries.small", 200_000, 5*time.Second, 1, nil)
+	p, _ := findSetup(t, big, small)
+	req, log := findReq(big.Name, small.Name)
+	req.Dates = &memCache{pts: map[string][]DatePoint{}}
+	for _, g := range []string{big.Name, small.Name} { // fill the cache for both groups
+		r := [2]int{1, 2_000_000}
+		if g == small.Name {
+			r[1] = 200_000
+		}
+		if _, err := Dates(context.Background(), p, DateOptions{Group: g, First: r[0], Last: r[1], Workers: 16, Cache: req.Dates},
+			[]time.Time{req.From, req.To}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	req.Index = &fakeIndex{at: map[string][]int{big.Name: {1_200_090}, small.Name: {120_030}}, collected: map[string]int{}}
+	res, err := Find(context.Background(), p, req)
+	if err != nil || !res.Complete || len(res.Groups) != 1 || res.Groups[0].Plan.Group != small.Name || !res.Groups[0].Plan.FromIndex {
+		t.Fatalf("%v %+v\n%s", err, res.Groups, strings.Join(*log, "\n"))
+	}
+}

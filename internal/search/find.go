@@ -17,6 +17,7 @@ package search
 import (
 	"context"
 	"fmt"
+	"math"
 	"sort"
 	"sync"
 	"time"
@@ -212,12 +213,23 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 		return gr, false
 	}
 
-	// 1. groups where the header index remembers the post: confirm it there first
+	// 1. groups where the header index remembers the post: confirm it there first, the
+	// smallest time window first (as in 2.; the cache estimates it, unknown ones go last)
+	var byIndex []int
 	for i, g := range req.Groups {
-		art, ok := remembered[g]
-		if !ok || rangeErrs[i] != nil {
-			continue
+		if _, ok := remembered[g]; ok && rangeErrs[i] == nil {
+			byIndex = append(byIndex, i)
 		}
+	}
+	idxSize := func(i int) int {
+		if w, ok := cacheWindow(req, req.Groups[i], ranges[i]); ok {
+			return w[1] - w[0] + 1
+		}
+		return math.MaxInt
+	}
+	sort.SliceStable(byIndex, func(a, b int) bool { return idxSize(byIndex[a]) < idxSize(byIndex[b]) })
+	for _, i := range byIndex {
+		g, art := req.Groups[i], remembered[req.Groups[i]]
 		r := ranges[i]
 		if art < r[0]-indexCheck || art > r[1]+indexCheck {
 			continue // expired
@@ -257,7 +269,7 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 			plan.First, plan.Last = max(r[0], art-req.IndexWindow), min(r[1], art+req.IndexWindow)
 			logf("Header index: post confirmed in %s at article %d, outside the time window", g, art)
 		}
-		gr, done := run(plan, i == n-1 && len(remembered) == 1)
+		gr, done := run(plan, n == 1)
 		if done {
 			return out, nil
 		}
