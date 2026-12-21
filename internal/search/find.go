@@ -2,11 +2,13 @@ package search
 
 // Find: the search over all groups of a link.
 //
-//  1. Header index: groups where the header was seen before are searched first, in a
-//     window around the remembered position; no date lookup at all when the post is there.
+//  0. The date windows of all groups are looked up at once, in the background.
+//  1. Header index: groups where the header was seen before come first. The remembered
+//     position is checked by reading the articles around it; if the post is not there, the
+//     group is searched normally. If it is, the group's time window is searched starting
+//     there, or, when the position lies outside it, IndexWindow articles on each side.
 //  2. The other groups are searched smallest window first (crossposts are the same
-//     articles, so the smallest group finds a complete post soonest). The order comes from
-//     the date cache if it covers every group, else from looking up all windows at once.
+//     articles, so the smallest group finds a complete post soonest).
 //  3. A post found incomplete narrows the search in the next groups to its time span.
 //  4. With StopWhenComplete, the first complete post ends the search.
 
@@ -19,6 +21,7 @@ import (
 
 	"github.com/Tensai75/nzbparser"
 
+	"github.com/baunauhau/nzblnk-turbo/internal/match"
 	"github.com/baunauhau/nzblnk-turbo/internal/nzb"
 	"github.com/baunauhau/nzblnk-turbo/internal/pool"
 )
@@ -86,6 +89,9 @@ const (
 	probeSecondsOfPost = 300 // grid spacing: ~5 minutes of the group's volume
 	probeMinSpacing    = 20_000
 	dateTolerance      = 5 * time.Minute
+	// indexCheck: articles read on each side of a remembered position to confirm it
+	indexCheck      = 25_000
+	indexCheckChunk = 5_000
 )
 
 // Find searches the groups of req.
@@ -99,64 +105,62 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 	if req.IndexWindow <= 0 {
 		req.IndexWindow = 3_000_000
 	}
-	info := map[string][2]int{} // group -> first, last
+	n := len(req.Groups)
+	ranges, rangeErrs := make([][2]int, n), make([]error, n)
+	for i, g := range req.Groups {
+		ranges[i], rangeErrs[i] = groupRange(ctx, p, g)
+	}
 	infoFor := func(g string) ([2]int, error) {
-		if r, ok := info[g]; ok {
-			return r, nil
-		}
-		r, err := groupRange(ctx, p, g)
-		if err == nil {
-			info[g] = r
-		}
-		return r, err
-	}
-
-	var plans []*Plan
-	idx := indexPlans(req, infoFor, logf)
-	switch {
-	case len(idx) > 0:
-		for _, g := range req.Groups {
-			plans = append(plans, &Plan{Group: g, lazy: true})
-		}
-	case len(req.Groups) > 1:
-		if plans = orderFromCache(req, logf); plans == nil {
-			plans = planAll(ctx, p, req, infoFor, logf)
-		}
-	default:
-		for _, g := range req.Groups {
-			plans = append(plans, &Plan{Group: g, lazy: true})
-		}
-	}
-	plans = append(idx, plans...)
-
-	var postSpan []time.Time
-	searched := map[string]bool{}
-	for i, plan := range plans {
-		if ctx.Err() != nil {
-			return out, ctx.Err()
-		}
-		if !plan.FromIndex && searched[plan.Group] {
-			continue
-		}
-		if plan.lazy {
-			*plan = planGroup(ctx, p, req, plan.Group, req.From, req.To, req.Center, infoFor)
-		}
-		if plan.err == nil && postSpan != nil && !plan.FromIndex {
-			from, to := postSpan[0].Add(-narrowMargin), postSpan[1].Add(narrowMargin)
-			if n := planGroup(ctx, p, req, plan.Group, from, to, postSpan[0], infoFor); n.err == nil {
-				logf("Post found incomplete earlier: searching %s only from %s to %s (%d articles)",
-					plan.Group, from.Format(time.DateTime), to.Format(time.DateTime), n.Size())
-				*plan = n
+		for i := range req.Groups {
+			if req.Groups[i] == g {
+				return ranges[i], rangeErrs[i]
 			}
 		}
-		gr := GroupResult{Plan: *plan}
-		if plan.err != nil {
-			gr.Err = plan.err
-			logf("%s: %v", plan.Group, plan.err)
-			out.Groups = append(out.Groups, gr)
-			searched[plan.Group] = true
+		return [2]int{}, fmt.Errorf("unknown group %s", g)
+	}
+	remembered := indexPositions(req)
+
+	// the date windows of all groups are looked up at once, in the background; with an
+	// index hit to check first they get fewer connections
+	bctx, cancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	defer func() { cancel(); wg.Wait() }()
+	dreq := req
+	if len(remembered) > 0 {
+		dreq.Workers = max(4, req.Workers/4)
+	}
+	plans := make([]*Plan, n)
+	ready := make([]chan struct{}, n)
+	for i, g := range req.Groups {
+		ready[i] = make(chan struct{})
+		if rangeErrs[i] != nil {
+			plans[i] = &Plan{Group: g, err: rangeErrs[i]}
+			close(ready[i])
 			continue
 		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer close(ready[i])
+			r := ranges[i]
+			pl := planGroup(bctx, p, dreq, g, req.From, req.To, req.Center, func(string) ([2]int, error) { return r, nil })
+			plans[i] = &pl
+		}()
+	}
+	planOf := func(i int) (*Plan, error) {
+		select {
+		case <-ready[i]:
+			return plans[i], nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+
+	var postSpan []time.Time
+	searched := make([]bool, n)
+	// run searches one plan; done reports that the whole search is over
+	run := func(plan Plan, last bool) (gr GroupResult, done bool) {
+		gr = GroupResult{Plan: plan}
 		logf("Searching %s: articles %d to %d (%d), starting at %d", plan.Group, plan.First, plan.Last, plan.Size(), plan.Center)
 		sreq := Request{Group: plan.Group, Header: req.Header, First: plan.First, Last: plan.Last,
 			Center: plan.Center, Workers: req.Workers, StopWhenComplete: req.StopWhenComplete, scan: req.scan}
@@ -174,34 +178,127 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 			}
 		}
 		out.Groups = append(out.Groups, gr)
-		if plan.FromIndex && (gr.Err != nil || len(gr.Result.NZBs) == 0) {
-			logf("Header index: the post is not at the remembered position in %s - searching normally", plan.Group)
-			continue
-		}
-		searched[plan.Group] = true
 		if gr.Err != nil {
 			logf("%s: %v", plan.Group, gr.Err)
-			if ctx.Err() != nil {
-				return out, ctx.Err()
-			}
-			continue
+			return gr, false
 		}
 		if len(gr.Result.NZBs) == 0 {
 			logf("No result in %s", plan.Group)
-			continue
+			return gr, false
 		}
 		complete := false
-		for _, n := range gr.Result.NZBs {
-			out.NZBs = append(out.NZBs, n)
-			complete = complete || nzb.Complete(n)
+		for _, nz := range gr.Result.NZBs {
+			out.NZBs = append(out.NZBs, nz)
+			complete = complete || nzb.Complete(nz)
 		}
 		out.Complete = out.Complete || complete
-		if complete && req.StopWhenComplete && i < len(plans)-1 {
-			logf("Complete post found in %s: skipping the remaining groups", plan.Group)
-			return out, nil
+		if complete && req.StopWhenComplete {
+			if !last {
+				logf("Complete post found in %s: skipping the remaining groups", plan.Group)
+			}
+			return gr, true
 		}
 		if !complete && postSpan == nil {
 			postSpan = dateSpan(gr.Result.NZBs)
+		}
+		return gr, false
+	}
+
+	// 1. groups where the header index remembers the post: confirm it there first
+	for i, g := range req.Groups {
+		art, ok := remembered[g]
+		if !ok || rangeErrs[i] != nil {
+			continue
+		}
+		r := ranges[i]
+		if art < r[0]-indexCheck || art > r[1]+indexCheck {
+			continue // expired
+		}
+		found, err := indexConfirmed(ctx, p, req, g, art, r)
+		if ctx.Err() != nil {
+			return out, ctx.Err()
+		}
+		if !found {
+			if err != nil {
+				logf("Header index: checking %s: %v", g, err)
+			}
+			logf("Header index: the post is not at the remembered position in %s - searching normally", g)
+			continue
+		}
+		pl, err := planOf(i)
+		if err != nil {
+			return out, err
+		}
+		var plan Plan
+		if pl.err == nil && art >= pl.First && art <= pl.Last {
+			plan = *pl
+			plan.Center, plan.FromIndex = art, true
+			logf("Header index: post confirmed in %s at article %d, inside the time window", g, art)
+		} else {
+			plan = Plan{Group: g, Center: art, FromIndex: true,
+				First: max(r[0], art-req.IndexWindow), Last: min(r[1], art+req.IndexWindow)}
+			logf("Header index: post confirmed in %s at article %d, outside the time window", g, art)
+		}
+		gr, done := run(plan, i == n-1 && len(remembered) == 1)
+		if done {
+			return out, nil
+		}
+		// the time window itself was searched, or a post was found: no second search there
+		if plan.First == pl.First && plan.Last == pl.Last || len(gr.Result.NZBs) > 0 {
+			searched[i] = true
+		}
+		if ctx.Err() != nil {
+			return out, ctx.Err()
+		}
+	}
+
+	// 2. the other groups, smallest window first
+	order := make([]int, 0, n)
+	for i := range req.Groups {
+		if _, err := planOf(i); err != nil {
+			return out, err
+		}
+		if !searched[i] {
+			order = append(order, i)
+		}
+	}
+	sort.SliceStable(order, func(a, b int) bool {
+		pa, pb := plans[order[a]], plans[order[b]]
+		if (pa.err == nil) != (pb.err == nil) {
+			return pa.err == nil
+		}
+		return pa.Size() < pb.Size()
+	})
+	if len(order) > 1 {
+		for _, i := range order {
+			if plans[i].err == nil {
+				logf("Search order: %s (%d articles)", plans[i].Group, plans[i].Size())
+			}
+		}
+	}
+	for k, i := range order {
+		if ctx.Err() != nil {
+			return out, ctx.Err()
+		}
+		plan := *plans[i]
+		if plan.err != nil {
+			logf("%s: %v", plan.Group, plan.err)
+			out.Groups = append(out.Groups, GroupResult{Plan: plan, Err: plan.err})
+			continue
+		}
+		if postSpan != nil {
+			from, to := postSpan[0].Add(-narrowMargin), postSpan[1].Add(narrowMargin)
+			if nw := planGroup(ctx, p, req, plan.Group, from, to, postSpan[0], infoFor); nw.err == nil {
+				logf("Post found incomplete earlier: searching %s only from %s to %s (%d articles)",
+					plan.Group, from.Format(time.DateTime), to.Format(time.DateTime), nw.Size())
+				plan = nw
+			}
+		}
+		if _, done := run(plan, k == len(order)-1); done {
+			return out, nil
+		}
+		if ctx.Err() != nil {
+			return out, ctx.Err()
 		}
 	}
 	return out, nil
@@ -253,86 +350,19 @@ func planGroup(ctx context.Context, p *pool.Pool, req FindRequest, group string,
 	return pl
 }
 
-// planAll looks up the windows of all groups at once and orders them smallest first.
-func planAll(ctx context.Context, p *pool.Pool, req FindRequest, infoFor func(string) ([2]int, error), logf func(string, ...any)) []*Plan {
-	ranges := make([][2]int, len(req.Groups))
-	errs := make([]error, len(req.Groups))
-	for i, g := range req.Groups { // group ranges first: infoFor is not safe for concurrent use
-		ranges[i], errs[i] = infoFor(g)
-	}
-	plans := make([]*Plan, len(req.Groups))
-	var wg sync.WaitGroup
-	for i, g := range req.Groups {
-		if errs[i] != nil {
-			plans[i] = &Plan{Group: g, err: errs[i]}
-			continue
-		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			r := ranges[i]
-			pl := planGroup(ctx, p, req, g, req.From, req.To, req.Center, func(string) ([2]int, error) { return r, nil })
-			plans[i] = &pl
-		}()
-	}
-	wg.Wait()
-	sort.SliceStable(plans, func(i, j int) bool {
-		if (plans[i].err == nil) != (plans[j].err == nil) {
-			return plans[i].err == nil
-		}
-		return plans[i].Size() < plans[j].Size()
-	})
-	for _, pl := range plans {
-		if pl.err == nil {
-			logf("Search order: %s (%d articles)", pl.Group, pl.Size())
-		}
-	}
-	return plans
-}
-
-// orderFromCache orders the groups by the window size the date cache estimates, without
-// asking the server (nil if the cache cannot estimate every group). Each group is then
-// planned exactly right before it is searched.
-func orderFromCache(req FindRequest, logf func(string, ...any)) []*Plan {
-	if req.Dates == nil {
-		return nil
-	}
-	type est struct {
-		group string
-		size  int
-	}
-	var ests []est
-	for _, g := range req.Groups {
-		pts := req.Dates.Points(g)
-		a, okA := estimateArticle(pts, req.From)
-		b, okB := estimateArticle(pts, req.To)
-		if !okA || !okB || b < a {
-			return nil
-		}
-		ests = append(ests, est{g, b - a + 1})
-	}
-	sort.SliceStable(ests, func(i, j int) bool { return ests[i].size < ests[j].size })
-	var plans []*Plan
-	for _, e := range ests {
-		plans = append(plans, &Plan{Group: e.group, lazy: true})
-		logf("Search order from the date cache: %s (~%d articles)", e.group, e.size)
-	}
-	return plans
-}
-
-// indexPlans returns a plan for every group whose header index knows the header: a window
-// of IndexWindow articles on each side of the remembered position, no date lookup.
-func indexPlans(req FindRequest, infoFor func(string) ([2]int, error), logf func(string, ...any)) []*Plan {
+// indexPositions returns, for every group whose header index knows the header, the
+// remembered article; of several posts with that name the one nearest the date, else the
+// newest.
+func indexPositions(req FindRequest) map[string]int {
 	if req.Index == nil {
 		return nil
 	}
-	var plans []*Plan
+	out := map[string]int{}
 	for _, g := range req.Groups {
 		arts := req.Index.Lookup(g, req.Header)
 		if len(arts) == 0 {
 			continue
 		}
-		// several posts of that name: the one nearest the date, else the newest
 		art := arts[len(arts)-1]
 		if req.Dates != nil {
 			if est, ok := estimateArticle(req.Dates.Points(g), req.Center); ok {
@@ -343,19 +373,31 @@ func indexPlans(req FindRequest, infoFor func(string) ([2]int, error), logf func
 				}
 			}
 		}
-		r, err := infoFor(g)
-		if err != nil {
-			continue
-		}
-		pl := &Plan{Group: g, Center: art, FromIndex: true,
-			First: max(r[0], art-req.IndexWindow), Last: min(r[1], art+req.IndexWindow)}
-		if pl.First > pl.Last {
-			continue // expired
-		}
-		logf("Header index: seen in %s at article %d - searching there first", g, art)
-		plans = append(plans, pl)
+		out[g] = art
 	}
-	return plans
+	return out
+}
+
+// indexConfirmed reads the subjects within indexCheck articles of a remembered position,
+// nearest first, and reports whether the header is there.
+func indexConfirmed(ctx context.Context, p *pool.Pool, req FindRequest, group string, art int, r [2]int) (bool, error) {
+	lo, hi := max(r[0], art-indexCheck), min(r[1], art+indexCheck)
+	var ranges [][2]int
+	for a := lo; a <= hi; a += indexCheckChunk {
+		ranges = append(ranges, [2]int{a, min(hi, a+indexCheckChunk-1)})
+	}
+	sort.SliceStable(ranges, func(i, j int) bool {
+		return abs((ranges[i][0]+ranges[i][1])/2-art) < abs((ranges[j][0]+ranges[j][1])/2-art)
+	})
+	m := match.NewMatcher(req.Header)
+	o := req.scan
+	o.Ranges, o.Workers = ranges, max(1, min(req.Workers, len(ranges)))
+	found := false
+	_, err := Scan(ctx, o, PoolHeaders(p, group, 20*time.Second), func(_ int, subject []byte) bool {
+		found = found || m.Match(subject)
+		return found
+	})
+	return found, err
 }
 
 // estimateArticle interpolates the article at time t between the cached points around it

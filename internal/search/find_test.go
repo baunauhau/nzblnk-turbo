@@ -110,70 +110,83 @@ func (f *fakeIndex) Collect(group string) (func(int, []byte), func() error) {
 func TestFindFromIndex(t *testing.T) {
 	big := crossGroup("alt.binaries.big", 2_000_000, 500*time.Millisecond, 3, nil)
 	small := crossGroup("alt.binaries.small", 200_000, 5*time.Second, 1, nil)
-	p, s := findSetup(t, big, small)
+	p, _ := findSetup(t, big, small)
 	req, log := findReq(small.Name, big.Name)
 	ix := &fakeIndex{at: map[string][]int{big.Name: {1_200_090}}, collected: map[string]int{}}
-	req.Index, req.IndexWindow = ix, 100_000
+	req.Index = ix
 	res, err := Find(context.Background(), p, req)
 	if err != nil {
 		t.Fatal(err)
 	}
+	all := strings.Join(*log, "\n")
 	if !res.Complete || len(res.Groups) != 1 || !res.Groups[0].Plan.FromIndex || res.Groups[0].Plan.Group != big.Name {
-		t.Fatalf("%+v\n%s", res.Groups, strings.Join(*log, "\n"))
+		t.Fatalf("%+v\n%s", res.Groups, all)
 	}
-	if n := s.Count("XHDR Date"); n != 0 {
-		t.Fatalf("%d date probes with an index hit", n)
+	// inside the time window: the window itself, started at the remembered article
+	pl := res.Groups[0].Plan
+	if pl.Center != 1_200_090 || pl.Size() > 24*3600*2+20_000 || !strings.Contains(all, "inside the time window") {
+		t.Fatalf("plan %+v\n%s", pl, all)
 	}
 	if ix.collected[big.Name] == 0 {
 		t.Fatal("subjects not collected for the index")
 	}
 }
 
-func TestFindIndexWrong(t *testing.T) {
+// The remembered post lies before the time window (the link's date is wrong): found in
+// IndexWindow articles around it.
+func TestFindIndexOutside(t *testing.T) {
 	small := crossGroup("alt.binaries.small", 200_000, 5*time.Second, 1, nil)
 	p, _ := findSetup(t, small)
 	req, log := findReq(small.Name)
-	req.Index, req.IndexWindow = &fakeIndex{at: map[string][]int{small.Name: {20_000}}, collected: map[string]int{}}, 5_000
+	req.From, req.To, req.Center = req.From.Add(48*time.Hour), req.To.Add(48*time.Hour), req.Center.Add(48*time.Hour)
+	req.Index, req.IndexWindow = &fakeIndex{at: map[string][]int{small.Name: {120_030}}, collected: map[string]int{}}, 10_000
 	res, err := Find(context.Background(), p, req)
-	if err != nil {
-		t.Fatal(err)
+	all := strings.Join(*log, "\n")
+	if err != nil || !res.Complete || len(res.Groups) != 1 || !res.Groups[0].Plan.FromIndex {
+		t.Fatalf("%v %+v\n%s", err, res.Groups, all)
 	}
-	if !res.Complete || len(res.Groups) != 2 || res.Groups[1].Plan.FromIndex {
-		t.Fatalf("%+v\n%s", res.Groups, strings.Join(*log, "\n"))
+	if pl := res.Groups[0].Plan; pl.First != 110_030 || pl.Last != 130_030 || !strings.Contains(all, "outside the time window") {
+		t.Fatalf("plan %+v\n%s", pl, all)
 	}
 }
 
-func TestFindCacheOrder(t *testing.T) {
+// A wrong position costs only the check around it, not a read of the whole IndexWindow.
+func TestFindIndexWrong(t *testing.T) {
+	small := crossGroup("alt.binaries.small", 200_000, 5*time.Second, 1, nil)
+	p, s := findSetup(t, small)
+	req, log := findReq(small.Name)
+	req.Index = &fakeIndex{at: map[string][]int{small.Name: {30_000}}, collected: map[string]int{}}
+	res, err := Find(context.Background(), p, req)
+	all := strings.Join(*log, "\n")
+	if err != nil || !res.Complete || len(res.Groups) != 1 || res.Groups[0].Plan.FromIndex {
+		t.Fatalf("%v %+v\n%s", err, res.Groups, all)
+	}
+	if !strings.Contains(all, "not at the remembered position") {
+		t.Fatalf("no index miss:\n%s", all)
+	}
+	// the check reads 2*indexCheck articles; the window search reads ~17,280 (24 h at 5 s)
+	if n := s.Count("XHDR"); n > (2*indexCheck+1+17_280)/1000+40 {
+		t.Fatalf("%d XHDR requests", n)
+	}
+}
+
+func TestFindDateCache(t *testing.T) {
 	big := crossGroup("alt.binaries.big", 2_000_000, 500*time.Millisecond, 3, nil)
 	small := crossGroup("alt.binaries.small", 200_000, 5*time.Second, 1, nil)
-	p, _ := findSetup(t, big, small)
+	p, s := findSetup(t, big, small)
 	req, log := findReq(big.Name, small.Name)
 	req.Dates = &memCache{pts: map[string][]DatePoint{}}
-	if _, err := Find(context.Background(), p, req); err != nil { // fills the cache
-		t.Fatal(err)
-	}
-	req.Groups = []string{big.Name, small.Name}
-	*log = nil
 	res, err := Find(context.Background(), p, req)
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || !res.Complete || res.Groups[0].Plan.Group != small.Name {
+		t.Fatalf("%v %+v\n%s", err, res.Groups, strings.Join(*log, "\n"))
 	}
-	all := strings.Join(*log, "\n")
-	// the small group was searched first, so the cache knows only it: no order from the cache
-	if !res.Complete || res.Groups[0].Plan.Group != small.Name {
-		t.Fatalf("%+v\n%s", res.Groups, all)
+	cold := s.Count("XHDR Date")
+	res, err = Find(context.Background(), p, req)
+	if err != nil || !res.Complete || res.Groups[0].Plan.Group != small.Name {
+		t.Fatalf("%v %+v\n%s", err, res.Groups, strings.Join(*log, "\n"))
 	}
-	// with both groups in the cache, the order comes from it
-	if _, err := Dates(context.Background(), p, DateOptions{Group: big.Name, First: 1, Last: 2_000_000, Workers: 16, Cache: req.Dates},
-		[]time.Time{req.From, req.To}); err != nil {
-		t.Fatal(err)
-	}
-	*log = nil
-	if res, err = Find(context.Background(), p, req); err != nil || !res.Complete {
-		t.Fatal(err)
-	}
-	if all = strings.Join(*log, "\n"); !strings.Contains(all, "from the date cache") {
-		t.Fatalf("order not from the cache:\n%s", all)
+	if warm := s.Count("XHDR Date") - cold; warm >= cold {
+		t.Fatalf("date probes: cold %d, with the cache %d", cold, warm)
 	}
 }
 

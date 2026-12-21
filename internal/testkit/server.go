@@ -120,7 +120,8 @@ func Start(tb testing.TB, opts Options) *Server {
 // Addr is the host:port to connect to.
 func (s *Server) Addr() string { return s.ln.Addr().String() }
 
-// Count returns how often a command (first word, upper case) was received.
+// Count returns how often a command (first word, upper case) was received; XHDR is also
+// counted per header ("XHDR Date").
 func (s *Server) Count(cmd string) int64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -202,6 +203,9 @@ func (x *session) run() {
 		cmd := strings.ToUpper(f[0])
 		x.s.mu.Lock()
 		x.s.counts[cmd]++
+		if cmd == "XHDR" && len(f) > 1 { // also per header: "XHDR Date", "XHDR Subject"
+			x.s.counts[cmd+" "+f[1]]++
+		}
 		x.s.mu.Unlock()
 		if !x.handle(cmd, f[1:]) {
 			x.w.Flush()
