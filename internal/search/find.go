@@ -8,7 +8,9 @@ package search
 //     group is searched normally. If it is, the group's time window is searched starting
 //     there, or, when the position lies outside it, IndexWindow articles on each side.
 //  2. The other groups are searched smallest window first (crossposts are the same
-//     articles, so the smallest group finds a complete post soonest).
+//     articles, so the smallest group finds a complete post soonest). The order comes from
+//     the date cache if it covers every group, so the search starts without waiting for
+//     the lookups of the larger groups.
 //  3. A post found incomplete narrows the search in the next groups to its time span.
 //  4. With StopWhenComplete, the first complete post ends the search.
 
@@ -252,27 +254,39 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 		}
 	}
 
-	// 2. the other groups, smallest window first
-	order := make([]int, 0, n)
+	// 2. the other groups, smallest window first: the sizes come from the date cache when it
+	// covers every group (searching starts at once), else from the lookups
+	var order []int
 	for i := range req.Groups {
-		if _, err := planOf(i); err != nil {
-			return out, err
-		}
 		if !searched[i] {
 			order = append(order, i)
 		}
 	}
-	sort.SliceStable(order, func(a, b int) bool {
-		pa, pb := plans[order[a]], plans[order[b]]
-		if (pa.err == nil) != (pb.err == nil) {
-			return pa.err == nil
+	if est, ok := cacheSizes(req, order); ok {
+		sort.SliceStable(order, func(a, b int) bool { return est[order[a]] < est[order[b]] })
+		if len(order) > 1 {
+			for _, i := range order {
+				logf("Search order from the date cache: %s (~%d articles)", req.Groups[i], est[i])
+			}
 		}
-		return pa.Size() < pb.Size()
-	})
-	if len(order) > 1 {
+	} else {
 		for _, i := range order {
-			if plans[i].err == nil {
-				logf("Search order: %s (%d articles)", plans[i].Group, plans[i].Size())
+			if _, err := planOf(i); err != nil {
+				return out, err
+			}
+		}
+		sort.SliceStable(order, func(a, b int) bool {
+			pa, pb := plans[order[a]], plans[order[b]]
+			if (pa.err == nil) != (pb.err == nil) {
+				return pa.err == nil
+			}
+			return pa.Size() < pb.Size()
+		})
+		if len(order) > 1 {
+			for _, i := range order {
+				if plans[i].err == nil {
+					logf("Search order: %s (%d articles)", plans[i].Group, plans[i].Size())
+				}
 			}
 		}
 	}
@@ -280,7 +294,11 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 		if ctx.Err() != nil {
 			return out, ctx.Err()
 		}
-		plan := *plans[i]
+		pp, err := planOf(i)
+		if err != nil {
+			return out, err
+		}
+		plan := *pp
 		if plan.err != nil {
 			logf("%s: %v", plan.Group, plan.err)
 			out.Groups = append(out.Groups, GroupResult{Plan: plan, Err: plan.err})
@@ -348,6 +366,25 @@ func planGroup(ctx context.Context, p *pool.Pool, req FindRequest, group string,
 		pl.Rate = float64(pl.Size()) / d
 	}
 	return pl
+}
+
+// cacheSizes estimates the window size of the groups idx from the date cache, without asking
+// the server (false if the cache cannot estimate every one of them).
+func cacheSizes(req FindRequest, idx []int) (map[int]int, bool) {
+	if req.Dates == nil {
+		return nil, false
+	}
+	out := map[int]int{}
+	for _, i := range idx {
+		pts := req.Dates.Points(req.Groups[i])
+		a, okA := estimateArticle(pts, req.From)
+		b, okB := estimateArticle(pts, req.To)
+		if !okA || !okB || b < a {
+			return nil, false
+		}
+		out[i] = b - a + 1
+	}
+	return out, true
 }
 
 // indexPositions returns, for every group whose header index knows the header, the

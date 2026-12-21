@@ -181,12 +181,17 @@ func TestFindDateCache(t *testing.T) {
 		t.Fatalf("%v %+v\n%s", err, res.Groups, strings.Join(*log, "\n"))
 	}
 	cold := s.Count("XHDR Date")
+	*log = nil
 	res, err = Find(context.Background(), p, req)
 	if err != nil || !res.Complete || res.Groups[0].Plan.Group != small.Name {
 		t.Fatalf("%v %+v\n%s", err, res.Groups, strings.Join(*log, "\n"))
 	}
 	if warm := s.Count("XHDR Date") - cold; warm >= cold {
 		t.Fatalf("date probes: cold %d, with the cache %d", cold, warm)
+	}
+	// the cache knows both groups now: the order comes from it, without waiting for lookups
+	if all := strings.Join(*log, "\n"); !strings.Contains(all, "Search order from the date cache") {
+		t.Fatalf("order not from the cache:\n%s", all)
 	}
 }
 
