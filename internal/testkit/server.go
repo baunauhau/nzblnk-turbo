@@ -1,0 +1,465 @@
+package testkit
+
+import (
+	"bufio"
+	"bytes"
+	"compress/zlib"
+	"fmt"
+	"io"
+	"net"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// Article is what the fake server knows about one article.
+type Article struct {
+	Subject   string
+	From      string
+	MessageID string
+	Date      time.Time
+	Bytes     int
+	Lines     int
+}
+
+// Group is a newsgroup with the articles First..Last. Article returns the article with
+// number n; nil uses DefaultArticle.
+type Group struct {
+	Name        string
+	First, Last int
+	Article     func(n int) Article
+}
+
+func (g *Group) article(n int) Article {
+	if g.Article != nil {
+		return g.Article(n)
+	}
+	return DefaultArticle(n)
+}
+
+// DefaultArticle is a deterministic article: one file per article, one second apart. The
+// subject length varies with n, as real subjects do (the 4 KiB fault depends on lengths).
+func DefaultArticle(n int) Article {
+	return Article{
+		Subject:   fmt.Sprintf(`[1/1] - "file%d-%s.bin" yEnc (1/1)`, n, strings.Repeat("x", int(uint32(n)*2654435761>>27))),
+		From:      "poster@example.com",
+		MessageID: fmt.Sprintf("<%d@testkit>", n),
+		Date:      time.Unix(1_700_000_000+int64(n), 0).UTC(),
+		Bytes:     750_000 + n%1000,
+		Lines:     5_800,
+	}
+}
+
+// Line returns the answer line for article n: cmd "XHDR" (Subject header) or "XOVER".
+func (g *Group) Line(cmd string, n int) []byte {
+	a := g.article(n)
+	if cmd == "XOVER" {
+		return fmt.Appendf(nil, "%d\t%s\t%s\t%s\t%s\t\t%d\t%d", n, a.Subject, a.From,
+			a.Date.Format(time.RFC1123Z), a.MessageID, a.Bytes, a.Lines)
+	}
+	return fmt.Appendf(nil, "%d %s", n, a.Subject)
+}
+
+// Faults are the server misbehaviours seen in practice (one large provider, December 2026).
+type Faults struct {
+	// Compress4K: a compressed answer whose compressor input is an exact multiple of
+	// 4,096 bytes is never finished; the last block is lost and the server goes on with
+	// the next command.
+	Compress4K bool
+	// Stall, if set, may stop an answer after `after` lines and then send nothing more
+	// on that connection (the server's backend hangs; seen compressed and uncompressed).
+	Stall func(cmd string, first, last int) (after int, stall bool)
+	// Delay is waited before every multi-line answer.
+	Delay time.Duration
+}
+
+// Options configure a Server.
+type Options struct {
+	User, Pass string // empty: no login needed
+	MaxConns   int    // more connections are refused with 502; 0 = no limit
+	Groups     []Group
+	Faults     Faults
+	Now        func() time.Time // for DATE; nil = time.Now
+}
+
+// Server is a fake NNTP server on 127.0.0.1.
+type Server struct {
+	opts   Options
+	ln     net.Listener
+	active atomic.Int64
+	mu     sync.Mutex
+	counts map[string]int64
+	conns  map[net.Conn]struct{}
+	wg     sync.WaitGroup
+}
+
+// Start starts a server that is closed when the test ends.
+func Start(tb testing.TB, opts Options) *Server {
+	tb.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		tb.Fatal(err)
+	}
+	s := &Server{opts: opts, ln: ln, counts: map[string]int64{}, conns: map[net.Conn]struct{}{}}
+	s.wg.Add(1)
+	go s.accept()
+	tb.Cleanup(s.Close)
+	return s
+}
+
+// Addr is the host:port to connect to.
+func (s *Server) Addr() string { return s.ln.Addr().String() }
+
+// Count returns how often a command (first word, upper case) was received.
+func (s *Server) Count(cmd string) int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.counts[cmd]
+}
+
+// Active returns the number of open connections.
+func (s *Server) Active() int { return int(s.active.Load()) }
+
+// Close stops the server and closes all connections.
+func (s *Server) Close() {
+	s.ln.Close()
+	s.mu.Lock()
+	for c := range s.conns {
+		c.Close()
+	}
+	s.mu.Unlock()
+	s.wg.Wait()
+}
+
+func (s *Server) accept() {
+	defer s.wg.Done()
+	for {
+		c, err := s.ln.Accept()
+		if err != nil {
+			return
+		}
+		s.mu.Lock()
+		s.conns[c] = struct{}{}
+		s.mu.Unlock()
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			defer func() {
+				c.Close()
+				s.mu.Lock()
+				delete(s.conns, c)
+				s.mu.Unlock()
+			}()
+			if n := s.active.Add(1); s.opts.MaxConns > 0 && int(n) > s.opts.MaxConns {
+				s.active.Add(-1)
+				io.WriteString(c, "502 too many connections\r\n")
+				return
+			}
+			defer s.active.Add(-1)
+			(&session{s: s, c: c, r: bufio.NewReader(c), w: bufio.NewWriter(c)}).run()
+		}()
+	}
+}
+
+type session struct {
+	s          *Server
+	c          net.Conn
+	r          *bufio.Reader
+	w          *bufio.Writer
+	user       string
+	authed     bool
+	group      *Group
+	compress   bool
+	terminator bool
+}
+
+func (x *session) reply(format string, a ...any) {
+	fmt.Fprintf(x.w, format+"\r\n", a...)
+}
+
+func (x *session) run() {
+	x.reply("200 testkit ready")
+	x.w.Flush()
+	for {
+		line, err := x.r.ReadString('\n')
+		if err != nil {
+			return
+		}
+		f := strings.Fields(strings.TrimSpace(line))
+		if len(f) == 0 {
+			continue
+		}
+		cmd := strings.ToUpper(f[0])
+		x.s.mu.Lock()
+		x.s.counts[cmd]++
+		x.s.mu.Unlock()
+		if !x.handle(cmd, f[1:]) {
+			x.w.Flush()
+			return
+		}
+		if x.w.Flush() != nil {
+			return
+		}
+	}
+}
+
+func (x *session) needAuth(cmd string) bool {
+	switch cmd {
+	case "AUTHINFO", "CAPABILITIES", "QUIT", "MODE", "DATE":
+		return false
+	}
+	return x.s.opts.User != "" && !x.authed
+}
+
+// handle answers one command; false ends the session.
+func (x *session) handle(cmd string, args []string) bool {
+	if x.needAuth(cmd) {
+		x.reply("480 authentication required")
+		return true
+	}
+	switch cmd {
+	case "QUIT":
+		x.reply("205 bye")
+		return false
+	case "CAPABILITIES":
+		x.reply("101 Capabilities list:")
+		for _, c := range []string{"VERSION 2", "READER", "OVER", "HDR", "AUTHINFO USER", "XFEATURE-COMPRESS GZIP TERMINATOR"} {
+			x.reply("%s", c)
+		}
+		x.reply(".")
+	case "MODE":
+		x.reply("200 reader mode")
+	case "AUTHINFO":
+		return x.auth(args)
+	case "DATE":
+		now := time.Now
+		if x.s.opts.Now != nil {
+			now = x.s.opts.Now
+		}
+		x.reply("111 %s", now().UTC().Format("20060102150405"))
+	case "XFEATURE":
+		up := strings.ToUpper(strings.Join(args, " "))
+		switch up {
+		case "COMPRESS GZIP", "COMPRESS GZIP TERMINATOR":
+			x.compress, x.terminator = true, strings.HasSuffix(up, "TERMINATOR")
+			x.reply("290 feature enabled")
+		default:
+			x.reply("500 unknown feature")
+		}
+	case "GROUP":
+		if len(args) != 1 {
+			x.reply("501 syntax")
+			return true
+		}
+		for i := range x.s.opts.Groups {
+			if g := &x.s.opts.Groups[i]; g.Name == args[0] {
+				x.group = g
+				x.reply("211 %d %d %d %s", g.Last-g.First+1, g.First, g.Last, g.Name)
+				return true
+			}
+		}
+		x.reply("411 no such group")
+	case "XHDR", "HDR", "XOVER", "OVER":
+		return x.ranged(cmd, args)
+	case "STAT":
+		x.stat(args)
+	default:
+		x.reply("500 unknown command")
+	}
+	return true
+}
+
+func (x *session) auth(args []string) bool {
+	if len(args) != 2 {
+		x.reply("501 syntax")
+		return true
+	}
+	switch strings.ToUpper(args[0]) {
+	case "USER":
+		x.user = args[1]
+		x.reply("381 password required")
+	case "PASS":
+		if x.user == x.s.opts.User && args[1] == x.s.opts.Pass {
+			x.authed = true
+			x.reply("281 authentication accepted")
+		} else {
+			x.reply("481 authentication failed")
+		}
+	default:
+		x.reply("501 syntax")
+	}
+	return true
+}
+
+func (x *session) stat(args []string) {
+	if x.group == nil {
+		x.reply("412 no group selected")
+		return
+	}
+	if len(args) == 1 {
+		if n, err := strconv.Atoi(args[0]); err == nil && n >= x.group.First && n <= x.group.Last {
+			x.reply("223 %d %s", n, x.group.article(n).MessageID)
+			return
+		}
+	}
+	x.reply("423 no such article")
+}
+
+// ParseRange parses "a-b", "a-" and "a" (RFC 3977 ranges); last is clipped by the caller.
+func ParseRange(s string, last int) (int, int, error) {
+	a, b, dash := strings.Cut(s, "-")
+	first, err := strconv.Atoi(a)
+	if err != nil {
+		return 0, 0, err
+	}
+	switch {
+	case !dash:
+		return first, first, nil
+	case b == "":
+		return first, last, nil
+	}
+	end, err := strconv.Atoi(b)
+	return first, end, err
+}
+
+func (x *session) ranged(cmd string, args []string) bool {
+	if x.group == nil {
+		x.reply("412 no group selected")
+		return true
+	}
+	var spec string
+	kind := "XOVER"
+	if cmd == "XHDR" || cmd == "HDR" {
+		if len(args) != 2 || !strings.EqualFold(args[0], "Subject") {
+			x.reply("501 only the Subject header is supported")
+			return true
+		}
+		spec, kind = args[1], "XHDR"
+	} else if len(args) == 1 {
+		spec = args[0]
+	} else {
+		x.reply("501 syntax")
+		return true
+	}
+	first, last, err := ParseRange(spec, x.group.Last)
+	if err != nil {
+		x.reply("501 bad range")
+		return true
+	}
+	first, last = max(first, x.group.First), min(last, x.group.Last)
+	if first > last {
+		x.reply("423 no articles in that range")
+		return true
+	}
+	if d := x.s.opts.Faults.Delay; d > 0 {
+		time.Sleep(d)
+	}
+	var body bytes.Buffer
+	stallAfter, stall := -1, false
+	if f := x.s.opts.Faults.Stall; f != nil {
+		stallAfter, stall = f(kind, first, last)
+		stall = stall && stallAfter >= 0 && stallAfter <= last-first
+	}
+	for n := first; n <= last; n++ {
+		if stall && n-first == stallAfter {
+			break
+		}
+		body.Write(x.group.Line(kind, n))
+		body.WriteString("\r\n")
+	}
+	status := "221 Subject fields follow"
+	if kind == "XOVER" {
+		status = "224 overview information follows"
+	}
+	if x.compress {
+		status += " [COMPRESS=GZIP]"
+	}
+	x.reply("%s", status)
+	switch {
+	case stall:
+		x.sendStalled(body.Bytes())
+		return false
+	case x.compress:
+		x.w.Write(Compress(body.Bytes(), x.terminator, x.s.opts.Faults.Compress4K))
+	default:
+		x.w.Write(body.Bytes())
+		x.w.WriteString(".\r\n")
+	}
+	return true
+}
+
+// sendStalled sends the lines before the stall and then nothing more until the client
+// gives up and closes the connection.
+func (x *session) sendStalled(lines []byte) {
+	if x.compress {
+		var buf bytes.Buffer
+		zw := zlib.NewWriter(&buf)
+		zw.Write(lines)
+		zw.Flush() // the client sees the lines, but the stream does not end
+		x.w.Write(buf.Bytes())
+	} else {
+		x.w.Write(lines)
+	}
+	x.w.Flush()
+	io.Copy(io.Discard, x.r)
+}
+
+// Compress returns a compressed answer for the given lines as that provider sends it: with
+// terminator, the stream contains the lines and ".\r\n"; without, the plain ".\r\n"
+// follows the stream. With bug4K, input of an exact multiple of 4,096 bytes gives an
+// unfinished stream that lacks its last block.
+func Compress(lines []byte, terminator, bug4K bool) []byte {
+	in := lines
+	if terminator {
+		in = append(append([]byte{}, lines...), ".\r\n"...)
+	}
+	var buf bytes.Buffer
+	zw := zlib.NewWriter(&buf)
+	if bug4K && len(in) > 0 && len(in)%4096 == 0 {
+		zw.Write(in[:len(in)-4096]) // what the server emits before the last block; never finished
+	} else {
+		zw.Write(in)
+		zw.Close()
+	}
+	if !terminator {
+		buf.WriteString(".\r\n")
+	}
+	return buf.Bytes()
+}
+
+// AnswerLen is the number of bytes the server compresses for articles first..last: the
+// lines, plus ".\r\n" with terminator.
+func (g *Group) AnswerLen(cmd string, first, last int, terminator bool) int {
+	n := 0
+	for i := first; i <= last; i++ {
+		n += len(g.Line(cmd, i)) + 2
+	}
+	if terminator {
+		n += 3
+	}
+	return n
+}
+
+// Find4K returns a range inside first..last whose compressed answer hits the 4 KiB fault,
+// with a length of at least minLen bytes.
+func (g *Group) Find4K(cmd string, first, last int, terminator bool, minLen int) (int, int, bool) {
+	pre := []int{0}
+	for i := first; i <= last; i++ {
+		pre = append(pre, pre[len(pre)-1]+len(g.Line(cmd, i))+2)
+	}
+	extra := 0
+	if terminator {
+		extra = 3
+	}
+	for i := 0; i < len(pre)-1; i++ {
+		for j := i; j < len(pre)-1; j++ {
+			if l := pre[j+1] - pre[i] + extra; l >= minLen && l%4096 == 0 {
+				return first + i, first + j, true
+			}
+		}
+	}
+	return 0, 0, false
+}
