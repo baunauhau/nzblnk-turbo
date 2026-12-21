@@ -2,6 +2,8 @@ package platform
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 
 	"golang.org/x/sys/windows/registry"
 )
@@ -60,9 +62,48 @@ func Unregister(d Dirs) (string, error) {
 	return prev, nil
 }
 
+// InstallPath is where --install puts the program:
+// %LOCALAPPDATA%\Programs\nzblnk-turbo\nzblnk-turbo.exe.
+func InstallPath() (string, error) {
+	base := os.Getenv("LOCALAPPDATA")
+	if base == "" {
+		d, err := os.UserCacheDir() // LOCALAPPDATA as well
+		if err != nil {
+			return "", err
+		}
+		base = d
+	}
+	return filepath.Join(base, "Programs", "nzblnk-turbo", "nzblnk-turbo.exe"), nil
+}
+
+// Remove deletes the nzblnk keys of the current user when there is no earlier handler to
+// restore.
+func Remove(d Dirs) error {
+	for _, k := range []string{classes + `\shell\open\command`, classes + `\shell\open`, classes + `\shell`,
+		classes + `\DefaultIcon`, classes} {
+		if err := registry.DeleteKey(registry.CURRENT_USER, k); err != nil && err != registry.ErrNotExist {
+			return err
+		}
+	}
+	return nil
+}
+
 func orNone(s string) string {
 	if s == "" {
 		return "none"
 	}
 	return s
+}
+
+// OldConfigs are the places of an nzb-monkey-go configuration to take over: config.txt next
+// to the program of the earlier nzblnk handler, and next to this program.
+func OldConfigs(d Dirs, exe string) []string {
+	prev, err := loadPrevious(d)
+	if err != nil {
+		if k, err := registry.OpenKey(registry.CURRENT_USER, classes+`\shell\open\command`, registry.QUERY_VALUE); err == nil {
+			prev, _, _ = k.GetStringValue("")
+			k.Close()
+		}
+	}
+	return oldNextTo(exeOfCommand(prev), exe)
 }

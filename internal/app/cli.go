@@ -43,6 +43,33 @@ type Env struct {
 	Version string
 	// OldConfigs are nzb-monkey-go configuration files to import on the first run
 	OldConfigs []string
+	// InstallPath: where --install copies the program ("" = it stays where it is: macOS)
+	InstallPath string
+	// Sleep waits at the end (nil: time.Sleep)
+	Sleep func(time.Duration)
+	// Sys registers the program with the desktop (nil fields: the real one)
+	Sys System
+}
+
+// System is the part of the platform the command line changes.
+type System struct {
+	Register   func(d platform.Dirs, exe string, args ...string) (string, error)
+	Unregister func(d platform.Dirs) (string, error)
+	Remove     func(d platform.Dirs) error
+}
+
+func (env Env) sys() System {
+	s := env.Sys
+	if s.Register == nil {
+		s.Register = platform.Register
+	}
+	if s.Unregister == nil {
+		s.Unregister = platform.Unregister
+	}
+	if s.Remove == nil {
+		s.Remove = platform.Remove
+	}
+	return s
 }
 
 // DefaultEnv is the environment of a real run.
@@ -52,12 +79,10 @@ func DefaultEnv(version string) (Env, error) {
 		return Env{}, err
 	}
 	exe, _ := os.Executable()
-	var old []string
-	if h, err := os.UserHomeDir(); err == nil {
-		old = append(old, filepath.Join(h, ".config", "nzb-monkey-go.conf"))
-	}
+	old := platform.OldConfigs(d, exe)
 	c := ui.Console()
-	return Env{Dirs: d, UI: c, Exe: exe, Wait: c.Live, Version: version, OldConfigs: old}, nil
+	inst, _ := platform.InstallPath()
+	return Env{Dirs: d, UI: c, Exe: exe, Wait: c.Live, Version: version, OldConfigs: old, InstallPath: inst}, nil
 }
 
 const usage = `nzblnk-turbo %s - finds the NZB for an NZBLNK link
@@ -65,6 +90,10 @@ const usage = `nzblnk-turbo %s - finds the NZB for an NZBLNK link
   nzblnk-turbo "nzblnk:?t=...&h=...&p=...&g=...&d=..."
   nzblnk-turbo -s <header> -g <group> [-g <group>] [-d DD.MM.YYYY|unix time] [-t title] [-p password]
 
+  --install              install for this user: copy the program to its place, make it the
+                         handler of nzblnk links (the earlier one is saved) and set up the
+                         configuration (taken over from nzb-monkey-go if there is one)
+  --uninstall            undo --install; configuration, caches and logs are kept
   --register             make this program the handler of nzblnk links (the earlier one is saved;
                          with --debug every run from a link writes a debug log)
   --unregister           make the earlier handler the default again
@@ -89,6 +118,7 @@ func Main(ctx context.Context, env Env, args []string) int {
 		cfgPath, importPath, header, title, pass, date string
 		groups                                         multi
 		debug, register, unregister, version           bool
+		install, uninstall                             bool
 	)
 	fs.StringVar(&cfgPath, "config", "", "")
 	fs.StringVar(&importPath, "import-config", "", "")
@@ -101,12 +131,31 @@ func Main(ctx context.Context, env Env, args []string) int {
 	fs.BoolVar(&register, "register", false, "")
 	fs.BoolVar(&unregister, "unregister", false, "")
 	fs.BoolVar(&version, "version", false, "")
+	fs.BoolVar(&install, "install", false, "")
+	fs.BoolVar(&uninstall, "uninstall", false, "")
 	if err := fs.Parse(args); err != nil {
 		u.Error("%v", err)
 		u.Info(usage, env.Version)
 		return 2
 	}
+	if cfgPath == "" {
+		cfgPath = filepath.Join(env.Dirs.Config, "nzblnk-turbo.conf")
+	}
+	// started without anything (a double click): offer to install
+	if fs.NArg() == 0 && header == "" && importPath == "" && !version && !register && !unregister &&
+		!install && !uninstall && env.Wait && !env.installed() {
+		install = u.Confirm("nzblnk-turbo is not installed yet. Install it for this user and make it the "+
+			"handler of nzblnk links?", 0)
+		if !install {
+			u.Info(usage, env.Version)
+			return env.done(0, 5)
+		}
+	}
 	switch {
+	case install:
+		return env.done(env.install(cfgPath, debug), 30)
+	case uninstall:
+		return env.done(env.uninstall(), 15)
 	case version:
 		u.Info("nzblnk-turbo %s", env.Version)
 		return 0
@@ -115,7 +164,7 @@ func Main(ctx context.Context, env Env, args []string) int {
 		if debug {
 			extra = append(extra, "--debug") // every run from a link writes a debug log
 		}
-		msg, err := platform.Register(env.Dirs, env.Exe, extra...)
+		msg, err := env.sys().Register(env.Dirs, env.Exe, extra...)
 		if err != nil {
 			u.Error("Registering failed: %v", err)
 			return 1
@@ -124,16 +173,13 @@ func Main(ctx context.Context, env Env, args []string) int {
 		u.Info("Undo with --unregister")
 		return 0
 	case unregister:
-		prev, err := platform.Unregister(env.Dirs)
+		prev, err := env.sys().Unregister(env.Dirs)
 		if err != nil {
 			u.Error("%v", err)
 			return 1
 		}
 		u.Success("nzblnk links open %s again", prev)
 		return 0
-	}
-	if cfgPath == "" {
-		cfgPath = filepath.Join(env.Dirs.Config, "nzblnk-turbo.conf")
 	}
 	if importPath != "" {
 		return importConfig(env, importPath, cfgPath)
@@ -250,7 +296,10 @@ func buildTarget(cfg config.Config) targets.Target {
 // done keeps a terminal window open for a moment, so the result can be read.
 func (env Env) done(code, seconds int) int {
 	if env.Wait && seconds > 0 {
-		time.Sleep(time.Duration(seconds) * time.Second)
+		if env.Sleep == nil {
+			env.Sleep = time.Sleep
+		}
+		env.Sleep(time.Duration(seconds) * time.Second)
 	}
 	return code
 }
@@ -278,23 +327,33 @@ func importConfig(env Env, from, to string) int {
 // firstRun writes a configuration: imported from nzb-monkey-go if there is one, else the
 // defaults for the user to edit.
 func firstRun(env Env, path string) int {
+	code := env.setUp(path)
+	if code == 0 {
+		env.UI.Info("Then open the link again.")
+	}
+	return env.done(code, 10)
+}
+
+// setUp writes the configuration: imported from nzb-monkey-go if there is one, else the
+// defaults.
+func (env Env) setUp(path string) int {
 	for _, old := range env.OldConfigs {
 		if _, err := os.Stat(old); err == nil {
-			env.UI.Info("First run: taking over the settings of nzb-monkey-go (%s)", old)
+			env.UI.Info("Taking over the settings of nzb-monkey-go (%s)", old)
 			if code := importConfig(env, old, path); code != 0 {
-				return env.done(code, 10)
+				return code
 			}
-			env.UI.Info("Check the file, then open the link again.")
-			return env.done(0, 10)
+			env.UI.Info("Please check %s (the server connections above all).", path)
+			return 0
 		}
 	}
 	if err := config.Default().Write(path); err != nil {
 		env.UI.Error("Writing the configuration: %v", err)
-		return env.done(1, 10)
+		return 1
 	}
-	env.UI.Success("First run: a configuration was written to %s", path)
-	env.UI.Info("Enter your Usenet server (and SABnzbd, if you use it) there, then open the link again.")
-	return env.done(0, 10)
+	env.UI.Success("A configuration was written to %s", path)
+	env.UI.Info("Enter your Usenet server (and SABnzbd, if you use it) there.")
+	return 0
 }
 
 // logUI shows everything as before and writes it to the debug log as well.
@@ -344,4 +403,118 @@ func Rerun(l link.Link) string {
 		}
 	}
 	return strings.Join(args, " ")
+}
+
+// installed: the program runs from its install place, or is there already.
+func (env Env) installed() bool {
+	if env.InstallPath == "" {
+		return true // macOS: the app is installed by moving it to Applications
+	}
+	_, err := os.Stat(env.InstallPath)
+	return err == nil || samePath(env.Exe, env.InstallPath)
+}
+
+func samePath(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	if ra, err := filepath.EvalSymlinks(a); err == nil {
+		a = ra
+	}
+	if rb, err := filepath.EvalSymlinks(b); err == nil {
+		b = rb
+	}
+	return filepath.Clean(a) == filepath.Clean(b)
+}
+
+// install copies the program to its place, registers it and sets up the configuration.
+func (env Env) install(cfgPath string, debug bool) int {
+	u := env.UI
+	exe := env.Exe
+	if env.InstallPath != "" && !samePath(exe, env.InstallPath) {
+		if err := copyExe(exe, env.InstallPath); err != nil {
+			u.Error("Installing: %v", err)
+			return 1
+		}
+		exe = env.InstallPath
+		u.Success("Installed: %s", exe)
+	}
+	var extra []string
+	if debug {
+		extra = append(extra, "--debug")
+	}
+	msg, err := env.sys().Register(env.Dirs, exe, extra...)
+	if err != nil {
+		u.Error("Registering failed: %v", err)
+		return 1
+	}
+	u.Success("nzblnk links now open nzblnk-turbo: %s", msg)
+	if _, err := os.Stat(cfgPath); errors.Is(err, os.ErrNotExist) {
+		if code := env.setUp(cfgPath); code != 0 {
+			return code
+		}
+	} else {
+		u.Info("Configuration: %s (kept)", cfgPath)
+	}
+	u.Info("Undo with: %s --uninstall", exe)
+	return 0
+}
+
+// uninstall restores the earlier handler (or removes this one) and deletes the installed
+// program; configuration, caches and logs stay.
+func (env Env) uninstall() int {
+	u := env.UI
+	s := env.sys()
+	prev, err := s.Unregister(env.Dirs)
+	switch {
+	case errors.Is(err, platform.ErrNoPrevious):
+		if err := s.Remove(env.Dirs); err != nil {
+			u.Error("Removing the nzblnk handler: %v", err)
+			return 1
+		}
+		u.Success("nzblnk links are no longer handled by nzblnk-turbo")
+	case err != nil:
+		u.Error("Restoring the earlier handler: %v", err)
+		return 1
+	default:
+		u.Success("nzblnk links open %s again", prev)
+	}
+	if env.InstallPath != "" {
+		if err := os.Remove(env.InstallPath); err == nil {
+			u.Info("Removed %s", env.InstallPath)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			u.Warn("Could not remove %s: %v (delete it by hand)", env.InstallPath, err)
+		}
+	}
+	u.Info("Kept: configuration in %s, caches and logs in %s", env.Dirs.Config, env.Dirs.Cache)
+	return 0
+}
+
+// copyExe copies the running program to dst (via a temporary file, so a crash leaves no
+// half program behind).
+func copyExe(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(dst), ".nzblnk-turbo-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := io.Copy(tmp, in); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp.Name(), 0o755); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), dst)
 }

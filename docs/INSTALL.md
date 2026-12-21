@@ -1,0 +1,75 @@
+# Installing nzblnk-turbo
+
+nzblnk-turbo opens NZBLNK links from the browser, finds the NZB and saves it to a folder
+or hands it to SABnzbd. Installing it takes one step on every system. It replaces an
+earlier nzblnk handler (such as nzb-monkey-go) and remembers it, so
+`--uninstall` brings it back.
+
+The first install also sets up the configuration. If nzb-monkey-go was configured before,
+its server, SABnzbd and folder settings are taken over. The install looks in
+`~/.config/nzb-monkey-go.conf` on Linux. On Windows and macOS it looks for `config.txt`
+next to the old program (on Windows the one the nzblnk link opened until now, on macOS
+`NZBMonkeyGo.app` in Applications). Otherwise a configuration with comments is written
+for you to fill in. Its place is shown at the end of the install.
+
+## Linux
+
+```bash
+tar xzf nzblnk-turbo_<version>_linux-amd64.tar.gz
+cd nzblnk-turbo_<version>_linux-amd64
+./nzblnk-turbo --install
+```
+
+The program is copied to `~/.local/bin/nzblnk-turbo` and registered as the handler of
+`nzblnk:` links (desktop entry `nzblnk-turbo.desktop`, opened in a terminal window).
+Use the `arm64` archive on a Raspberry Pi or another ARM machine.
+
+## Windows
+
+1. Unzip `nzblnk-turbo_<version>_windows-amd64.zip`.
+2. Double-click `nzblnk-turbo.exe` and answer the question with Enter.
+
+The program is copied to `%LOCALAPPDATA%\Programs\nzblnk-turbo\` and registered for the
+current user only (no administrator rights needed). Windows may warn about an unknown
+publisher, because the program is not signed: choose "More info", then "Run anyway".
+
+## macOS
+
+1. Unzip `nzblnk-turbo_<version>_macos-universal.zip` (Apple silicon and Intel).
+2. Move `nzblnk-turbo.app` to Applications.
+3. Open it once with right-click, "Open" (it is not notarized by Apple, so a plain double
+   click is refused the first time). A Terminal window runs the install.
+
+Links then open a Terminal window with the search. macOS has no single earlier handler
+to restore: after `--uninstall`, or after deleting the app, macOS falls back to another
+app that handles `nzblnk:` links, such as nzb-monkey-go.
+
+## After the install
+
+- Check the configuration file named at the end of the install, especially the server
+  and the number of connections your Usenet plan allows.
+- Click an NZBLNK link in the browser. The browser asks once whether it may open
+  nzblnk-turbo.
+
+## Something does not work?
+
+Run with a debug log, then send the log file it names:
+
+```bash
+nzblnk-turbo --debug "nzblnk:?t=...&h=...&g=...&d=..."
+```
+
+or set `debug = true` in `[general]` of the configuration to get a log for every run
+from the browser. The log holds no passwords: neither those of the server, SABnzbd and
+the link, nor user names. It holds the header and groups of the link, so the search can
+be repeated. The last 10 logs are kept.
+
+## Uninstall
+
+```bash
+nzblnk-turbo --uninstall
+```
+
+The earlier nzblnk handler comes back, and the program is removed. The configuration,
+the caches and the logs stay. Delete them by hand if you no longer need them. The
+places are shown by `--uninstall`.

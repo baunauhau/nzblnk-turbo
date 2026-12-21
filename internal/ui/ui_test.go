@@ -98,6 +98,15 @@ func TestConfirm(t *testing.T) {
 	if !(&Terminal{Out: &out}).Confirm("Wider?", time.Second) {
 		t.Fatal("no terminal: yes")
 	}
+	if (&Terminal{Out: &out, In: strings.NewReader("n\n"), Live: true}).Confirm("Install?", 0) {
+		t.Fatal("no without a time limit")
+	}
+	if !(&Terminal{Out: &out, In: strings.NewReader(""), Live: true}).Confirm("Install?", 0) {
+		t.Fatal("end of input: yes")
+	}
+	if !strings.Contains(out.String(), "Install? [Y/n, Enter = yes]") {
+		t.Fatalf("%q", out.String())
+	}
 	if !strings.Contains(out.String(), "[Y/n, Enter or 1 s = yes]") {
 		t.Fatalf("%q", out.String())
 	}

@@ -1,0 +1,69 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet ./... && go test -race ./...
+      - name: Archives
+        run: scripts/release.sh "${{ github.event_name == 'release' && github.ref_name || '' }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  macos-app:
+    needs: build
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - name: nzblnk-turbo.app
+        run: |
+          amd64=$(ls dist/*_darwin-amd64)
+          version=$(basename "$amd64" | sed -e 's/^nzblnk-turbo_//' -e 's/_darwin-amd64$//')
+          packaging/macos/build-app.sh "$version" "$amd64" "${amd64%amd64}arm64" app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-app
+          path: app/*.zip
+
+  publish:
+    needs: [build, macos-app]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: in
+      - name: Collect and checksum
+        run: |
+          mkdir out
+          cp in/dist/*.tar.gz in/dist/*.zip in/dist/*_darwin-* in/macos-app/*.zip out/
+          (cd out && sha256sum -- * > SHA256SUMS)
+          ls -l out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: out/
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.ref_name }}" out/* --repo "${{ github.repository }}"

@@ -83,11 +83,8 @@ func (t *Terminal) readLine(timeout time.Duration) (string, bool) {
 	}
 	ch := make(chan string, 1)
 	go func() {
-		line, err := t.input.ReadString('\n')
-		if err != nil && line == "" {
-			return // no input at all: the timeout answers
-		}
-		ch <- strings.TrimSpace(line)
+		line, _ := t.input.ReadString('\n')
+		ch <- strings.TrimSpace(line) // end of input counts as Enter
 	}()
 	if timeout <= 0 {
 		return <-ch, true
@@ -139,7 +136,11 @@ func (t *Terminal) Confirm(question string, timeout time.Duration) bool {
 	}
 	t.mu.Lock()
 	t.clearLine()
-	fmt.Fprintf(t.Out, "   %s [Y/n, Enter or %d s = yes]: ", question, int(timeout.Seconds()))
+	if timeout > 0 {
+		fmt.Fprintf(t.Out, "   %s [Y/n, Enter or %d s = yes]: ", question, int(timeout.Seconds()))
+	} else {
+		fmt.Fprintf(t.Out, "   %s [Y/n, Enter = yes]: ", question)
+	}
 	t.mu.Unlock()
 	s, ok := t.readLine(timeout)
 	if !ok {

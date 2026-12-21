@@ -66,3 +66,29 @@ func argList(args []string) string {
 	}
 	return " " + strings.Join(args, " ")
 }
+
+// exeOfCommand returns the program of an open command such as `"C:\x\a.exe" "%1"`.
+func exeOfCommand(cmd string) string {
+	cmd = strings.TrimSpace(cmd)
+	if strings.HasPrefix(cmd, `"`) {
+		if i := strings.Index(cmd[1:], `"`); i >= 0 {
+			return cmd[1 : i+1]
+		}
+		return ""
+	}
+	if i := strings.IndexAny(cmd, " \t"); i >= 0 {
+		return cmd[:i]
+	}
+	return cmd
+}
+
+// oldNextTo: nzb-monkey-go on Windows and macOS keeps config.txt next to its program.
+func oldNextTo(exes ...string) []string {
+	var out []string
+	for _, e := range exes {
+		if e != "" {
+			out = append(out, filepath.Join(filepath.Dir(e), "config.txt"))
+		}
+	}
+	return out
+}

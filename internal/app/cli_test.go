@@ -121,7 +121,7 @@ func TestMainFirstRunAndImport(t *testing.T) {
 	old := filepath.Join(t.TempDir(), "nzb-monkey-go.conf")
 	os.WriteFile(old, []byte("[GENERAL]\ntarget = \"SABNZBD\"\n[SABNZBD]\nnzbkey = \"k1234\"\n[SEARCHENGINES]\nnzbindex = 1\nnzbking = 2\n"), 0o600)
 	env.OldConfigs = []string{filepath.Join(t.TempDir(), "none.conf"), old}
-	if code := Main(context.Background(), env, []string{"nzblnk:?h=x"}); code != 0 || !strings.Contains(u.text(), "taking over the settings") ||
+	if code := Main(context.Background(), env, []string{"nzblnk:?h=x"}); code != 0 || !strings.Contains(u.text(), "Taking over the settings") ||
 		!strings.Contains(u.text(), "nzbking is not supported") {
 		t.Fatalf("%d %s", code, u.text())
 	}
@@ -167,5 +167,107 @@ func TestMainArgs(t *testing.T) {
 		if code := Main(context.Background(), env, tc.args); code != tc.code || !strings.Contains(u.text(), tc.want) {
 			t.Errorf("%v: %d %s", tc.args, code, u.text())
 		}
+	}
+}
+
+// fakeSys records what install and uninstall do with the desktop.
+type fakeSys struct {
+	exe, prev string
+	args      []string
+	removed   bool
+}
+
+func (f *fakeSys) sys() System {
+	return System{
+		Register: func(_ platform.Dirs, exe string, args ...string) (string, error) {
+			f.exe, f.args = exe, args
+			return "registered " + exe, nil
+		},
+		Unregister: func(platform.Dirs) (string, error) {
+			if f.prev == "" {
+				return "", platform.ErrNoPrevious
+			}
+			return f.prev, nil
+		},
+		Remove: func(platform.Dirs) error { f.removed = true; return nil },
+	}
+}
+
+func TestInstall(t *testing.T) {
+	env, u := testEnv(t)
+	src := filepath.Join(t.TempDir(), "download", "nzblnk-turbo")
+	os.MkdirAll(filepath.Dir(src), 0o755)
+	os.WriteFile(src, []byte("program"), 0o755)
+	env.Exe, env.InstallPath = src, filepath.Join(t.TempDir(), "bin", "nzblnk-turbo")
+	old := filepath.Join(t.TempDir(), "nzb-monkey-go.conf")
+	os.WriteFile(old, []byte("[DIRECTSEARCH]\nhost = \"news.example.com\"\n"), 0o600)
+	env.OldConfigs = []string{old}
+	fs := &fakeSys{prev: "nzblnk.desktop"}
+	env.Sys = fs.sys()
+
+	if code := Main(context.Background(), env, []string{"--install", "--debug"}); code != 0 {
+		t.Fatalf("exit %d\n%s", code, u.text())
+	}
+	if b, err := os.ReadFile(env.InstallPath); err != nil || string(b) != "program" {
+		t.Fatalf("not copied: %q %v", b, err)
+	}
+	if st, _ := os.Stat(env.InstallPath); st.Mode().Perm()&0o100 == 0 {
+		t.Fatalf("not executable: %v", st.Mode())
+	}
+	if fs.exe != env.InstallPath || len(fs.args) != 1 || fs.args[0] != "--debug" {
+		t.Fatalf("registered %q %v", fs.exe, fs.args)
+	}
+	cfg := filepath.Join(env.Dirs.Config, "nzblnk-turbo.conf")
+	if b, _ := os.ReadFile(cfg); !strings.Contains(string(b), "news.example.com") || !strings.Contains(u.text(), "--uninstall") {
+		t.Fatalf("configuration not taken over: %s\n%s", b, u.text())
+	}
+
+	// again from the installed place: no copy, the configuration is kept
+	u.lines = nil
+	env.Exe = env.InstallPath
+	if code := Main(context.Background(), env, []string{"--install"}); code != 0 || strings.Contains(u.text(), "Installed:") ||
+		!strings.Contains(u.text(), "(kept)") {
+		t.Fatalf("%d\n%s", code, u.text())
+	}
+
+	// uninstall: the earlier handler comes back, the program goes, the configuration stays
+	u.lines = nil
+	if code := Main(context.Background(), env, []string{"--uninstall"}); code != 0 || !strings.Contains(u.text(), "nzblnk.desktop again") {
+		t.Fatalf("%d\n%s", code, u.text())
+	}
+	if _, err := os.Stat(env.InstallPath); !os.IsNotExist(err) {
+		t.Fatal("program not removed")
+	}
+	if _, err := os.Stat(cfg); err != nil {
+		t.Fatal("configuration removed")
+	}
+	// no earlier handler: our own entry is removed
+	fs.prev = ""
+	if code := Main(context.Background(), env, []string{"--uninstall"}); code != 0 || !fs.removed {
+		t.Fatalf("%d removed %v\n%s", code, fs.removed, u.text())
+	}
+}
+
+func TestDoubleClickOffersInstall(t *testing.T) {
+	env, u := testEnv(t)
+	src := filepath.Join(t.TempDir(), "nzblnk-turbo")
+	os.WriteFile(src, []byte("program"), 0o755)
+	env.Exe, env.InstallPath, env.Wait = src, filepath.Join(t.TempDir(), "bin", "nzblnk-turbo"), true
+	env.Sleep = func(time.Duration) {}
+	fs := &fakeSys{}
+	env.Sys = fs.sys()
+	// declined: only the usage
+	if code := Main(context.Background(), env, nil); code != 0 || u.confirmed != 1 || fs.exe != "" {
+		t.Fatalf("%d %s", code, u.text())
+	}
+	// accepted: installed
+	u.yes = true
+	if code := Main(context.Background(), env, nil); code != 0 || fs.exe != env.InstallPath {
+		t.Fatalf("%d %s", code, u.text())
+	}
+	// installed now: no offer
+	u.confirmed = 0
+	if Main(context.Background(), env, nil); u.confirmed != 0 {
+		t.Fatal("offered again")
 	}
 }

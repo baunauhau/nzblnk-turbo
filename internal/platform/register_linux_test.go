@@ -69,3 +69,20 @@ func TestUserDirs(t *testing.T) {
 		t.Fatalf("%+v %v", d, err)
 	}
 }
+
+func TestOldConfigs(t *testing.T) {
+	for cmd, want := range map[string]string{
+		`"C:\Program Files\nzb monkey\nzb-monkey-go.exe" "%1"`: `C:\Program Files\nzb monkey\nzb-monkey-go.exe`,
+		`/usr/bin/nzb-monkey-go %u`:                            `/usr/bin/nzb-monkey-go`,
+		`"unterminated`:                                        "",
+		`plain`:                                                "plain",
+	} {
+		if got := exeOfCommand(cmd); got != want {
+			t.Errorf("%q: %q", cmd, got)
+		}
+	}
+	got := OldConfigs(Dirs{}, "/opt/x/nzblnk-turbo")
+	if len(got) != 2 || !strings.HasSuffix(got[0], filepath.Join(".config", "nzb-monkey-go.conf")) || got[1] != "/opt/x/config.txt" {
+		t.Fatalf("%v", got)
+	}
+}

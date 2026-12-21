@@ -85,9 +85,40 @@ func Unregister(d Dirs) (string, error) {
 	return prev, nil
 }
 
+// InstallPath is where --install puts the program: ~/.local/bin/nzblnk-turbo.
+func InstallPath() (string, error) {
+	h, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(h, ".local", "bin", "nzblnk-turbo"), nil
+}
+
+// Remove takes this program's own entry away when there is no earlier handler to restore.
+func Remove(d Dirs) error {
+	apps, err := applications()
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(filepath.Join(apps, desktopName)); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	updateDB(apps)
+	return nil
+}
+
 func orNone(s string) string {
 	if s == "" {
 		return "none"
 	}
 	return s
+}
+
+// OldConfigs are the places of an nzb-monkey-go configuration to take over.
+func OldConfigs(d Dirs, exe string) []string {
+	var out []string
+	if h, err := os.UserHomeDir(); err == nil {
+		out = append(out, filepath.Join(h, ".config", "nzb-monkey-go.conf"))
+	}
+	return append(out, oldNextTo(exe)...)
 }
