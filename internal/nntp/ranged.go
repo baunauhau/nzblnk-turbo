@@ -42,6 +42,83 @@ func (c *Conn) Overview(ctx context.Context, first, last int, fn func(num int, l
 
 type span struct{ a, b int }
 
+// Range is an inclusive range of article numbers.
+type Range struct{ First, Last int }
+
+// HeadersPipelined requests the Subject header of several ranges at once and reads the
+// answers in order, so the server works on the next while the current one arrives. fn
+// gets the index of the range. Cut answers are completed afterwards, one at a time.
+func (c *Conn) HeadersPipelined(ctx context.Context, ranges []Range, fn func(i, num int, subject []byte) error) error {
+	return c.pipelined(ctx, "XHDR Subject", ranges, func(i, num int, line []byte) error {
+		_, rest, _ := bytes.Cut(line, []byte{' '})
+		return fn(i, num, rest)
+	})
+}
+
+// OverviewPipelined is HeadersPipelined for XOVER; fn gets whole lines.
+func (c *Conn) OverviewPipelined(ctx context.Context, ranges []Range, fn func(i, num int, line []byte) error) error {
+	return c.pipelined(ctx, "XOVER", ranges, fn)
+}
+
+func (c *Conn) pipelined(ctx context.Context, cmd string, ranges []Range, fn func(int, int, []byte) error) error {
+	stop := context.AfterFunc(ctx, c.Abort)
+	defer stop()
+	var cmds []string
+	for _, r := range ranges {
+		if r.First <= r.Last {
+			cmds = append(cmds, fmt.Sprintf("%s %d-%d", cmd, r.First, r.Last))
+			if c.terminator {
+				cmds = append(cmds, "DATE")
+			}
+		}
+	}
+	if err := c.send(cmds...); err != nil {
+		return err
+	}
+	type rest struct {
+		i    int
+		a, b int
+	}
+	var cut []rest
+	var cbErr error
+	for i, r := range ranges {
+		if r.First > r.Last {
+			continue
+		}
+		seen := r.First - 1
+		err := c.readAnswer(func(line []byte) error {
+			n, ok := leadingNumber(line)
+			if !ok || n <= seen || n > r.Last {
+				return nil
+			}
+			seen = n
+			if cbErr != nil {
+				return nil
+			}
+			cbErr = fn(i, n, line)
+			return nil
+		})
+		switch {
+		case errors.Is(err, errTruncated):
+			if seen < r.Last {
+				cut = append(cut, rest{i, seen + 1, r.Last})
+			}
+		case err != nil:
+			return err
+		}
+	}
+	if cbErr != nil {
+		return cbErr
+	}
+	for _, r := range cut {
+		i := r.i
+		if err := c.ranged(ctx, cmd, r.a, r.b, func(n int, line []byte) error { return fn(i, n, line) }); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (c *Conn) ranged(ctx context.Context, cmd string, first, last int, fn func(int, []byte) error) error {
 	if first > last {
 		return nil
@@ -98,6 +175,12 @@ func (c *Conn) fetch(cmdline string, fn func([]byte) error) error {
 	if err != nil {
 		return err
 	}
+	return c.readAnswer(fn)
+}
+
+// readAnswer reads one answer to a request sent by fetch or pipelined, including the
+// DATE answer that follows it on a compressing connection.
+func (c *Conn) readAnswer(fn func([]byte) error) error {
 	code, line, err := c.status()
 	if err != nil {
 		return err

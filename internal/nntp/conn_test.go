@@ -191,3 +191,38 @@ func TestCallbackStop(t *testing.T) {
 		collect(t, c, false, 3000, 3100)
 	}
 }
+
+// TestPipelined: several ranges in one go, a cut one among them, each article once.
+func TestPipelined(t *testing.T) {
+	g := kitGroup()
+	s := start(t, testkit.Faults{Compress4K: true})
+	a, b, _ := g.Find4K("XHDR", 20000, 26000, true, 100_000)
+	ranges := []Range{{1000, 5999}, {a, b}, {6000, 6000}, {70000, 70010}, {7000, 7999}}
+	for _, compress := range []bool{true, false} {
+		c := dial(t, s, compress)
+		next := make([]int, len(ranges))
+		for i, r := range ranges {
+			next[i] = r.First
+		}
+		err := c.HeadersPipelined(context.Background(), ranges, func(i, n int, _ []byte) error {
+			if n != next[i] {
+				return fmt.Errorf("range %d: got %d, want %d", i, n, next[i])
+			}
+			next[i]++
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, r := range ranges {
+			want := min(r.Last, g.Last) + 1
+			if r.First > g.Last {
+				want = r.First
+			}
+			if next[i] != want {
+				t.Fatalf("compress=%v range %d: stopped at %d, want %d", compress, i, next[i], want)
+			}
+		}
+		collect(t, c, true, 8000, 8100) // still in sync
+	}
+}

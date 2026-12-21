@@ -1,0 +1,200 @@
+package pool
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/baunauhau/nzblnk-turbo/internal/nntp"
+	"github.com/baunauhau/nzblnk-turbo/internal/testkit"
+)
+
+func groups() []testkit.Group {
+	return []testkit.Group{{Name: "alt.binaries.a", First: 1, Last: 50000}, {Name: "alt.binaries.b", First: 1, Last: 50000}}
+}
+
+func newPool(t *testing.T, serverMax, poolMax int, f testkit.Faults, tune func(*Config)) (*Pool, *testkit.Server) {
+	s := testkit.Start(t, testkit.Options{User: "u", Pass: "p", MaxConns: serverMax, Groups: groups(), Faults: f})
+	cfg := Config{NNTP: nntp.Config{Addr: s.Addr(), User: "u", Pass: "p", Compress: true}, MaxConns: poolMax}
+	if tune != nil {
+		tune(&cfg)
+	}
+	p := New(cfg)
+	t.Cleanup(p.Close)
+	return p, s
+}
+
+func get(t *testing.T, p *Pool, group string) *nntp.Conn {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, err := p.Get(ctx, group)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestReuseAndGroups(t *testing.T) {
+	p, s := newPool(t, 0, 4, testkit.Faults{}, nil)
+	a := get(t, p, "alt.binaries.a")
+	b := get(t, p, "alt.binaries.b")
+	p.Put(a)
+	p.Put(b)
+	// the idle connection already in the group is preferred: no GROUP needed
+	c := get(t, p, "alt.binaries.a")
+	if c != a || s.Count("GROUP") != 2 {
+		t.Fatalf("reuse: same=%v, GROUP %d times", c == a, s.Count("GROUP"))
+	}
+	if err := c.Headers(context.Background(), 1, 100, func(int, []byte) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	p.Put(c)
+	d := get(t, p, "alt.binaries.b")
+	p.Put(d)
+	if st := p.Stats(); st.Dials != 2 || st.Open != 2 || st.Idle != 2 {
+		t.Fatalf("stats %+v", st)
+	}
+}
+
+func TestLimitWaits(t *testing.T) {
+	p, _ := newPool(t, 0, 2, testkit.Faults{}, nil)
+	a := get(t, p, "alt.binaries.a")
+	get(t, p, "alt.binaries.a")
+	got := make(chan *nntp.Conn)
+	go func() { c, _ := p.Get(context.Background(), "alt.binaries.a"); got <- c }()
+	select {
+	case <-got:
+		t.Fatal("third connection over the limit")
+	case <-time.After(150 * time.Millisecond):
+	}
+	p.Put(a)
+	select {
+	case c := <-got:
+		if c != a {
+			t.Fatal("not the returned connection")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("waiting Get not woken by Put")
+	}
+	// a cancelled wait returns the context error
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := p.Get(ctx, "alt.binaries.a"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("cancelled wait: %v", err)
+	}
+}
+
+// TestRefused: another program uses part of the plan's connections; the pool lowers its
+// limit to what the server accepts and keeps working, then raises it again.
+func TestRefused(t *testing.T) {
+	p, _ := newPool(t, 2, 4, testkit.Faults{}, func(c *Config) { c.RefusedWait = 1500 * time.Millisecond })
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	maxInUse, inUse := 0, 0
+	for range 6 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			c := get(t, p, "alt.binaries.a")
+			mu.Lock()
+			inUse++
+			maxInUse = max(maxInUse, inUse)
+			mu.Unlock()
+			c.Headers(context.Background(), 1, 2000, func(int, []byte) error { return nil })
+			time.Sleep(50 * time.Millisecond)
+			mu.Lock()
+			inUse--
+			mu.Unlock()
+			p.Put(c)
+		}()
+	}
+	wg.Wait()
+	st := p.Stats()
+	if st.Refused == 0 || maxInUse > 2 || st.Limit > 2 {
+		t.Fatalf("refusal not handled: %+v, max in use %d", st, maxInUse)
+	}
+	time.Sleep(1600 * time.Millisecond)
+	get(t, p, "alt.binaries.a") // raises the limit again
+	if st := p.Stats(); st.Limit != 4 {
+		t.Fatalf("limit not raised again: %+v", st)
+	}
+}
+
+func TestDiscardAndPing(t *testing.T) {
+	p, s := newPool(t, 0, 2, testkit.Faults{}, func(c *Config) { c.CheckAfter = 50 * time.Millisecond })
+	a := get(t, p, "alt.binaries.a")
+	a.Abort()
+	p.Put(a) // unusable: discarded
+	if st := p.Stats(); st.Open != 0 || st.Discarded != 1 {
+		t.Fatalf("after discard %+v", st)
+	}
+	b := get(t, p, "alt.binaries.a")
+	p.Put(b)
+	time.Sleep(80 * time.Millisecond)
+	before := s.Count("DATE")
+	get(t, p, "alt.binaries.a")
+	if s.Count("DATE") != before+1 || p.Stats().Pings != 1 {
+		t.Fatal("long idle connection not checked")
+	}
+}
+
+func TestIdleClose(t *testing.T) {
+	p, s := newPool(t, 0, 2, testkit.Faults{}, func(c *Config) { c.IdleClose = 50 * time.Millisecond })
+	p.Put(get(t, p, "alt.binaries.a"))
+	deadline := time.Now().Add(2 * time.Second)
+	for p.Stats().Open != 0 || s.Active() != 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("idle connection not closed: %+v, server %d", p.Stats(), s.Active())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// TestWatch: a request that stalls is aborted after the silence, not before.
+func TestWatch(t *testing.T) {
+	stall := testkit.Faults{Stall: func(cmd string, first, last int) (int, bool) { return 100, first == 1000 }, Delay: 0}
+	p, _ := newPool(t, 0, 2, stall, nil)
+	c := get(t, p, "alt.binaries.a")
+	// a healthy request is not aborted
+	stop := Watch(c, 300*time.Millisecond)
+	if err := c.Headers(context.Background(), 1, 999, func(int, []byte) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	stop()
+	time.Sleep(400 * time.Millisecond)
+	if !c.Usable() {
+		t.Fatal("watch aborted an idle connection after stop")
+	}
+	stop = Watch(c, 200*time.Millisecond)
+	t0 := time.Now()
+	err := c.Headers(context.Background(), 1000, 1999, func(int, []byte) error { return nil })
+	stop()
+	if !errors.Is(err, nntp.ErrAborted) || time.Since(t0) < 200*time.Millisecond || time.Since(t0) > time.Second {
+		t.Fatalf("stall: %v after %s", err, time.Since(t0))
+	}
+	p.Put(c)
+	if st := p.Stats(); st.Discarded != 1 || st.Open != 0 {
+		t.Fatalf("aborted connection kept: %+v", st)
+	}
+}
+
+func TestClose(t *testing.T) {
+	p, s := newPool(t, 0, 2, testkit.Faults{}, nil)
+	a := get(t, p, "alt.binaries.a")
+	p.Put(get(t, p, "alt.binaries.a"))
+	p.Close()
+	if _, err := p.Get(context.Background(), "alt.binaries.a"); !errors.Is(err, ErrClosed) {
+		t.Fatalf("get after close: %v", err)
+	}
+	p.Put(a)
+	deadline := time.Now().Add(2 * time.Second)
+	for s.Active() != 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d connections still open", s.Active())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
