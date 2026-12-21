@@ -1,0 +1,193 @@
+package nntp
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/baunauhau/nzblnk-turbo/internal/testkit"
+)
+
+const group = "alt.binaries.test"
+
+func kitGroup() testkit.Group { return testkit.Group{Name: group, First: 1000, Last: 60000} }
+
+func start(t *testing.T, f testkit.Faults) *testkit.Server {
+	return testkit.Start(t, testkit.Options{User: "u", Pass: "p", MaxConns: 4, Groups: []testkit.Group{kitGroup()}, Faults: f})
+}
+
+func dial(t *testing.T, s *testkit.Server, compress bool) *Conn {
+	t.Helper()
+	c, err := Dial(context.Background(), Config{Addr: s.Addr(), User: "u", Pass: "p", Compress: compress})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	if _, err := c.Group(group); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// collect reads a range and checks that every article came exactly once, in order.
+func collect(t *testing.T, c *Conn, overview bool, a, b int) []string {
+	t.Helper()
+	var got []string
+	next := a
+	fn := func(n int, v []byte) error {
+		if n != next {
+			return fmt.Errorf("got article %d, want %d", n, next)
+		}
+		next++
+		got = append(got, string(v))
+		return nil
+	}
+	var err error
+	if overview {
+		err = c.Overview(context.Background(), a, b, fn)
+	} else {
+		err = c.Headers(context.Background(), a, b, fn)
+	}
+	if err != nil {
+		t.Fatalf("%d-%d: %v", a, b, err)
+	}
+	if next != b+1 {
+		t.Fatalf("%d-%d: stopped before %d", a, b, next)
+	}
+	return got
+}
+
+func TestDialErrors(t *testing.T) {
+	s := start(t, testkit.Faults{})
+	if _, err := Dial(context.Background(), Config{Addr: s.Addr(), User: "u", Pass: "x"}); !errors.Is(err, ErrAuth) {
+		t.Fatalf("wrong password: %v", err)
+	}
+	c := dial(t, s, false)
+	if _, err := c.Group("alt.binaries.none"); !errors.Is(err, ErrNoGroup) {
+		t.Fatalf("missing group: %v", err)
+	}
+	for range 3 {
+		dial(t, s, false)
+	}
+	if _, err := Dial(context.Background(), Config{Addr: s.Addr(), User: "u", Pass: "p"}); !errors.Is(err, ErrTooManyConnections) {
+		t.Fatalf("fifth connection: %v", err)
+	}
+}
+
+func TestBasics(t *testing.T) {
+	s := start(t, testkit.Faults{})
+	for _, compress := range []bool{false, true} {
+		c := dial(t, s, compress)
+		if c.Compressed() != compress {
+			t.Fatalf("compressed = %v", c.Compressed())
+		}
+		if d, err := c.Date(); err != nil || time.Since(d) > time.Minute {
+			t.Fatalf("date %v %v", d, err)
+		}
+		if ok, err := c.Stat(1500); !ok || err != nil {
+			t.Fatalf("stat %v %v", ok, err)
+		}
+		if ok, _ := c.Stat(999); ok {
+			t.Fatal("stat outside the group")
+		}
+		g := kitGroup()
+		subj := collect(t, c, false, 2000, 6999)
+		if _, want, _ := strings.Cut(string(g.Line("XHDR", 2000)), " "); subj[0] != want {
+			t.Fatalf("subject %q", subj[0])
+		}
+		ov := collect(t, c, true, 59990, 60000)
+		if strings.Count(ov[0], "\t") != 7 {
+			t.Fatalf("overview %q", ov[0])
+		}
+		// outside the group: no lines, connection stays in sync
+		if err := c.Headers(context.Background(), 70000, 70010, func(int, []byte) error { t.Fatal("line"); return nil }); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Date(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestCut4K: answers cut by the 4 KiB fault are recovered, also when nothing came (the
+// whole answer was one block), and the connection stays usable.
+func TestCut4K(t *testing.T) {
+	g := kitGroup()
+	s := start(t, testkit.Faults{Compress4K: true})
+	c := dial(t, s, true)
+	for _, tc := range []struct {
+		cmd    string
+		minLen int
+	}{{"XHDR", 4096}, {"XHDR", 200_000}, {"XOVER", 4096}, {"XOVER", 300_000}} {
+		a, b, ok := g.Find4K(tc.cmd, 1000, 9000, true, tc.minLen)
+		if !ok {
+			t.Fatalf("%s: no 4 KiB range", tc.cmd)
+		}
+		before := s.Count(tc.cmd)
+		collect(t, c, tc.cmd == "XOVER", a, b)
+		if s.Count(tc.cmd)-before < 2 {
+			t.Fatalf("%s %d-%d: the cut answer was not re-requested", tc.cmd, a, b)
+		}
+		if !c.Usable() {
+			t.Fatal("connection unusable after a cut answer")
+		}
+	}
+}
+
+// TestAbortStall: a stalled answer is ended by Abort from another goroutine or by the
+// context, quickly, and the connection reports ErrAborted.
+func TestAbortStall(t *testing.T) {
+	stall := testkit.Faults{Stall: func(cmd string, first, last int) (int, bool) { return 10, first == 5000 }}
+	s := start(t, stall)
+	for _, compress := range []bool{false, true} {
+		c := dial(t, s, compress)
+		go func() {
+			for time.Since(c.LastData()) < 200*time.Millisecond {
+				time.Sleep(20 * time.Millisecond)
+			}
+			c.Abort()
+		}()
+		n := 0
+		t0 := time.Now()
+		err := c.Headers(context.Background(), 5000, 5999, func(int, []byte) error { n++; return nil })
+		if !errors.Is(err, ErrAborted) || time.Since(t0) > 2*time.Second {
+			t.Fatalf("compress=%v: err %v after %s", compress, err, time.Since(t0))
+		}
+		if n != 10 {
+			t.Fatalf("compress=%v: %d lines before the stall, want 10", compress, n)
+		}
+		if c.Usable() {
+			t.Fatal("aborted connection still usable")
+		}
+		c2 := dial(t, s, compress)
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		err = c2.Overview(ctx, 5000, 5100, func(int, []byte) error { return nil })
+		cancel()
+		if !errors.Is(err, ErrAborted) {
+			t.Fatalf("context: %v", err)
+		}
+	}
+}
+
+// TestCallbackStop: an error from fn is returned, but the connection stays in sync.
+func TestCallbackStop(t *testing.T) {
+	s := start(t, testkit.Faults{})
+	stopErr := errors.New("enough")
+	for _, compress := range []bool{false, true} {
+		c := dial(t, s, compress)
+		n := 0
+		err := c.Headers(context.Background(), 1000, 3000, func(int, []byte) error {
+			if n++; n == 5 {
+				return stopErr
+			}
+			return nil
+		})
+		if !errors.Is(err, stopErr) || n != 5 {
+			t.Fatalf("err %v after %d lines", err, n)
+		}
+		collect(t, c, false, 3000, 3100)
+	}
+}
