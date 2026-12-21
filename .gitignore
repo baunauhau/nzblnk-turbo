@@ -1,0 +1,7 @@
+/nzblnk-turbo
+/nzblnk-turbo.exe
+/builds/
+*.conf
+*.log
+*.nzb
+/.bench/
