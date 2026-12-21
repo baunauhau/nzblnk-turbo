@@ -90,6 +90,7 @@ type ScanStats struct {
 	Lines                            int // lines delivered (each article once)
 	FailedArticles                   int
 	Stopped                          bool // the sink ended the scan early
+	Split                            int  // chunks split into pieces after failing
 	Probes                           int  // probe requests sent
 	ProbeHit                         int  // article of the first probe hit (0 = none)
 	ProbeHitAfter                    time.Duration
@@ -107,6 +108,32 @@ type chunk struct {
 	fails       int
 	done        bool
 	queued      bool // in the retry queue
+	piece       bool // part of a chunk that kept failing (not split again)
+}
+
+// rescueParts: a chunk that keeps failing is split into this many pieces (at least
+// rescueMin articles each), read again before new chunks. The server answers different
+// bounds differently (another compressed stream, another backend request).
+const (
+	rescueParts = 4
+	rescueMin   = 100
+)
+
+// split returns the unread rest from..last of c as pieces that keep its delivered bits.
+func (c *chunk) split(from int) []*chunk {
+	size := max(rescueMin, (c.last-from+rescueParts)/rescueParts)
+	var out []*chunk
+	for a := from; a <= c.last; a += size {
+		b := min(a+size-1, c.last)
+		p := &chunk{first: a, last: b, seen: make([]uint64, (b-a+64)/64), piece: true}
+		for n := a; n <= b; n++ {
+			if c.bit(n) {
+				p.set(n)
+			}
+		}
+		out = append(out, p)
+	}
+	return out
 }
 
 type copyRun struct {
@@ -383,6 +410,12 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 					c.fails++ // no copy got anywhere
 				}
 				switch {
+				case c.fails >= opts.Retries && !c.piece && c.last-c.covered(finished[c]) > rescueMin:
+					// read the rest again in pieces, before any new chunk
+					pieces := c.split(c.covered(finished[c]) + 1)
+					st.Split++
+					finish(c)
+					chunks = append(chunks[:next:next], append(pieces, chunks[next:]...)...)
 				case c.fails >= opts.Retries:
 					st.ChunksFailed++
 					st.FailedArticles += c.last - c.covered(finished[c])

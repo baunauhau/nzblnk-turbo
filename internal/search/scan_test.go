@@ -19,6 +19,7 @@ type fake struct {
 	missing  func(n int) bool                     // article does not exist
 	hangAt   func(first, last int, call int) int  // hang after this article (-1 = no hang)
 	failAt   func(first, last int, call int) bool // fail at once, nothing read
+	errAfter func(first, last int, call int) int  // fail after this article (-1 = no)
 	delay    func(first, last int) time.Duration  // per request
 	calls    sync.Map                             // "first-last" -> *atomic.Int64
 	requests atomic.Int64
@@ -53,6 +54,9 @@ func (f *fake) fetch(ctx context.Context, first, last int, line func(int, []byte
 		if n == hang {
 			<-ctx.Done()
 			return ctx.Err()
+		}
+		if f.errAfter != nil && n == f.errAfter(first, last, call) {
+			return errors.New("connection lost")
 		}
 	}
 	return nil
@@ -164,13 +168,46 @@ func TestScanStop(t *testing.T) {
 }
 
 func TestScanFailures(t *testing.T) {
-	// one chunk always fails: given up, the rest is read
+	// requests ending at 3000 always fail: the chunk is split, the last piece given up
 	f := &fake{failAt: func(first, last, call int) bool { return last == 3000 }}
-	got := 0
+	got := map[int]int{}
 	st, err := Scan(context.Background(), quick(ScanOptions{First: 1, Last: 10_000, Chunk: 1000, Workers: 3}), f.fetch,
-		func(int, []byte) bool { got++; return false })
-	if err != nil || st.ChunksFailed != 1 || st.FailedArticles != 1000 || got != 9000 {
-		t.Fatalf("err %v, got %d, %+v", err, got, st)
+		func(n int, _ []byte) bool { got[n]++; return false })
+	if err != nil || st.Split != 1 || st.ChunksFailed != 1 || st.FailedArticles != 250 || len(got) != 9750 {
+		t.Fatalf("err %v, got %d, %+v", err, len(got), st)
+	}
+	// only the exact bounds of one chunk fail (a range fault): the pieces read all of it
+	f = &fake{failAt: func(first, last, call int) bool { return first == 2001 && last == 3000 }}
+	got = map[int]int{}
+	st, err = Scan(context.Background(), quick(ScanOptions{First: 1, Last: 10_000, Chunk: 1000, Workers: 3}), f.fetch,
+		func(n int, _ []byte) bool { got[n]++; return false })
+	if err != nil || st.Split != 1 || st.ChunksFailed != 0 || len(got) != 10_000 {
+		t.Fatalf("err %v, got %d, %+v", err, len(got), st)
+	}
+	for n, k := range got {
+		if k != 1 {
+			t.Fatalf("article %d delivered %d times", n, k)
+		}
+	}
+	// requests from 4401 to 5000 fail at once, the first one after reading 4001..4400: only
+	// the rest is split, nothing comes twice
+	f = &fake{failAt: func(first, last, call int) bool { return first == 4401 && last == 5000 },
+		errAfter: func(first, last, call int) int {
+			if last == 5000 {
+				return 4400
+			}
+			return -1
+		}}
+	got = map[int]int{}
+	st, err = Scan(context.Background(), quick(ScanOptions{First: 1, Last: 10_000, Chunk: 1000, Workers: 3}), f.fetch,
+		func(n int, _ []byte) bool { got[n]++; return false })
+	if err != nil || st.Split != 1 || st.ChunksFailed != 0 || len(got) != 10_000 {
+		t.Fatalf("err %v, got %d, %+v", err, len(got), st)
+	}
+	for n, k := range got {
+		if k != 1 {
+			t.Fatalf("article %d delivered %d times", n, k)
+		}
 	}
 	// a chunk failing twice then working is read completely
 	f = &fake{failAt: func(first, last, call int) bool { return last == 3000 && call <= 2 }}
