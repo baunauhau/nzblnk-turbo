@@ -56,6 +56,9 @@ type FindRequest struct {
 	Log func(string)
 	// Detail, if set, gets details for a debug log (scan statistics)
 	Detail func(string)
+	// Done: what an earlier, narrower search of this header has read, per group; those
+	// articles are not read again (see Request.Skip). FindResult.Read gives it.
+	Done map[string]Read
 	// tuning for tests
 	scan ScanOptions
 }
@@ -86,6 +89,26 @@ type FindResult struct {
 	Groups   []GroupResult
 	NZBs     []*nzbparser.Nzb // every post found, in the order found
 	Complete bool             // one of them is complete
+}
+
+// Read is what a search read in one group: all of First..Last, and the hits there.
+type Read struct {
+	First, Last int
+	Hits        map[int]string
+}
+
+// Read returns, per group, the range a search read completely (not stopped early, nothing
+// given up), for FindRequest.Done of a wider search.
+func (r FindResult) Read() map[string]Read {
+	out := map[string]Read{}
+	for _, g := range r.Groups {
+		s := g.Result.Subjects
+		if g.Err != nil || s.Stopped || s.ChunksFailed > 0 || s.FailedArticles > 0 {
+			continue
+		}
+		out[g.Plan.Group] = Read{First: g.Plan.First, Last: g.Plan.Last, Hits: g.Result.Matched}
+	}
+	return out
 }
 
 const (
@@ -175,6 +198,10 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 		logf("Searching %s: articles %d to %d (%d), starting at %d", plan.Group, plan.First, plan.Last, plan.Size(), plan.Center)
 		sreq := Request{Group: plan.Group, Header: req.Header, First: plan.First, Last: plan.Last,
 			Center: plan.Center, Workers: req.Workers, StopWhenComplete: req.StopWhenComplete, scan: req.scan}
+		if d, ok := req.Done[plan.Group]; ok {
+			sreq.Skip, sreq.Known = [2]int{d.First, d.Last}, d.Hits
+			logf("%s: articles %d to %d were read before: only the rest", plan.Group, d.First, d.Last)
+		}
 		if req.Probing && req.Workers >= 8 && plan.Size() >= probeMinRange && plan.Rate > 0 {
 			sreq.ProbeSpacing = max(int(plan.Rate*probeSecondsOfPost), probeMinSpacing)
 		}

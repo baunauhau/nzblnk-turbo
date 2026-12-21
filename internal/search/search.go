@@ -28,6 +28,11 @@ type Request struct {
 	ProbeSpacing int
 	// Subjects, if set, gets every subject read (for the header index).
 	Subjects func(num int, subject []byte)
+	// Skip: articles an earlier search of this header has read (zero = none); Known: the
+	// hits it found there (article -> subject). Both together let a wider search read only
+	// the new part of the range and still build the whole post.
+	Skip  [2]int
+	Known map[int]string
 	// tuning for tests
 	scan ScanOptions
 }
@@ -47,6 +52,8 @@ type Result struct {
 	SubjectTime    time.Duration
 	OverviewTime   time.Duration
 	OverviewRanges int
+	// Matched: every hit (article -> subject), Known included
+	Matched map[int]string
 }
 
 // Overview ranges: a new range starts after a gap of more than overviewGap articles or
@@ -65,9 +72,13 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (Result, error) {
 	}
 	m := match.NewMatcher(req.Header)
 	seen := match.NewCompleteness()
-	hits := map[int]struct{}{}
+	hits := map[int]string{}
+	for n, subj := range req.Known {
+		hits[n] = subj
+		seen.Add(subj)
+	}
 	o := req.scan
-	o.First, o.Last, o.Center, o.Workers = req.First, req.Last, req.Center, req.Workers
+	o.First, o.Last, o.Center, o.Workers, o.Skip = req.First, req.Last, req.Center, req.Workers, req.Skip
 	if req.ProbeSpacing > 0 {
 		center := req.Center
 		if center <= 0 || center > req.Last {
@@ -84,8 +95,8 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (Result, error) {
 		if !m.Match(subject) {
 			return false
 		}
-		hits[n] = struct{}{}
-		seen.Add(string(subject))
+		hits[n] = string(subject)
+		seen.Add(hits[n])
 		complete := seen.Complete()
 		if req.Progress != nil {
 			f, tf := seen.Progress()
@@ -93,7 +104,7 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (Result, error) {
 		}
 		return req.StopWhenComplete && complete
 	})
-	res.Subjects, res.SubjectTime, res.Hits = st, time.Since(t0), len(hits)
+	res.Subjects, res.SubjectTime, res.Hits, res.Matched = st, time.Since(t0), len(hits), hits
 	if err != nil || len(hits) == 0 {
 		return res, err
 	}
@@ -119,7 +130,7 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (Result, error) {
 }
 
 // hitRanges groups the hit articles into ranges for the overview requests.
-func hitRanges(hits map[int]struct{}) [][2]int {
+func hitRanges(hits map[int]string) [][2]int {
 	nums := make([]int, 0, len(hits))
 	for n := range hits {
 		nums = append(nums, n)

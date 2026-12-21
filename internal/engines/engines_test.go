@@ -141,3 +141,39 @@ func TestDirect(t *testing.T) {
 		t.Fatal("no name")
 	}
 }
+
+// A wider search reads only the new part and still builds the whole post from the hits
+// of the first one.
+func TestDirectWiden(t *testing.T) {
+	base := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	g := testkit.Group{Name: "alt.binaries.test", First: 1, Last: 100_000, Article: func(n int) testkit.Article {
+		a := testkit.DefaultArticle(n)
+		a.Date = base.Add(time.Duration(n) * 10 * time.Second)
+		// file 1 next to the date, file 2 about 2.8 hours later: outside +-2 h, inside +-4 h
+		if f := map[int]int{50_000: 1, 50_001: 1, 51_000: 2, 51_001: 2}[n]; f > 0 {
+			a.Subject = fmt.Sprintf(`Wide Post [%d/2] - "w%d.rar" yEnc (%d/2)`, f, f, n%2+1)
+			a.MessageID = fmt.Sprintf("<w%d@testkit>", n)
+		}
+		return a
+	}}
+	s := testkit.Start(t, testkit.Options{Groups: []testkit.Group{g}, MaxConns: 8})
+	p := pool.New(pool.Config{NNTP: nntp.Config{Addr: s.Addr()}, MaxConns: 8})
+	defer p.Close()
+	d := &Direct{Pool: p, Workers: 8, Hours: 2, Forward: 2, NoDate: 72}
+	var msgs []string
+	q := Query{Header: "Wide Post", Groups: []string{g.Name}, Date: base.Add(500_000 * time.Second), Exact: true,
+		Progress: func(m string) { msgs = append(msgs, m) }}
+	n, err := d.Search(context.Background(), q)
+	if err != nil || n.Files.Len() != 1 {
+		t.Fatalf("first search: %v %+v", err, n)
+	}
+	msgs = nil
+	q.Widen = 2
+	n, err = d.Search(context.Background(), q)
+	if err != nil || n.Files.Len() != 2 || n.Segments != 4 {
+		t.Fatalf("wider search: %v %+v %v", err, n, msgs)
+	}
+	if !strings.Contains(strings.Join(msgs, "\n"), "were read before: only the rest") {
+		t.Fatalf("the wider search read everything again: %v", msgs)
+	}
+}

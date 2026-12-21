@@ -296,3 +296,50 @@ func TestProbeGrid(t *testing.T) {
 		t.Fatalf("limit: %d %d", len(g), c)
 	}
 }
+
+func TestScanSkip(t *testing.T) {
+	var mu sync.Mutex
+	var asked [][2]int
+	f := &fake{}
+	fetch := func(ctx context.Context, first, last int, line func(int, []byte)) error {
+		mu.Lock()
+		asked = append(asked, [2]int{first, last})
+		mu.Unlock()
+		return f.fetch(ctx, first, last, line)
+	}
+	got := map[int]int{}
+	o := quick(ScanOptions{First: 1, Last: 10_000, Chunk: 1000, Workers: 3, Center: 5000, Skip: [2]int{2500, 7500},
+		Probes: []int{5000, 9000}, ProbeCoarse: 2, Probe: func([]byte) bool { return false }})
+	st, err := Scan(context.Background(), o, fetch, func(n int, _ []byte) bool { got[n]++; return false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for n := 1; n <= 10_000; n++ {
+		want := 1
+		if n >= 2500 && n <= 7500 {
+			want = 0
+		}
+		if got[n] != want {
+			t.Fatalf("article %d delivered %d times", n, got[n])
+		}
+	}
+	for _, r := range asked {
+		if r[1] >= 2500 && r[0] <= 7500 && r[1]-r[0] >= o.ProbeWindow { // a chunk, not the probe at 9000
+			t.Fatalf("request %v reaches into the skipped part", r)
+		}
+	}
+	if st.Probes != 1 || st.Chunks != 6 {
+		t.Fatalf("probes %d (want 1: 5000 is skipped), chunks %d (want 6)", st.Probes, st.Chunks)
+	}
+	// the skipped part inside one chunk: the parts left and right of it only
+	got = map[int]int{}
+	if st, err := Scan(context.Background(), ScanOptions{First: 1, Last: 5000, Skip: [2]int{2000, 3000}}, fetch,
+		func(n int, _ []byte) bool { got[n]++; return false }); err != nil || st.Chunks != 2 || len(got) != 3999 || got[2000]+got[3000] != 0 {
+		t.Fatalf("%+v %v, %d articles", st, err, len(got))
+	}
+	// all skipped: nothing to read
+	if st, err := Scan(context.Background(), ScanOptions{First: 1, Last: 1000, Skip: [2]int{1, 1000}}, fetch,
+		func(int, []byte) bool { return false }); err != nil || st.Chunks != 0 {
+		t.Fatalf("%+v %v", st, err)
+	}
+}

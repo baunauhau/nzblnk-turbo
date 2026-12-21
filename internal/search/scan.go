@@ -19,6 +19,10 @@ type ScanOptions struct {
 	// Ranges, if set, are read instead of First..Last in chunks: one request each, in the
 	// given order (e.g. the article ranges holding the hits).
 	Ranges [][2]int
+	// Skip: articles already read by an earlier scan (First..Last mode; zero = none):
+	// chunks inside it are not read, chunks reaching into it are cut back, and no probe
+	// goes there.
+	Skip [2]int
 	// Center: chunks are read in order of their distance to it (the article at the date of
 	// the post). 0 = newest first.
 	Center int
@@ -181,16 +185,38 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 				chunks = append(chunks, &chunk{first: r[0], last: r[1], seen: make([]uint64, (r[1]-r[0]+64)/64)})
 			}
 		}
-	} else {
+	}
+	var byPos []*chunk // chunk mode: index (n-First)/Chunk, skipped chunks included
+	skipped := func(n int) bool { return opts.Skip[1] > 0 && n >= opts.Skip[0] && n <= opts.Skip[1] }
+	if opts.Ranges == nil {
 		for a := opts.First; a <= opts.Last; a += opts.Chunk {
 			b := min(a+opts.Chunk-1, opts.Last)
-			chunks = append(chunks, &chunk{first: a, last: b, seen: make([]uint64, (b-a+64)/64)})
+			switch {
+			case skipped(a) && skipped(b):
+				byPos = append(byPos, &chunk{first: a, last: b, done: true})
+				continue
+			case skipped(a):
+				a2 := opts.Skip[1] + 1
+				c := &chunk{first: a2, last: b, seen: make([]uint64, (b-a2+64)/64)}
+				byPos, chunks = append(byPos, c), append(chunks, c)
+			case skipped(b):
+				b2 := opts.Skip[0] - 1
+				c := &chunk{first: a, last: b2, seen: make([]uint64, (b2-a+64)/64)}
+				byPos, chunks = append(byPos, c), append(chunks, c)
+			case opts.Skip[1] > 0 && a < opts.Skip[0] && opts.Skip[1] < b: // the skipped part lies inside
+				l, r := opts.Skip[0]-1, opts.Skip[1]+1
+				c := &chunk{first: a, last: l, seen: make([]uint64, (l-a+64)/64)}
+				c2 := &chunk{first: r, last: b, seen: make([]uint64, (b-r+64)/64)}
+				byPos, chunks = append(byPos, c), append(chunks, c, c2) // byPos only steers probes
+			default:
+				c := &chunk{first: a, last: b, seen: make([]uint64, (b-a+64)/64)}
+				byPos, chunks = append(byPos, c), append(chunks, c)
+			}
 		}
 	}
 	if len(chunks) == 0 {
 		return st, nil
 	}
-	byPos := append([]*chunk(nil), chunks...) // chunk mode: index (n-First)/Chunk
 	chunkAt := func(n int) *chunk {
 		if opts.Ranges != nil || n < opts.First || n > opts.Last {
 			return nil
@@ -294,7 +320,7 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 			}
 			p := opts.Probes[probeNext]
 			probeNext++
-			if c := chunkAt(p); c != nil && (c.done || !c.sentAt.IsZero()) {
+			if c := chunkAt(p); skipped(p) || c != nil && (c.done || !c.sentAt.IsZero()) {
 				continue // the scan is already there
 			}
 			st.Probes++

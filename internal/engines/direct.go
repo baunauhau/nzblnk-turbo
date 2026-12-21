@@ -3,6 +3,7 @@ package engines
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/Tensai75/nzbparser"
@@ -22,6 +23,10 @@ type Direct struct {
 	Dates                  search.DateCache   // optional
 	Index                  search.HeaderIndex // optional
 	Now                    func() time.Time   // for tests
+
+	// what the last search read, so a wider one (Query.Widen) reads only the rest
+	lastKey  string
+	lastRead map[string]search.Read
 }
 
 // ErrNoGroups: the direct search needs the groups of the link.
@@ -43,9 +48,15 @@ func (d *Direct) Search(ctx context.Context, q Query) (*nzbparser.Nzb, error) {
 	}
 	w := max(q.Widen, 1)
 	from, to, center := Window(q, d.Hours*w, d.Forward*w, d.NoDate*w, now)
-	res, err := search.Find(ctx, d.Pool, search.FindRequest{Header: q.Header, Groups: q.Groups,
+	freq := search.FindRequest{Header: q.Header, Groups: q.Groups,
 		From: from, To: to, Center: center, Workers: d.Workers, StopWhenComplete: true, Probing: true,
-		Dates: d.Dates, Index: d.Index, Log: q.Progress, Detail: q.Detail})
+		Dates: d.Dates, Index: d.Index, Log: q.Progress, Detail: q.Detail}
+	key := q.Header + "\x00" + strings.Join(q.Groups, ",") + "\x00" + q.Date.String()
+	if w > 1 && key == d.lastKey {
+		freq.Done = d.lastRead
+	}
+	res, err := search.Find(ctx, d.Pool, freq)
+	d.lastKey, d.lastRead = key, res.Read()
 	var best *nzbparser.Nzb
 	for _, n := range res.NZBs {
 		if nzb.Complete(n) {

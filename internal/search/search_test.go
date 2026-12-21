@@ -79,16 +79,16 @@ func TestSearchNothing(t *testing.T) {
 }
 
 func TestHitRanges(t *testing.T) {
-	hits := map[int]struct{}{}
+	hits := map[int]string{}
 	for _, n := range []int{10, 20, 1500, 2600, 2700, 9000} {
-		hits[n] = struct{}{}
+		hits[n] = "s"
 	}
 	got := fmt.Sprint(hitRanges(hits))
 	if got != "[[10 20] [1500 1500] [2600 2700] [9000 9000]]" {
 		t.Fatalf("ranges %s", got)
 	}
 	for n := 20_000; n < 25_000; n += 10 {
-		hits[n] = struct{}{}
+		hits[n] = "s"
 	}
 	for _, r := range hitRanges(hits) {
 		if r[1]-r[0] >= overviewSpan+overviewGap {
