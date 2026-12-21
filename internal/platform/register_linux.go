@@ -12,6 +12,9 @@ import (
 // is left alone, so it can be made the handler again.
 const desktopName = "nzblnk-turbo.desktop"
 
+// updateDB refreshes mimeinfo.cache, which xdg-mime reads (best effort; replaced in tests).
+var updateDB = func(apps string) { exec.Command("update-desktop-database", apps).Run() }
+
 // xdgMime runs xdg-mime (replaced in tests).
 var xdgMime = func(args ...string) (string, error) {
 	out, err := exec.Command("xdg-mime", args...).Output()
@@ -58,6 +61,7 @@ Terminal=true
 	if err := os.WriteFile(file, []byte(entry), 0o644); err != nil {
 		return "", err
 	}
+	updateDB(apps)
 	if _, err := xdgMime("default", desktopName, "x-scheme-handler/"+Scheme); err != nil {
 		return "", fmt.Errorf("xdg-mime: %w", err)
 	}
@@ -75,6 +79,7 @@ func Unregister(d Dirs) (string, error) {
 	}
 	if apps, err := applications(); err == nil {
 		os.Remove(filepath.Join(apps, desktopName))
+		updateDB(apps)
 	}
 	os.Remove(statePath(d))
 	return prev, nil

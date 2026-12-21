@@ -13,6 +13,13 @@ func TestRegisterLinux(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", data)
 	d := Dirs{Config: filepath.Join(t.TempDir(), "cfg")}
 	current := "nzblnk.desktop"
+	updates := 0
+	updateDB = func(apps string) {
+		if apps != filepath.Join(data, "applications") {
+			t.Errorf("update in %s", apps)
+		}
+		updates++
+	}
 	xdgMime = func(args ...string) (string, error) {
 		switch args[0] {
 		case "query":
@@ -41,6 +48,9 @@ func TestRegisterLinux(t *testing.T) {
 		t.Fatalf("%s", b)
 	}
 	prev, err := Unregister(d)
+	if updates != 3 {
+		t.Errorf("mimeinfo.cache updated %d times, want 3", updates)
+	}
 	if err != nil || prev != "nzblnk.desktop" || current != "nzblnk.desktop" {
 		t.Fatalf("%q %v %s", prev, err, current)
 	}
