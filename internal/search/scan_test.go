@@ -1,0 +1,221 @@
+package search
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/baunauhau/nzblnk-turbo/internal/nntp"
+	"github.com/baunauhau/nzblnk-turbo/internal/pool"
+	"github.com/baunauhau/nzblnk-turbo/internal/testkit"
+)
+
+// fake is a FetchFunc with per-range behaviour.
+type fake struct {
+	missing  func(n int) bool                     // article does not exist
+	hangAt   func(first, last int, call int) int  // hang after this article (-1 = no hang)
+	failAt   func(first, last int, call int) bool // fail at once, nothing read
+	delay    func(first, last int) time.Duration  // per request
+	calls    sync.Map                             // "first-last" -> *atomic.Int64
+	requests atomic.Int64
+}
+
+func (f *fake) fetch(ctx context.Context, first, last int, line func(int, []byte)) error {
+	f.requests.Add(1)
+	v, _ := f.calls.LoadOrStore(fmt.Sprintf("%d", last), new(atomic.Int64)) // count per chunk (same last)
+	call := int(v.(*atomic.Int64).Add(1))
+	if f.delay != nil {
+		select {
+		case <-time.After(f.delay(first, last)):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	if f.failAt != nil && f.failAt(first, last, call) {
+		return errors.New("server error")
+	}
+	hang := -1
+	if f.hangAt != nil {
+		hang = f.hangAt(first, last, call)
+	}
+	for n := first; n <= last; n++ {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if f.missing != nil && f.missing(n) {
+			continue
+		}
+		line(n, []byte(fmt.Sprintf("subject %d", n)))
+		if n == hang {
+			<-ctx.Done()
+			return ctx.Err()
+		}
+	}
+	return nil
+}
+
+func quick(o ScanOptions) ScanOptions {
+	o.HedgeAfter, o.IdleHedge = 60*time.Millisecond, 30*time.Millisecond
+	return o
+}
+
+// run scans and checks that every existing article came exactly once.
+func run(t *testing.T, o ScanOptions, f *fake) ScanStats {
+	t.Helper()
+	got := map[int]int{}
+	st, err := Scan(context.Background(), o, f.fetch, func(n int, _ []byte) bool { got[n]++; return false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for n := o.First; n <= o.Last; n++ {
+		want := 1
+		if f.missing != nil && f.missing(n) {
+			want = 0
+		}
+		if got[n] != want {
+			t.Fatalf("article %d delivered %d times (stats %+v)", n, got[n], st)
+		}
+	}
+	if st.Lines != len(got) {
+		t.Fatalf("lines %d, delivered %d", st.Lines, len(got))
+	}
+	return st
+}
+
+func TestScanAll(t *testing.T) {
+	f := &fake{missing: func(n int) bool { return n%97 == 0 || (n >= 3000 && n < 3400) }}
+	st := run(t, quick(ScanOptions{First: 1, Last: 20_000, Chunk: 1000, Workers: 4}), f)
+	if st.ChunksDone != 20 || st.Hedges != 0 || st.ChunksFailed != 0 {
+		t.Fatalf("stats %+v", st)
+	}
+}
+
+func TestScanOrder(t *testing.T) {
+	f := &fake{}
+	var first []int
+	_, err := Scan(context.Background(), ScanOptions{First: 1, Last: 50_000, Chunk: 1000, Workers: 1, Center: 30_500}, f.fetch,
+		func(n int, _ []byte) bool {
+			if len(first) == 0 || (n-1)/1000 != (first[len(first)-1]-1)/1000 {
+				first = append(first, n)
+			}
+			return false
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// nearest chunks first: 30001.. then its neighbours alternately
+	if first[0] != 30_001 || (first[1] != 29_001 && first[1] != 31_001) {
+		t.Fatalf("order %v", first[:4])
+	}
+}
+
+// TestScanHedge: a chunk hangs after 10 lines; a second copy reads the rest from article 11
+// on, and the scan does not wait for the hanging one.
+func TestScanHedge(t *testing.T) {
+	var fromSeen atomic.Int64
+	f := &fake{hangAt: func(first, last, call int) int {
+		if last == 5000 {
+			if call == 1 {
+				return 4010
+			}
+			fromSeen.Store(int64(first))
+		}
+		return -1
+	}}
+	t0 := time.Now()
+	st := run(t, quick(ScanOptions{First: 1, Last: 10_000, Chunk: 1000, Workers: 3}), f)
+	if st.Hedges == 0 || fromSeen.Load() != 4011 {
+		t.Fatalf("hedge copy from %d, stats %+v", fromSeen.Load(), st)
+	}
+	if d := time.Since(t0); d > time.Second {
+		t.Fatalf("took %s", d)
+	}
+}
+
+// TestScanStraggler: with nothing new left, idle workers take over a slow chunk early.
+func TestScanStraggler(t *testing.T) {
+	f := &fake{}
+	f.delay = func(first, last int) time.Duration { // the first copy of the last chunk is very slow
+		v, _ := f.calls.Load(fmt.Sprintf("%d", last))
+		if last == 1000 && v.(*atomic.Int64).Load() == 1 {
+			return 10 * time.Second
+		}
+		return time.Millisecond
+	}
+	t0 := time.Now()
+	o := ScanOptions{First: 1, Last: 8000, Chunk: 1000, Workers: 4, HedgeAfter: 5 * time.Second, IdleHedge: 50 * time.Millisecond}
+	st := run(t, o, f)
+	if d := time.Since(t0); d > 2*time.Second || st.Hedges == 0 {
+		t.Fatalf("straggler not taken over: %s, %+v", d, st)
+	}
+}
+
+func TestScanStop(t *testing.T) {
+	f := &fake{delay: func(int, int) time.Duration { return 5 * time.Millisecond }}
+	st, err := Scan(context.Background(), ScanOptions{First: 1, Last: 1_000_000, Chunk: 1000, Workers: 4, Center: 500_000}, f.fetch,
+		func(n int, _ []byte) bool { return n == 500_500 })
+	if err != nil || !st.Stopped || st.Lines > 20_000 {
+		t.Fatalf("stop: %v %+v", err, st)
+	}
+}
+
+func TestScanFailures(t *testing.T) {
+	// one chunk always fails: given up, the rest is read
+	f := &fake{failAt: func(first, last, call int) bool { return last == 3000 }}
+	got := 0
+	st, err := Scan(context.Background(), quick(ScanOptions{First: 1, Last: 10_000, Chunk: 1000, Workers: 3}), f.fetch,
+		func(int, []byte) bool { got++; return false })
+	if err != nil || st.ChunksFailed != 1 || st.FailedArticles != 1000 || got != 9000 {
+		t.Fatalf("err %v, got %d, %+v", err, got, st)
+	}
+	// a chunk failing twice then working is read completely
+	f = &fake{failAt: func(first, last, call int) bool { return last == 3000 && call <= 2 }}
+	if st := run(t, quick(ScanOptions{First: 1, Last: 10_000, Chunk: 1000, Workers: 3}), f); st.ChunksFailed != 0 {
+		t.Fatalf("%+v", st)
+	}
+	// most chunks fail: the scan fails
+	f = &fake{failAt: func(first, last, call int) bool { return last%2000 != 0 || last <= 6000 }}
+	if _, err := Scan(context.Background(), quick(ScanOptions{First: 1, Last: 10_000, Chunk: 1000, Workers: 3}), f.fetch,
+		func(int, []byte) bool { return false }); !errors.Is(err, ErrScanFailed) {
+		t.Fatalf("want ErrScanFailed, got %v", err)
+	}
+}
+
+func TestScanCancel(t *testing.T) {
+	f := &fake{delay: func(int, int) time.Duration { return 50 * time.Millisecond }}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := Scan(ctx, ScanOptions{First: 1, Last: 1_000_000, Chunk: 1000, Workers: 4}, f.fetch,
+		func(int, []byte) bool { return false }); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("cancel: %v", err)
+	}
+}
+
+// TestScanPool: through the pool and the fake server with stalls and the 4 KiB fault.
+func TestScanPool(t *testing.T) {
+	g := testkit.Group{Name: "alt.binaries.test", First: 1, Last: 60_000}
+	stall := func(cmd string, first, last int) (int, bool) { return 50, first == 20_001 } // every first try of this chunk
+	s := testkit.Start(t, testkit.Options{User: "u", Pass: "p", MaxConns: 8, Groups: []testkit.Group{g},
+		Faults: testkit.Faults{Compress4K: true, Stall: stall}})
+	p := pool.New(pool.Config{NNTP: nntp.Config{Addr: s.Addr(), User: "u", Pass: "p", Compress: true}, MaxConns: 8})
+	defer p.Close()
+	got := map[int]int{}
+	t0 := time.Now()
+	st, err := Scan(context.Background(), quick(ScanOptions{First: 1, Last: 60_000, Chunk: 5000, Workers: 8}),
+		PoolHeaders(p, g.Name, 5*time.Second), func(n int, _ []byte) bool { got[n]++; return false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for n := 1; n <= 60_000; n++ {
+		if got[n] != 1 {
+			t.Fatalf("article %d: %d times (%+v)", n, got[n], st)
+		}
+	}
+	if st.Hedges == 0 || time.Since(t0) > 3*time.Second {
+		t.Fatalf("stalled chunk not taken over in time: %s %+v", time.Since(t0), st)
+	}
+}

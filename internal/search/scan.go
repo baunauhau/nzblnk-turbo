@@ -1,0 +1,311 @@
+package search
+
+import (
+	"context"
+	"errors"
+	"sort"
+	"sync"
+	"time"
+)
+
+// FetchFunc reads the lines of articles first..last in ascending order and calls line for
+// each. It returns nil when the whole range has been read. It must stop soon after ctx
+// is cancelled.
+type FetchFunc func(ctx context.Context, first, last int, line func(num int, value []byte)) error
+
+// ScanOptions control Scan. Zero values take the defaults.
+type ScanOptions struct {
+	First, Last int
+	// Center: chunks are read in order of their distance to it (the article at the date of
+	// the post). 0 = newest first.
+	Center int
+	// Chunk: articles per request (default 5,000; measured best on a large provider).
+	Chunk int
+	// Workers: requests at the same time, usually the pool's connections (default 1).
+	Workers int
+	// HedgeAfter: a chunk that has received nothing for this long gets another copy, which
+	// starts after the last line received; the n-th copy waits n times as long (default 4 s).
+	HedgeAfter time.Duration
+	// IdleHedge: when no new chunk is left, a waiting worker takes over a silent chunk after
+	// this time (default 1 s): at the end of a scan, all wait for the slowest chunk.
+	IdleHedge time.Duration
+	// MaxCopies of one chunk at the same time (default 3).
+	MaxCopies int
+	// Retries: a chunk whose copies all failed this often without any progress is given up
+	// (default 3); the scan goes on without it.
+	Retries int
+}
+
+func (o *ScanOptions) defaults() {
+	if o.Chunk <= 0 {
+		o.Chunk = 5000
+	}
+	if o.Workers <= 0 {
+		o.Workers = 1
+	}
+	if o.HedgeAfter <= 0 {
+		o.HedgeAfter = 4 * time.Second
+	}
+	if o.IdleHedge <= 0 {
+		o.IdleHedge = time.Second
+	}
+	if o.MaxCopies <= 0 {
+		o.MaxCopies = 3
+	}
+	if o.Retries <= 0 {
+		o.Retries = 3
+	}
+}
+
+// ScanStats count what a scan did.
+type ScanStats struct {
+	Chunks, ChunksDone, ChunksFailed int
+	Copies, Hedges                   int // requests sent; extra copies among them
+	Lines                            int // lines delivered (each article once)
+	FailedArticles                   int
+	Stopped                          bool // the sink ended the scan early
+}
+
+// ErrScanFailed: more than half of the chunks were given up.
+var ErrScanFailed = errors.New("search: most of the range could not be read")
+
+type chunk struct {
+	first, last int
+	seen        []uint64 // delivered articles, one bit each
+	copies      []*copyRun
+	sentAt      time.Time // when the last copy was sent
+	lastData    time.Time
+	fails       int
+	done        bool
+	queued      bool // in the retry queue
+}
+
+type copyRun struct {
+	from, readTo int // the copy has read from..readTo (readTo = from-1: nothing yet)
+	cancel       context.CancelFunc
+}
+
+func (c *chunk) bit(n int) bool {
+	i := n - c.first
+	return c.seen[i/64]&(1<<(i%64)) != 0
+}
+
+func (c *chunk) set(n int) {
+	i := n - c.first
+	c.seen[i/64] |= 1 << (i % 64)
+}
+
+// covered is the end of the part read without a gap from first, by all copies together;
+// finished holds the ranges of copies that have ended.
+func (c *chunk) covered(finished [][2]int) int {
+	spans := finished
+	for _, r := range c.copies {
+		spans = append(spans, [2]int{r.from, r.readTo})
+	}
+	sort.Slice(spans, func(i, j int) bool { return spans[i][0] < spans[j][0] })
+	end := c.first - 1
+	for _, s := range spans {
+		if s[0] <= end+1 && s[1] > end {
+			end = s[1]
+		}
+	}
+	return end
+}
+
+// Scan reads First..Last in chunks with Workers requests at a time and calls sink for
+// every article exactly once (from several goroutines, never at the same time). When sink
+// returns true, the scan stops at once.
+func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num int, value []byte) (stop bool)) (ScanStats, error) {
+	opts.defaults()
+	var st ScanStats
+	if opts.First > opts.Last {
+		return st, nil
+	}
+	var chunks []*chunk
+	for a := opts.First; a <= opts.Last; a += opts.Chunk {
+		b := min(a+opts.Chunk-1, opts.Last)
+		chunks = append(chunks, &chunk{first: a, last: b, seen: make([]uint64, (b-a+64)/64)})
+	}
+	if opts.Center == 0 {
+		sort.Slice(chunks, func(i, j int) bool { return chunks[i].first > chunks[j].first })
+	} else {
+		dist := func(c *chunk) int {
+			d := (c.first+c.last)/2 - opts.Center
+			return max(d, -d)
+		}
+		sort.SliceStable(chunks, func(i, j int) bool { return dist(chunks[i]) < dist(chunks[j]) })
+	}
+	st.Chunks = len(chunks)
+
+	ctx, cancelAll := context.WithCancel(ctx)
+	defer cancelAll()
+	var (
+		mu       sync.Mutex
+		changed  = make(chan struct{})
+		next     int
+		retry    []*chunk
+		finished = map[*chunk][][2]int{}
+		doneN    int
+		stopped  bool
+		fatal    error
+	)
+	signal := func() { close(changed); changed = make(chan struct{}) } // holds mu
+
+	finish := func(c *chunk) { // holds mu
+		c.done = true
+		doneN++
+		for _, r := range c.copies {
+			r.cancel()
+		}
+		delete(finished, c)
+		c.seen = nil
+		signal()
+	}
+
+	// pick hands out the next request: a copy of a silent chunk first (stragglers near the
+	// center may hold the missing part of the post), then a failed chunk, then a new one.
+	pick := func() (c *chunk, from int, wait <-chan struct{}, over bool) {
+		if stopped || doneN == len(chunks) || ctx.Err() != nil {
+			return nil, 0, nil, true
+		}
+		now := time.Now()
+		idle := next == len(chunks) && len(retry) == 0
+		for _, x := range chunks[:next] {
+			if x.done || len(x.copies) == 0 || len(x.copies) >= opts.MaxCopies {
+				continue
+			}
+			last := x.sentAt
+			if x.lastData.After(last) {
+				last = x.lastData
+			}
+			quiet := now.Sub(last)
+			wait := opts.HedgeAfter * time.Duration(len(x.copies))
+			if idle {
+				wait = min(wait, opts.IdleHedge*time.Duration(len(x.copies)))
+			}
+			if quiet > wait {
+				if from := x.covered(finished[x]) + 1; from <= x.last {
+					st.Hedges++
+					return x, from, nil, false
+				}
+			}
+		}
+		if len(retry) > 0 {
+			x := retry[0]
+			retry = retry[1:]
+			x.queued = false
+			return x, x.covered(finished[x]) + 1, nil, false
+		}
+		if next < len(chunks) {
+			x := chunks[next]
+			next++
+			return x, x.first, nil, false
+		}
+		return nil, 0, changed, false
+	}
+
+	worker := func() {
+		for {
+			mu.Lock()
+			c, from, wait, over := pick()
+			if over {
+				mu.Unlock()
+				return
+			}
+			if c == nil {
+				mu.Unlock()
+				select {
+				case <-wait:
+				case <-time.After(opts.IdleHedge / 4):
+				case <-ctx.Done():
+				}
+				continue
+			}
+			cctx, cancel := context.WithCancel(ctx)
+			run := &copyRun{from: from, readTo: from - 1, cancel: cancel}
+			c.copies = append(c.copies, run)
+			c.sentAt = time.Now()
+			st.Copies++
+			mu.Unlock()
+
+			err := fetch(cctx, from, c.last, func(n int, v []byte) {
+				mu.Lock()
+				defer mu.Unlock()
+				if c.done || stopped || n < from || n > c.last {
+					return
+				}
+				run.readTo = n
+				c.lastData = time.Now()
+				if c.bit(n) {
+					return
+				}
+				c.set(n)
+				st.Lines++
+				if sink(n, v) {
+					stopped = true
+					st.Stopped = true
+					cancelAll()
+					signal()
+				}
+			})
+			cancel()
+
+			mu.Lock()
+			for i, r := range c.copies {
+				if r == run {
+					c.copies = append(c.copies[:i], c.copies[i+1:]...)
+					break
+				}
+			}
+			switch {
+			case c.done || stopped:
+			case err == nil:
+				finished[c] = append(finished[c], [2]int{from, c.last})
+				if c.covered(finished[c]) >= c.last {
+					finish(c)
+					st.ChunksDone++
+				}
+			default:
+				finished[c] = append(finished[c], [2]int{from, run.readTo})
+				if c.covered(finished[c]) >= c.last {
+					finish(c)
+					st.ChunksDone++
+					break
+				}
+				if run.readTo < from && len(c.copies) == 0 {
+					c.fails++ // no copy got anywhere
+				}
+				switch {
+				case c.fails >= opts.Retries:
+					st.ChunksFailed++
+					st.FailedArticles += c.last - c.covered(finished[c])
+					finish(c)
+					if st.ChunksFailed*2 > len(chunks) && fatal == nil {
+						fatal = ErrScanFailed
+						stopped = true
+						cancelAll()
+					}
+				case len(c.copies) == 0 && !c.queued && ctx.Err() == nil:
+					c.queued = true
+					retry = append(retry, c)
+				}
+			}
+			signal()
+			mu.Unlock()
+		}
+	}
+
+	var wg sync.WaitGroup
+	for range opts.Workers {
+		wg.Add(1)
+		go func() { defer wg.Done(); worker() }()
+	}
+	wg.Wait()
+	if fatal != nil {
+		return st, fatal
+	}
+	if !st.Stopped && ctx.Err() != nil {
+		return st, ctx.Err()
+	}
+	return st, nil
+}
