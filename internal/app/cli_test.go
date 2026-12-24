@@ -241,6 +241,13 @@ func TestInstall(t *testing.T) {
 	if _, err := os.Stat(cfg); err != nil {
 		t.Fatal("configuration removed")
 	}
+	// macOS: unregistered, but no earlier handler to name
+	env2 := env
+	env2.Sys.Unregister = func(platform.Dirs) (string, error) { return "", nil }
+	u.lines = nil
+	if code := Main(context.Background(), env2, []string{"--uninstall"}); code != 0 || !strings.Contains(u.text(), "no longer handled") {
+		t.Fatalf("%d\n%s", code, u.text())
+	}
 	// no earlier handler: our own entry is removed
 	fs.prev = ""
 	if code := Main(context.Background(), env, []string{"--uninstall"}); code != 0 || !fs.removed {

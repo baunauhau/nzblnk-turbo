@@ -38,7 +38,10 @@ publisher, because the program is not signed: choose "More info", then "Run anyw
 1. Unzip `nzblnk-turbo_<version>_macos-universal.zip` (Apple silicon and Intel).
 2. Move `nzblnk-turbo.app` to Applications.
 3. Open it once with right-click, "Open" (it is not notarized by Apple, so a plain double
-   click is refused the first time). A Terminal window runs the install.
+   click is refused the first time). macOS asks once whether nzblnk-turbo may control
+   Terminal: allow it, as the app shows the search in a Terminal window. If you refused,
+   allow it later in System Settings, Privacy & Security, Automation. A Terminal window
+   then runs the install.
 
 Links then open a Terminal window with the search. macOS has no single earlier handler
 to restore: after `--uninstall`, or after deleting the app, macOS falls back to another

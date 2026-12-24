@@ -178,7 +178,11 @@ func Main(ctx context.Context, env Env, args []string) int {
 			u.Error("%v", err)
 			return 1
 		}
-		u.Success("nzblnk links open %s again", prev)
+		if prev == "" {
+			u.Success("nzblnk links are no longer handled by nzblnk-turbo")
+		} else {
+			u.Success("nzblnk links open %s again", prev)
+		}
 		return 0
 	}
 	if importPath != "" {
@@ -476,6 +480,8 @@ func (env Env) uninstall() int {
 	case err != nil:
 		u.Error("Restoring the earlier handler: %v", err)
 		return 1
+	case prev == "":
+		u.Success("nzblnk links are no longer handled by nzblnk-turbo")
 	default:
 		u.Success("nzblnk links open %s again", prev)
 	}

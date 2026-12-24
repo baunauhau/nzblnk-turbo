@@ -38,7 +38,7 @@ func Register(d Dirs, exe string, args ...string) (string, error) {
 	return bundle, nil
 }
 
-// Unregister removes the bundle from LaunchServices.
+// Unregister removes the bundle from LaunchServices (it names no earlier handler).
 func Unregister(d Dirs) (string, error) {
 	bundle, err := loadPrevious(d)
 	if err != nil {
@@ -47,7 +47,8 @@ func Unregister(d Dirs) (string, error) {
 	if out, err := exec.Command(lsregister, "-u", bundle).CombinedOutput(); err != nil {
 		return "", fmt.Errorf("lsregister: %v: %s", err, out)
 	}
-	return bundle, nil
+	os.Remove(statePath(d))
+	return "", nil // no earlier handler to name: macOS picks another registered app itself
 }
 
 // InstallPath is empty on macOS: the app stays where the user put it (Applications).

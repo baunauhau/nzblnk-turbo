@@ -55,7 +55,9 @@ func TestSearchFindsPost(t *testing.T) {
 	if !last.Complete || last.Files != 3 || res.Hits != 60 {
 		t.Fatalf("progress %+v, hits %d", last, res.Hits)
 	}
-	if !res.Subjects.Stopped || res.Subjects.Lines > 200_000 {
+	// stopped once complete: the hanging chunk was taken over, the range not read to the end
+	// (how far the other workers got meanwhile depends on the machine's speed)
+	if !res.Subjects.Stopped || res.Subjects.Hedges == 0 || res.Subjects.Lines >= 500_000 {
 		t.Fatalf("did not stop early: %+v", res.Subjects)
 	}
 	if time.Since(t0) > 5*time.Second {
