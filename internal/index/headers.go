@@ -20,7 +20,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -38,27 +37,9 @@ const (
 
 func recKey(h uint64) uint32 { return uint32(h >> 32) }
 
-var (
-	quotedName  = regexp.MustCompile(`"([^"]+)"`)
-	nameSuffix  = regexp.MustCompile(`(?i)(\.vol\d+\+\d+\.par2|\.part\d+\.rar|\.(7z|zip|rar)\.\d+|\.r\d{2,3}|\.\d{3}|\.par2|\.rar|\.7z|\.zip|\.nfo|\.sfv|\.srr|\.nzb|\.mkv|\.mp4|\.avi|\.iso|\.bin|\.exe|\.jpg|\.png|\.txt)$`)
-	segCounter  = regexp.MustCompile(`\s*\(\d+/\d+\)`)
-	fileCounter = regexp.MustCompile(`[\[(]\s*\d+\s*(/|of)\s*\d+\s*[\])]`)
-	yencWord    = regexp.MustCompile(`(?i)\byenc\b`)
-)
-
 // normName: normalised like the header match (mangled umlauts, extra spaces).
 func normName(s string) string {
 	return strings.TrimSpace(string(match.Normalize([]byte(s), nil)))
-}
-
-func stripSuffixes(name string) string {
-	for {
-		n := nameSuffix.ReplaceAllString(name, "")
-		if n == name {
-			return n
-		}
-		name = n
-	}
 }
 
 // subjectKeys returns the names a subject is indexed under: the base name of the quoted
@@ -66,19 +47,19 @@ func stripSuffixes(name string) string {
 // without a quoted name the subject without counters.
 func subjectKeys(subject string) []string {
 	var keys []string
-	if loc := quotedName.FindStringSubmatchIndex(subject); loc != nil {
-		if k := normName(stripSuffixes(subject[loc[2]:loc[3]])); len(k) >= 4 {
+	if open, from, to, ok := quoted(subject); ok {
+		if k := normName(stripSuffixes(subject[from:to])); len(k) >= 4 {
 			keys = append(keys, k)
 		}
-		prefix := strings.Trim(fileCounter.ReplaceAllString(subject[:loc[0]], ""), " -[]")
+		prefix := strings.Trim(removeFileCounters(subject[:open]), " -[]")
 		if k := normName(prefix); len(k) >= 4 {
 			keys = append(keys, k)
 		}
 		return keys
 	}
-	s := segCounter.ReplaceAllString(subject, "")
-	s = fileCounter.ReplaceAllString(s, "")
-	s = yencWord.ReplaceAllString(s, "")
+	s := removeSegCounters(subject)
+	s = removeFileCounters(s)
+	s = removeYenc(s)
 	if k := normName(strings.Trim(s, " -")); len(k) >= 4 {
 		keys = append(keys, k)
 	}
