@@ -131,6 +131,25 @@ func TestDatesOldDate(t *testing.T) {
 	}
 }
 
+// TestDatesRecentNoSpread: a recent date gets no evenly spread probes in round 1 (they
+// would land in the oldest, slowest parts of the group).
+func TestDatesRecentNoSpread(t *testing.T) {
+	p, g := datePool(t, testkit.Faults{})
+	target := postedAt(1_900_000)
+	o := DateOptions{Group: g.Name, First: g.First, Last: g.Last, Workers: 16, MinSpan: 50_000,
+		Tolerance: 15 * time.Minute, Now: func() time.Time { return target.Add(48 * time.Hour) }}
+	var perRound []int
+	o.Rounds = func(_, n int) { perRound = append(perRound, n) }
+	res, err := Dates(context.Background(), p, o, []time.Time{target})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkBracket(t, res[0], o)
+	if len(perRound) == 0 || perRound[0] >= o.Workers {
+		t.Errorf("round 1 of a recent date used %v probes", perRound)
+	}
+}
+
 func TestDatesOutside(t *testing.T) {
 	p, g := datePool(t, testkit.Faults{})
 	o := DateOptions{Group: g.Name, First: g.First, Last: g.Last, Workers: 8}

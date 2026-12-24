@@ -11,9 +11,10 @@ package search
 //            - with cached points around a date: those points (checked again) and probes
 //              interpolated between them
 //            - otherwise galloping from the newest article (1k, 4k, 16k, ... back), which
-//              brackets every date without knowing the posting rate, and the remaining
-//              connections spread evenly over the group, so an old date starts in a
-//              bracket of a few percent of the group instead of most of it
+//              brackets every date without knowing the posting rate; for a date older
+//              than a year also the remaining connections spread evenly over the
+//              group, so it starts in a bracket of a few percent of the group instead
+//              of most of it
 //   round 2+: probes inside each bracket (all connections shared among the brackets),
 //            clustered around the interpolated position and a few spread evenly, so a
 //            burst or gap of posts still narrows the bracket
@@ -69,6 +70,26 @@ type DateOptions struct {
 	Rounds func(round, probes int)
 	// tuning for tests
 	hedgeAfter time.Duration
+	Now        func() time.Time // nil = time.Now
+}
+
+func (o DateOptions) now() time.Time {
+	if o.Now != nil {
+		return o.Now()
+	}
+	return time.Now()
+}
+
+// oldDate: from this age on a date gets the evenly spread probes of round 1.
+const oldDate = 365 * 24 * time.Hour
+
+func hasOld(targets []time.Time, now time.Time) bool {
+	for _, t := range targets {
+		if now.Sub(t) > oldDate {
+			return true
+		}
+	}
+	return false
 }
 
 const (
@@ -165,7 +186,9 @@ func Dates(ctx context.Context, p *pool.Pool, o DateOptions, targets []time.Time
 		for d := 1000; d < last-first; d *= 4 {
 			nums = append(nums, last-d)
 		}
-		if spread := o.Workers - len(nums); spread > 0 {
+		// only for an old date: the probes land in the oldest parts of the group, which
+		// the server answers slowest, and a recent date is bracketed by galloping alone
+		if spread := o.Workers - len(nums); spread > 0 && hasOld(targets, o.now()) {
 			step := float64(last-first) / float64(spread+1)
 			for j := 1; j <= spread; j++ {
 				nums = append(nums, first+int(step*float64(j)))
