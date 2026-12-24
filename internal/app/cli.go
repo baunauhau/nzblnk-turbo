@@ -275,7 +275,11 @@ func Main(ctx context.Context, env Env, args []string) int {
 	t0 := time.Now()
 	res, err := a.Run(ctx, l)
 	if p != nil {
-		if s := p.Stats(); s.Refused > 0 {
+		s := p.Stats()
+		if s.Settling > 0 {
+			log.Info("connections refused right after own cut connections (server still counted them)", "refused", s.Settling)
+		}
+		if s.Refused > 0 {
 			log.Info("connections refused", "refused", s.Refused, "allowed", s.Lowest, "configured", cfg.DirectSearch.Connections)
 			u.Warn("The server allowed only %d of the %d configured connections (%d refused). Another program "+
 				"may use some; if not, your plan allows fewer: set connections = %d in %s",

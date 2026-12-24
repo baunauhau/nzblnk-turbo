@@ -90,6 +90,9 @@ type Options struct {
 	Groups     []Group
 	Faults     Faults
 	Now        func() time.Time // for DATE; nil = time.Now
+	// CutLinger: a connection closed without QUIT still counts against MaxConns for this
+	// long, as on a real server that notices the cut late.
+	CutLinger time.Duration
 }
 
 // Server is a fake NNTP server on 127.0.0.1.
@@ -166,8 +169,13 @@ func (s *Server) accept() {
 				io.WriteString(c, "502 too many connections\r\n")
 				return
 			}
-			defer s.active.Add(-1)
-			(&session{s: s, c: c, r: bufio.NewReader(c), w: bufio.NewWriter(c)}).run()
+			x := &session{s: s, c: c, r: bufio.NewReader(c), w: bufio.NewWriter(c)}
+			x.run()
+			if s.opts.CutLinger > 0 && !x.quit {
+				time.AfterFunc(s.opts.CutLinger, func() { s.active.Add(-1) })
+			} else {
+				s.active.Add(-1)
+			}
 		}()
 	}
 }
@@ -182,6 +190,7 @@ type session struct {
 	group      *Group
 	compress   bool
 	terminator bool
+	quit       bool
 }
 
 func (x *session) reply(format string, a ...any) {
@@ -233,6 +242,7 @@ func (x *session) handle(cmd string, args []string) bool {
 	}
 	switch cmd {
 	case "QUIT":
+		x.quit = true
 		x.reply("205 bye")
 		return false
 	case "CAPABILITIES":

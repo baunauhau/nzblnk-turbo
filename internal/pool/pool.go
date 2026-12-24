@@ -38,6 +38,9 @@ type Stats struct {
 	Pings                     int
 	// Lowest: the fewest connections the server allowed after a refusal (0 = no refusal)
 	Lowest int
+	// Settling: refusals shortly after own cut connections, which the server still
+	// counted; they are not in Refused and Lowest.
+	Settling int
 }
 
 // Pool hands out logged-in connections, at most MaxConns at a time, and lowers that limit
@@ -49,6 +52,7 @@ type Pool struct {
 	open    int // handed out + idle + being dialled
 	limit   int // current limit, MaxConns or lower after a refusal
 	raiseAt time.Time
+	lastCut time.Time // last Discard: the server may still count that connection
 	changed chan struct{} // closed and replaced whenever open, idle or limit change
 	closed  bool
 	stats   Stats
@@ -81,6 +85,9 @@ func New(cfg Config) *Pool {
 }
 
 // signal wakes every waiting Get; the caller holds mu.
+// settleTime: a refusal this soon after an own cut connection counts as Settling.
+const settleTime = 10 * time.Second
+
 func (p *Pool) signal() {
 	close(p.changed)
 	p.changed = make(chan struct{})
@@ -118,12 +125,19 @@ func (p *Pool) Get(ctx context.Context, group string) (*nntp.Conn, error) {
 			p.mu.Lock()
 			p.open--
 			if errors.Is(err, nntp.ErrTooManyConnections) {
-				p.stats.Refused++
 				p.limit = max(1, p.open)
-				if p.stats.Lowest == 0 || p.limit < p.stats.Lowest {
-					p.stats.Lowest = p.limit
+				wait := p.cfg.RefusedWait
+				if !p.lastCut.IsZero() && time.Since(p.lastCut) < settleTime {
+					// most likely our own cut connections, still counted: try again soon
+					p.stats.Settling++
+					wait = max(p.cfg.AbortGrace, time.Second)
+				} else {
+					p.stats.Refused++
+					if p.stats.Lowest == 0 || p.limit < p.stats.Lowest {
+						p.stats.Lowest = p.limit
+					}
 				}
-				p.raiseAt = time.Now().Add(p.cfg.RefusedWait)
+				p.raiseAt = time.Now().Add(wait)
 				none := p.open == 0
 				p.signal()
 				p.mu.Unlock()
@@ -234,6 +248,7 @@ func (p *Pool) Discard(c *nntp.Conn) {
 	c.Abort()
 	p.mu.Lock()
 	p.stats.Discarded++
+	p.lastCut = time.Now()
 	p.mu.Unlock()
 	if p.cfg.AbortGrace > 0 {
 		time.AfterFunc(p.cfg.AbortGrace, p.release)

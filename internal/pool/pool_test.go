@@ -162,6 +162,28 @@ func TestAbortGrace(t *testing.T) {
 	}
 }
 
+// TestSettling: the server still counts cut connections for longer than AbortGrace. A
+// refusal then is Settling, not Refused; the pool tries again soon, not after RefusedWait.
+func TestSettling(t *testing.T) {
+	s := testkit.Start(t, testkit.Options{User: "u", Pass: "p", MaxConns: 2, Groups: groups(), CutLinger: 400 * time.Millisecond})
+	p := New(Config{NNTP: nntp.Config{Addr: s.Addr(), User: "u", Pass: "p"}, MaxConns: 2,
+		AbortGrace: 50 * time.Millisecond, RefusedWait: time.Minute})
+	t.Cleanup(p.Close)
+	a, b := get(t, p, "alt.binaries.a"), get(t, p, "alt.binaries.a")
+	p.Discard(a)
+	p.Discard(b)
+	time.Sleep(100 * time.Millisecond) // grace over, the server still counts both
+	start := time.Now()
+	get(t, p, "alt.binaries.a")
+	st := p.Stats()
+	if st.Settling == 0 || st.Refused != 0 || st.Lowest != 0 {
+		t.Fatalf("refusal after own cuts not counted as settling: %+v", st)
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Fatalf("waited %v: as long as for a real refusal", d)
+	}
+}
+
 func TestIdleClose(t *testing.T) {
 	p, s := newPool(t, 0, 2, testkit.Faults{}, func(c *Config) { c.IdleClose = 50 * time.Millisecond })
 	p.Put(get(t, p, "alt.binaries.a"))
