@@ -256,7 +256,7 @@ func Main(ctx context.Context, env Env, args []string) int {
 		case "binsearch":
 			a.Engines = append(a.Engines, engines.Binsearch())
 		case "directsearch":
-			p = pool.New(pool.Config{MaxConns: d.Connections, NNTP: nntp.Config{Addr: net.JoinHostPort(d.Host, strconv.Itoa(d.Port)),
+			p = pool.New(pool.Config{MaxConns: d.Connections, AbortGrace: 3 * time.Second, NNTP: nntp.Config{Addr: net.JoinHostPort(d.Host, strconv.Itoa(d.Port)),
 				TLS: d.SSL, User: d.Username, Pass: d.Password, Compress: true, DialTimeout: 20 * time.Second}})
 			defer p.Close()
 			de := &engines.Direct{Pool: p, Workers: d.Connections, Hours: d.Hours, Forward: d.ForwardHours, NoDate: 72}

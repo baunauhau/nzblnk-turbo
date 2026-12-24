@@ -141,6 +141,27 @@ func TestDiscardAndPing(t *testing.T) {
 	}
 }
 
+// TestAbortGrace: the place of a cut connection stays taken for AbortGrace, as the server
+// still counts it for a moment; no new connection is dialled before.
+func TestAbortGrace(t *testing.T) {
+	p, s := newPool(t, 0, 1, testkit.Faults{}, func(c *Config) { c.AbortGrace = 150 * time.Millisecond })
+	p.Discard(get(t, p, "alt.binaries.a"))
+	dials := s.Count("AUTHINFO USER") + s.Count("GROUP")
+	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
+	defer cancel()
+	if _, err := p.Get(ctx, "alt.binaries.a"); err == nil {
+		t.Fatal("place given free before the grace time")
+	}
+	if n := s.Count("AUTHINFO USER") + s.Count("GROUP"); n != dials {
+		t.Fatalf("dialled during the grace time")
+	}
+	start := time.Now()
+	get(t, p, "alt.binaries.a")
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("place given free only after %v", d)
+	}
+}
+
 func TestIdleClose(t *testing.T) {
 	p, s := newPool(t, 0, 2, testkit.Faults{}, func(c *Config) { c.IdleClose = 50 * time.Millisecond })
 	p.Put(get(t, p, "alt.binaries.a"))

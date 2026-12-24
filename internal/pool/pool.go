@@ -25,6 +25,10 @@ type Config struct {
 	// program uses some of the plan's connections), at most the connections open at that
 	// moment are used, until this time has passed. Default 30 s.
 	RefusedWait time.Duration
+	// AbortGrace: a connection cut in the middle of an answer still counts on the server
+	// for a moment (measured: up to 2 s). Its place stays taken for this long, so that a
+	// new connection is not refused at once. 0 = given free at once.
+	AbortGrace time.Duration
 }
 
 // Stats are counters for logs and tests.
@@ -225,11 +229,22 @@ func (p *Pool) Put(c *nntp.Conn) {
 }
 
 // Discard closes a connection that must not be reused (aborted, broken, out of sync).
+// Its place is given free after AbortGrace.
 func (p *Pool) Discard(c *nntp.Conn) {
 	c.Abort()
 	p.mu.Lock()
-	p.open--
 	p.stats.Discarded++
+	p.mu.Unlock()
+	if p.cfg.AbortGrace > 0 {
+		time.AfterFunc(p.cfg.AbortGrace, p.release)
+		return
+	}
+	p.release()
+}
+
+func (p *Pool) release() {
+	p.mu.Lock()
+	p.open--
 	p.signal()
 	p.mu.Unlock()
 }
