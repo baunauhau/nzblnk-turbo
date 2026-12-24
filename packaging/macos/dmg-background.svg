@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400" viewBox="0 0 600 400">
+  <rect width="600" height="400" fill="#F1F5F9"/>
+  <path d="M 236 186 L 336 186" stroke="#F59E0B" stroke-width="18" stroke-linecap="round"/>
+  <path d="M 322 156 L 366 186 L 322 216 Z" fill="#F59E0B" stroke="#F59E0B" stroke-width="10" stroke-linejoin="round"/>
+  <g font-family="Helvetica Neue, Helvetica, Arial, sans-serif" text-anchor="middle">
+    <text x="300" y="320" font-size="19" font-weight="bold" fill="#0F172A">Drag nzblnk-turbo onto Applications</text>
+    <text x="300" y="348" font-size="14" fill="#475569">then open it from there once to register nzblnk links</text>
+  </g>
+</svg>

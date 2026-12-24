@@ -12,6 +12,18 @@ version=${1:-$(git describe --tags --always --dirty)}
 dist=dist
 rm -rf "${dist:?}"
 mkdir -p "$dist"
+# Windows: icon and version details in the .exe, from resource files that go build picks up
+# (go-winres, MIT). They are made here and removed again; nothing generated is committed.
+winres() {
+	local v=${version#v} args=()
+	if [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then args=(--product-version "$v" --file-version "$v"); fi
+	go run github.com/tc-hib/go-winres@v0.3.3 simply --arch amd64,arm64 --manifest cli \
+		--icon packaging/icon/nzblnk-turbo.ico --product-name nzblnk-turbo \
+		--file-description "nzblnk-turbo: opens NZBLNK links" --original-filename nzblnk-turbo.exe \
+		"${args[@]}" --out cmd/nzblnk-turbo/rsrc
+}
+trap 'rm -f cmd/nzblnk-turbo/rsrc_windows_*.syso' EXIT
+winres
 build() { # os arch out
 	CGO_ENABLED=0 GOOS=$1 GOARCH=$2 go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$3" ./cmd/nzblnk-turbo
 }
