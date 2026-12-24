@@ -43,7 +43,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: macos-app
-          path: app/*.zip
+          path: |
+            app/*.zip
+            app/*.dmg
 
   publish:
     needs: [build, macos-app]
@@ -55,7 +57,7 @@ jobs:
       - name: Collect and checksum
         run: |
           mkdir out
-          cp in/dist/*.tar.gz in/dist/*.zip in/dist/*_darwin-* in/macos-app/*.zip out/
+          cp in/dist/*.tar.gz in/dist/*.zip in/dist/*_darwin-* in/macos-app/*.zip in/macos-app/*.dmg out/
           (cd out && sha256sum -- * > SHA256SUMS)
           ls -l out
       - uses: actions/upload-artifact@v4

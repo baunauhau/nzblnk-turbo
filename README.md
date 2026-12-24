@@ -3,15 +3,99 @@
 A fast, small handler for [NZBLNK](https://nzblnk.github.io/) links. It searches the
 Usenet headers directly and saves the NZB to a folder or hands it to SABnzbd.
 
-**Status: under construction.** It is a reduced rebuild of the direct search of
-[nzb-monkey-go](https://github.com/Tensai75/nzb-monkey-go) by Tensai75. Not affiliated with the NZBLNK project or with nzb-monkey-go.
+It started as a faster direct search for
+[nzb-monkey-go](https://github.com/Tensai75/nzb-monkey-go) by Tensai75 and is now a
+reduced, rebuilt standalone program. Not affiliated with the NZBLNK project or with
+nzb-monkey-go.
+
+**Status:** first release in preparation. In daily use on Linux, tested on macOS (Apple
+silicon); Windows builds and passes the tests, but has not yet been tried on a real machine.
 
 ## Install
 
-Download the archive for your system, then run `nzblnk-turbo --install` (Linux), or
-double-click the program (Windows) or the app (macOS). It replaces an earlier nzblnk
-handler such as nzb-monkey-go and takes over its settings; `--uninstall` brings the
-earlier handler back. Details, and how to send a debug log: [docs/INSTALL.md](docs/INSTALL.md).
+Download the archive for your system, then run `nzblnk-turbo --install` (Linux),
+double-click the program (Windows), or drag the app from the disk image to Applications
+and open it (macOS). It replaces an earlier nzblnk handler such as nzb-monkey-go and takes
+over its settings; `--uninstall` brings the earlier handler back. Details, and how to
+send a debug log: [docs/INSTALL.md](docs/INSTALL.md).
+
+## How fast?
+
+Time from clicking the link to the finished NZB, for the direct search on the Usenet
+server (the search engines NZBIndex and Binsearch answer in well under a second when they
+know a post). Best run of each program, all with the same time window (the day of the link
+±12 hours), one large provider, 40 connections, 100 Mbit/s line, December 2026. All
+programs built identical NZBs.
+
+| Post | nzb-monkey-go | **nzblnk-turbo** | **nzblnk-turbo, caches filled** |
+|---|---|---|---|
+| ~107 MB, 3 groups, posted the day before | 60 s | **6.2 s** | **1.3 s** |
+| ~140 MB, 3 groups, 11 months old | 102 s | **10.1 s** | **1.4 s** |
+| ~16 GB, 4 groups, one file never posted (all groups searched to the end) | 451 s | **35.7 s** | 40.9 s |
+| ~100 GB (252,321 segments), 2 groups | 884 s | **31.8 s** | **19.2 s** |
+
+- **10–28× faster than nzb-monkey-go, up to 70× with filled caches**, and it downloads a
+  few MB instead of 0.7–9 GB per search (measured with the same search method: 2–75 MB
+  against 721 MB–9.2 GB).
+- "Caches filled" is the second search in groups the program has searched before: it
+  remembers where each day starts in a group, and where post names were seen.
+- The times of nzb-monkey-go include a 3 s countdown at the end.
+- The provider answers about half as fast in the evening as at night; typical evening
+  times are up to twice the ones above.
+- The 16 GB post is incomplete, so every program reads all groups to the end: the caches
+  cannot shorten that.
+
+The program has about 5,400 lines of Go (plus 3,000 lines of tests), nzb-monkey-go about
+4,700: the new search, the own NNTP client and the caches need more than they did there,
+while unused targets and search engines are gone.
+
+## What makes it fast
+
+nzb-monkey-go reads the complete overview (`XOVER`, about 270 bytes per article) of every
+article in the time window, uncompressed, from the oldest article to the newest, and always
+to the end. In a busy group that is millions of lines and gigabytes per search.
+nzblnk-turbo changes this in eight steps. The savings given are measured where a number is
+stated with its case, and otherwise estimates for a typical search.
+
+1. **Only the subjects, compressed.** To recognise a post, the subject is enough
+   (`XHDR Subject`, about 80 bytes instead of 270), and the server sends it compressed
+   (about 8 bytes per subject). *Saves about 97 % of the data; 20,000 subjects take 0.64 s
+   instead of 7.85 s.* The full overview lines are fetched only for the articles of the
+   post itself.
+2. **Start at the date, read outward.** The program turns the date of the link into an
+   article number with a few parallel probes (a few seconds), then reads 5,000-article
+   chunks in order of their distance to it. *A post near its date is reached in seconds
+   instead of after the whole window.*
+3. **Stop when complete.** The subjects carry file and part counters
+   (`[3/13] … (12/40)`). As soon as every part of every file is found, the search ends.
+   *Saves everything after the post: the ~107 MB post was complete in the first of its
+   three groups, so the other two were not read at all.*
+4. **Battleship probing.** In a large window, all connections first read small samples
+   on a coarse grid. Large posts span millions of articles, so a sample hits them long
+   before the outward scan would. *A large post 43.5 M articles from the start: 20 s
+   instead of 3 min 52 s.*
+5. **Slow requests are taken over.** A chunk that receives nothing for a few seconds gets
+   a second copy on another connection, starting after the last line received; whichever
+   finishes first wins. *Measured: 30–100 % more subjects per second; the overview phase
+   of the ~100 GB post went from 39–66 s to 12–22 s.* Chunks that keep failing are split
+   and read again in pieces before they are given up.
+6. **A workaround for a server bug.** One large provider sometimes leaves compressed
+   answers unfinished. The program uses the compression mode in which the server marks the
+   end itself, checks every answer, and requests a cut answer again.
+   *Without it, searches hang or lose lines.*
+7. **Remembering.** A date cache keeps, per group and day, where the articles start; the
+   next search skips the date lookup. A header index remembers where post names were
+   seen, so a repost or a post with a wrong date in the link is found at once. *The
+   ~107 MB post: 6.2 s → 1.3 s.* Both grow by themselves during normal searches and stay
+   small: under 1 MB after weeks of daily use (the limit can be set).
+8. **Asking before searching wider, and reading only what is new.** If the window held no
+   complete post, the program offers once to search a window twice as large (yes after 5
+   seconds) and then reads only the new edges. *Measured: 361,000 instead of 1.14 M
+   articles, 18.8 s instead of 38.8 s.*
+
+It also adapts to the provider: if the server refuses connections (because another
+program uses some, or the configured number is above the plan), it uses only as many as
+the server allows and says so at the end.
 
 ## Layout
 
