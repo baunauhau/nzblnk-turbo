@@ -13,6 +13,10 @@ const Scheme = "nzblnk"
 // ErrNoPrevious: there is no saved earlier handler to restore.
 var ErrNoPrevious = errors.New("no earlier nzblnk handler was saved")
 
+// ErrTranslocated: macOS runs the app from a temporary copy; it has to be moved first.
+var ErrTranslocated = errors.New("macOS runs this app from a temporary copy, because it was opened " +
+	"without being moved: drag nzblnk-turbo.app to Applications in the Finder, then open it again")
+
 // Dirs are the folders of this program.
 type Dirs struct {
 	Config string // configuration file
@@ -92,3 +96,7 @@ func oldNextTo(exes ...string) []string {
 	}
 	return out
 }
+
+// translocated: macOS runs a downloaded app that was not moved by the Finder from a
+// temporary copy (App Translocation), whose path is gone later.
+func translocated(path string) bool { return strings.Contains(path, "/AppTranslocation/") }

@@ -113,7 +113,7 @@ func TestRefused(t *testing.T) {
 	}
 	wg.Wait()
 	st := p.Stats()
-	if st.Refused == 0 || maxInUse > 2 || st.Limit > 2 {
+	if st.Refused == 0 || maxInUse > 2 || st.Limit > 2 || st.Lowest != 2 {
 		t.Fatalf("refusal not handled: %+v, max in use %d", st, maxInUse)
 	}
 	time.Sleep(1600 * time.Millisecond)

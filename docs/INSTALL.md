@@ -36,12 +36,18 @@ publisher, because the program is not signed: choose "More info", then "Run anyw
 ## macOS
 
 1. Unzip `nzblnk-turbo_<version>_macos-universal.zip` (Apple silicon and Intel).
-2. Move `nzblnk-turbo.app` to Applications.
-3. Open it once with right-click, "Open" (it is not notarized by Apple, so a plain double
-   click is refused the first time). macOS asks once whether nzblnk-turbo may control
-   Terminal: allow it, as the app shows the search in a Terminal window. If you refused,
-   allow it later in System Settings, Privacy & Security, Automation. A Terminal window
-   then runs the install.
+2. Drag `nzblnk-turbo.app` to Applications in the Finder **before** opening it. Opened
+   from Downloads, macOS runs it from a temporary copy that is gone later; the install
+   then stops and asks you to move it first.
+3. Open it. As it is not notarized by Apple, macOS refuses the first time ("not opened",
+   with "Move to Trash" and "Done"): choose **Done**. Then open System Settings,
+   Privacy & Security, scroll down to the note about nzblnk-turbo, click **Open Anyway**
+   and confirm. Open the app again and choose Open. (On macOS 14 and older, right-click,
+   Open does the same.) Instead of this, `xattr -dr com.apple.quarantine
+   /Applications/nzblnk-turbo.app` in Terminal removes the download mark.
+4. macOS asks once whether nzblnk-turbo may control Terminal: allow it, as the app shows
+   the search in a Terminal window. If you refused, allow it later in System Settings,
+   Privacy & Security, Automation. A Terminal window then runs the install.
 
 Links then open a Terminal window with the search. macOS has no single earlier handler
 to restore: after `--uninstall`, or after deleting the app, macOS falls back to another

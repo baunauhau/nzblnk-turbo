@@ -31,6 +31,9 @@ func Register(d Dirs, exe string, args ...string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if translocated(bundle) {
+		return "", ErrTranslocated
+	}
 	if out, err := exec.Command(lsregister, "-f", bundle).CombinedOutput(); err != nil {
 		return "", fmt.Errorf("lsregister: %v: %s", err, out)
 	}

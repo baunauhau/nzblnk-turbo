@@ -105,6 +105,14 @@ forward_hours = 12
 	if !strings.Contains(u.text(), "run again with --debug") {
 		t.Fatalf("no hint how to report:\n%s", u.text())
 	}
+	// more connections configured than the server allows: found anyway, with a hint
+	b, _ = os.ReadFile(cfg)
+	os.WriteFile(cfg, []byte(strings.Replace(string(b), "connections = 8", "connections = 12", 1)), 0o600)
+	u.lines = nil
+	if code := Main(context.Background(), env, []string{"-s", "E2E Post", "-g", "a.b.test", "-d", fmt.Sprint(base.Add(100_000 * time.Second).Unix())}); code != 0 ||
+		!strings.Contains(u.text(), "of the 12 configured connections") {
+		t.Fatalf("exit %d\n%s", code, u.text())
+	}
 }
 
 func TestMainFirstRunAndImport(t *testing.T) {

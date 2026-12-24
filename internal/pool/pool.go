@@ -15,7 +15,7 @@ var ErrClosed = errors.New("pool: closed")
 // Config for a Pool. Zero durations take the defaults.
 type Config struct {
 	NNTP     nntp.Config
-	MaxConns int // connections the plan allows ; default 1
+	MaxConns int // connections the plan allows; default 1
 	// CheckAfter: an idle connection unused for longer is checked with DATE before it is
 	// handed out (servers drop idle connections). Default 5 s.
 	CheckAfter time.Duration
@@ -32,6 +32,8 @@ type Stats struct {
 	Open, Idle, Limit         int
 	Dials, Refused, Discarded int
 	Pings                     int
+	// Lowest: the fewest connections the server allowed after a refusal (0 = no refusal)
+	Lowest int
 }
 
 // Pool hands out logged-in connections, at most MaxConns at a time, and lowers that limit
@@ -114,6 +116,9 @@ func (p *Pool) Get(ctx context.Context, group string) (*nntp.Conn, error) {
 			if errors.Is(err, nntp.ErrTooManyConnections) {
 				p.stats.Refused++
 				p.limit = max(1, p.open)
+				if p.stats.Lowest == 0 || p.limit < p.stats.Lowest {
+					p.stats.Lowest = p.limit
+				}
 				p.raiseAt = time.Now().Add(p.cfg.RefusedWait)
 				none := p.open == 0
 				p.signal()

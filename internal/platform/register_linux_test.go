@@ -86,3 +86,9 @@ func TestOldConfigs(t *testing.T) {
 		t.Fatalf("%v", got)
 	}
 }
+
+func TestTranslocated(t *testing.T) {
+	if !translocated("/private/var/folders/w6/x/T/AppTranslocation/C84E/d/nzblnk-turbo.app") || translocated("/Applications/nzblnk-turbo.app") {
+		t.Fatal("translocation not told apart")
+	}
+}
