@@ -87,8 +87,8 @@ func TestDates(t *testing.T) {
 	p, g := datePool(t, testkit.Faults{Compress4K: true})
 	o := DateOptions{Group: g.Name, First: g.First, Last: g.Last, Workers: 16}
 	targets := []time.Time{postedAt(300_000), postedAt(1_500_000), postedAt(999_000), postedAt(400_000).Add(17 * time.Minute)}
-	var rounds, probes int
-	o.Rounds = func(r, n int) { rounds, probes = r, n }
+	var st DateStats
+	o.Stats = &st
 	res, err := Dates(context.Background(), p, o, targets)
 	if err != nil {
 		t.Fatal(err)
@@ -100,21 +100,20 @@ func TestDates(t *testing.T) {
 			t.Error("from cache without a cache")
 		}
 	}
-	t.Logf("%d rounds, %d probes", rounds, probes)
-	if rounds > 6 || probes > 250 {
-		t.Errorf("%d rounds, %d probes", rounds, probes)
+	t.Logf("stats %+v", st)
+	if st.Probes > 300 {
+		t.Errorf("%d probes", st.Probes)
 	}
 }
 
-// TestDatesOldDate: an old date without a cache. Round 1 uses every connection (galloping
-// alone brackets an old date only in most of the group), and the coarse precision of the
-// search window needs few rounds.
+// TestDatesOldDate: an old date without a cache. The first probes use every connection
+// (galloping alone brackets an old date only in most of the group).
 func TestDatesOldDate(t *testing.T) {
 	p, g := datePool(t, testkit.Faults{})
 	o := DateOptions{Group: g.Name, First: g.First, Last: g.Last, Workers: 16, MinSpan: 50_000, Tolerance: 15 * time.Minute}
 	targets := []time.Time{postedAt(80_000), postedAt(120_000), postedAt(100_000)}
-	var perRound []int
-	o.Rounds = func(_, n int) { perRound = append(perRound, n) }
+	var st DateStats
+	o.Stats = &st
 	res, err := Dates(context.Background(), p, o, targets)
 	if err != nil {
 		t.Fatal(err)
@@ -122,31 +121,28 @@ func TestDatesOldDate(t *testing.T) {
 	for _, b := range res {
 		checkBracket(t, b, o)
 	}
-	t.Logf("probes after each round: %v", perRound)
-	if len(perRound) == 0 || perRound[0] < o.Workers-2 {
-		t.Errorf("round 1 used %v probes, want about %d", perRound, o.Workers)
-	}
-	if len(perRound) > 3 {
-		t.Errorf("%d rounds for an old date: %v", len(perRound), perRound)
+	t.Logf("stats %+v", st)
+	if st.First < o.Workers-2 {
+		t.Errorf("first probes %d, want about %d", st.First, o.Workers)
 	}
 }
 
-// TestDatesRecentNoSpread: a recent date gets no evenly spread probes in round 1 (they
-// would land in the oldest, slowest parts of the group).
+// TestDatesRecentNoSpread: a recent date gets no evenly spread first probes (they would
+// land in the oldest, slowest parts of the group).
 func TestDatesRecentNoSpread(t *testing.T) {
 	p, g := datePool(t, testkit.Faults{})
 	target := postedAt(1_900_000)
 	o := DateOptions{Group: g.Name, First: g.First, Last: g.Last, Workers: 16, MinSpan: 50_000,
 		Tolerance: 15 * time.Minute, Now: func() time.Time { return target.Add(48 * time.Hour) }}
-	var perRound []int
-	o.Rounds = func(_, n int) { perRound = append(perRound, n) }
+	var st DateStats
+	o.Stats = &st
 	res, err := Dates(context.Background(), p, o, []time.Time{target})
 	if err != nil {
 		t.Fatal(err)
 	}
 	checkBracket(t, res[0], o)
-	if len(perRound) == 0 || perRound[0] >= o.Workers {
-		t.Errorf("round 1 of a recent date used %v probes", perRound)
+	if st.First >= o.Workers {
+		t.Errorf("first probes of a recent date: %d", st.First)
 	}
 }
 
@@ -182,12 +178,12 @@ func TestDatesCache(t *testing.T) {
 	p, g := datePool(t, testkit.Faults{})
 	c := &memCache{pts: map[string][]DatePoint{}}
 	o := DateOptions{Group: g.Name, First: g.First, Last: g.Last, Workers: 16, Cache: c}
-	var probes int
-	o.Rounds = func(_, n int) { probes = n }
+	var st DateStats
+	o.Stats = &st
 	if _, err := Dates(context.Background(), p, o, []time.Time{postedAt(700_000)}); err != nil {
 		t.Fatal(err)
 	}
-	cold := probes
+	cold := st.Probes
 	targets := []time.Time{postedAt(705_000)} // a later search a little later
 	res, err := Dates(context.Background(), p, o, targets)
 	if err != nil {
@@ -195,13 +191,15 @@ func TestDatesCache(t *testing.T) {
 	}
 	o.MinSpan, o.Tolerance = 5000, 5*time.Minute
 	checkBracket(t, res[0], o)
-	if !res[0].FromCache || probes >= cold {
-		t.Errorf("cached run: from cache %v, %d probes (cold %d)", res[0].FromCache, probes, cold)
+	if !res[0].FromCache || st.Probes >= cold {
+		t.Errorf("cached run: from cache %v, %d probes (cold %d)", res[0].FromCache, st.Probes, cold)
 	}
-	t.Logf("probes cold %d, cached %d", cold, probes)
+	t.Logf("probes cold %d, cached %d", cold, st.Probes)
 
 	// a wrong cache costs time, not the result
+	c.mu.Lock() // probes of the last search may still be adding
 	c.pts[g.Name] = []DatePoint{{Article: 100_000, Date: postedAt(900_000)}, {Article: 1_900_000, Date: postedAt(950_000)}}
+	c.mu.Unlock()
 	res, err = Dates(context.Background(), p, o, []time.Time{postedAt(920_000)})
 	if err != nil {
 		t.Fatal(err)
@@ -237,23 +235,57 @@ func TestDatesCancel(t *testing.T) {
 	}
 }
 
-func TestBracketProbes(t *testing.T) {
-	lo, hi := 1000, 101_000
-	got := bracketProbes(lo, hi, time.Time{}, time.Time{}, []time.Time{dateBase}, 4, 5000)
-	if len(got) != 4 || got[0] != 21_000 || got[3] != 81_000 {
-		t.Fatalf("even: %v", got)
+// TestDatesSlowProbes: every eighth probe hangs until the stall timeout. Nothing waits for
+// them: the lookup takes about as long as without them, not a timeout per step.
+func TestDatesSlowProbes(t *testing.T) {
+	var n atomic.Int32
+	stall := func(cmd string, first, last int) (int, bool) {
+		return 0, cmd == "XHDR Date" && n.Add(1)%8 == 0
 	}
-	got = bracketProbes(lo, hi, dateBase, dateBase.Add(100*time.Hour), []time.Time{dateBase.Add(25 * time.Hour)}, 9, 5000)
-	near := 0
-	for _, n := range got {
-		if n <= lo || n >= hi {
-			t.Fatalf("outside: %v", got)
-		}
-		if n > 20_000 && n < 32_000 {
-			near++
-		}
+	p, g := datePool(t, testkit.Faults{Stall: stall})
+	o := DateOptions{Group: g.Name, First: g.First, Last: g.Last, Workers: 12, MinSpan: 5000,
+		Tolerance: 5 * time.Minute, Stall: 3 * time.Second, hedgeAfter: 100 * time.Millisecond}
+	targets := []time.Time{postedAt(300_000), postedAt(1_500_000), postedAt(1_200_000)}
+	t0 := time.Now()
+	res, err := Dates(context.Background(), p, o, targets)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if near < 3 {
-		t.Fatalf("not clustered around 26,000: %v", got)
+	for _, b := range res {
+		checkBracket(t, b, o)
+	}
+	if d := time.Since(t0); d > 2*time.Second {
+		t.Errorf("took %s with hanging probes (stall timeout %s)", d, o.Stall)
+	}
+}
+
+// TestDatesWrongSingleDates: single articles with dates far off (reposts) never end a
+// bracket unchecked.
+func TestDatesWrongSingleDates(t *testing.T) {
+	g := dateGroup()
+	inner := g.Article
+	g.Article = func(n int) testkit.Article {
+		a := inner(n)
+		// every fifth a day too old (besides every seventh two hours, from dateGroup): one or
+		// two in every five articles, so a 5-article median is still right
+		if n%5 == 3 && !a.Date.IsZero() {
+			a.Date = a.Date.Add(-24 * time.Hour)
+		}
+		return a
+	}
+	s := testkit.Start(t, testkit.Options{Groups: []testkit.Group{g}, MaxConns: 16})
+	p := pool.New(pool.Config{NNTP: nntp.Config{Addr: s.Addr(), Compress: true}, MaxConns: 16})
+	t.Cleanup(p.Close)
+	o := DateOptions{Group: g.Name, First: g.First, Last: g.Last, Workers: 16, MinSpan: 5000, Tolerance: 5 * time.Minute}
+	var targets []time.Time
+	for n := 150_000; n < 2_000_000; n += 150_000 {
+		targets = append(targets, postedAt(n))
+	}
+	res, err := Dates(context.Background(), p, o, targets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range res {
+		checkBracket(t, b, o)
 	}
 }
