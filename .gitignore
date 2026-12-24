@@ -6,3 +6,6 @@
 *.nzb
 /.bench/
 /dist/
+__pycache__/
+*.pyc
+.DS_Store
