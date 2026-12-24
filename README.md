@@ -33,13 +33,13 @@ age is the post's age on that day. All programs built identical NZBs.
 | ~140 MB, 3 groups | 11 months | 102 s | **10.1 s** | **1.4 s** |
 | ~16 GB, 4 groups, one file never posted (all groups searched to the end) | 4 days | 451 s | **35.7 s** | **21.9 s**¹ |
 | ~100 GB (252,321 segments), 2 groups | 17 days | 884 s | **31.8 s** | **19.2 s** |
-| ~7.6 GB, 1 group | 9 years | not yet measured | **38.8 s**² | **6.1 s**² |
-| the same post again, ~7.8 GB, 1 group | 5 years | not yet measured | **30.8 s**² | **7.9 s**² |
+| ~7.6 GB, 1 group | 9 years | 336 s² | **40.4 s**² | **11.0 s**² |
+| the same post again, ~7.8 GB, 1 group | 5 years | 678 s² | **27.3 s**² | **5.7 s**² |
 
 ¹ 24 December, cold and cached runs taken in turns (cold then 35.3 s).
-² 24 December, evening.
+² 24 December, evening, the three programs run one right after the other.
 
-- **10–28× faster than nzb-monkey-go, up to 70× with filled caches**, and it downloads a
+- **8–28× faster than nzb-monkey-go, up to 119× with filled caches**, and it downloads a
   few MB instead of 0.7–9 GB per search (measured with the same search method: 2–75 MB
   against 721 MB–9.2 GB).
 - "Caches filled" is the second search in groups the program has searched before: it
@@ -51,8 +51,8 @@ age is the post's age on that day. All programs built identical NZBs.
   cannot shorten the reading, they save the date lookups (about 7 s) and let the post's
   group be searched first. The rest of the difference is how fast the server answers at
   the time: compare times taken close together.
-- Old posts gain the most from the caches: a 9-year-old post took 38.8 s on the first
-  search and 6.1 s on the next.
+- Old posts gain the most from the caches: the 5-year-old post took 27.3 s on the first
+  search and 5.7 s on the next, nzb-monkey-go 678 s.
 
 The program has about 5,400 lines of Go (plus 3,000 lines of tests), nzb-monkey-go about
 4,700: the new search, the own NNTP client and the caches need more than they did there,
