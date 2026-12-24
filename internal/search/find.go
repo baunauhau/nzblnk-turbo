@@ -358,6 +358,29 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 			}
 		}
 	}
+	// once a post was found incomplete, the windows of its time span are looked up for all
+	// remaining groups at once, in the background, while the next group is searched
+	narrowed := make([]chan Plan, n)
+	narrow := func(rest []int) {
+		if postSpan == nil {
+			return
+		}
+		nreq := req
+		nreq.Workers = max(2, req.Workers/4/max(1, len(rest)))
+		from, to, center := postSpan[0].Add(-narrowMargin), postSpan[1].Add(narrowMargin), postSpan[0]
+		for _, i := range rest {
+			if narrowed[i] != nil || rangeErrs[i] != nil {
+				continue
+			}
+			ch := make(chan Plan, 1)
+			narrowed[i] = ch
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				ch <- planGroup(bctx, p, nreq, req.Groups[i], from, to, center, infoFor)
+			}()
+		}
+	}
 	for k, i := range order {
 		if ctx.Err() != nil {
 			return out, ctx.Err()
@@ -372,9 +395,16 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 			out.Groups = append(out.Groups, GroupResult{Plan: plan, Err: plan.err})
 			continue
 		}
-		if postSpan != nil {
-			from, to := postSpan[0].Add(-narrowMargin), postSpan[1].Add(narrowMargin)
-			if nw := planGroup(ctx, p, req, plan.Group, from, to, postSpan[0], infoFor); nw.err == nil {
+		narrow(order[k:])
+		if narrowed[i] != nil {
+			var nw Plan
+			select {
+			case nw = <-narrowed[i]:
+			case <-ctx.Done():
+				return out, ctx.Err()
+			}
+			if nw.err == nil {
+				from, to := postSpan[0].Add(-narrowMargin), postSpan[1].Add(narrowMargin)
 				logf("Post found incomplete earlier: searching %s only from %s to %s (%d articles)",
 					plan.Group, from.Format(time.DateTime), to.Format(time.DateTime), nw.Size())
 				plan = nw

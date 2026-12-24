@@ -91,6 +91,33 @@ func TestFindNarrowsAfterIncomplete(t *testing.T) {
 	}
 }
 
+// TestFindNarrowsAllRemaining: after an incomplete post, both remaining groups are
+// searched only in its time span (their windows are looked up together).
+func TestFindNarrowsAllRemaining(t *testing.T) {
+	big := crossGroup("alt.binaries.big", 2_000_000, 500*time.Millisecond, 3, nil)
+	mid := crossGroup("alt.binaries.mid", 1_000_000, time.Second, 2, func(file, _ int) bool { return file == 3 })
+	small := crossGroup("alt.binaries.small", 200_000, 5*time.Second, 1, func(file, _ int) bool { return file == 3 })
+	p, _ := findSetup(t, big, mid, small)
+	req, log := findReq(big.Name, mid.Name, small.Name)
+	res, err := Find(context.Background(), p, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := strings.Join(*log, "\n")
+	if !res.Complete || len(res.Groups) != 3 || res.Groups[2].Plan.Group != big.Name {
+		t.Fatalf("complete %v, %d groups\n%s", res.Complete, len(res.Groups), all)
+	}
+	if n := strings.Count(all, "only from"); n != 2 {
+		t.Fatalf("%d groups narrowed, want 2:\n%s", n, all)
+	}
+	if sz := res.Groups[1].Plan.Size(); sz > 3600*2+10_000 { // mid: 2 h 20 min of 1 article a second
+		t.Fatalf("mid group window %d articles", sz)
+	}
+	if sz := res.Groups[2].Plan.Size(); sz > 3*3600*2+20_000 {
+		t.Fatalf("big group window %d articles", sz)
+	}
+}
+
 type fakeIndex struct {
 	at        map[string][]int
 	collected map[string]int
