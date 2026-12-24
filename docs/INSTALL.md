@@ -35,12 +35,14 @@ publisher, because the program is not signed: choose "More info", then "Run anyw
 
 ## macOS
 
-1. Open `nzblnk-turbo_<version>_macos-universal.dmg` (Apple silicon and Intel). The same
-   app also comes as `.zip`.
-2. In the window that opens, drag `nzblnk-turbo` onto `Applications`, **before** opening
+1. Open `nzblnk-turbo_<version>_macos-universal.dmg` (Apple silicon and Intel). It opens
+   without a question. The same app also comes as `.zip`.
+2. In the window that opens, drag `nzblnk-turbo` along the arrow onto `Applications`
+   (when asked, replace an older copy), **before** opening
    it. Opened from the disk image or from Downloads, macOS runs it from a temporary copy
    that is gone later; the install then stops and asks you to move it first.
-3. Open it. As it is not notarized by Apple, macOS refuses the first time ("not opened",
+3. Open it from Applications. As it is not notarized by Apple, macOS refuses the first
+   time after each download ("not opened",
    with "Move to Trash" and "Done"): choose **Done**. Then open System Settings,
    Privacy & Security, scroll down to the note about nzblnk-turbo, click **Open Anyway**
    and confirm. Open the app again and choose Open. (On macOS 14 and older, right-click,

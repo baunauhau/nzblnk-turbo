@@ -13,12 +13,15 @@ osacompile -o "$app" "$here/nzblnk-turbo.applescript"
 lipo -create -output "$app/Contents/Resources/nzblnk-turbo" "$amd64" "$arm64"
 chmod 755 "$app/Contents/Resources/nzblnk-turbo"
 cp "$here/../icon/nzblnk-turbo.icns" "$app/Contents/Resources/applet.icns"
+# osacompile also writes an asset catalog with the script icon, which macOS prefers
+rm -f "$app/Contents/Resources/Assets.car"
 plist="$app/Contents/Info.plist"
 pb() { /usr/libexec/PlistBuddy -c "$1" "$plist"; }
 pb "Delete :CFBundleIdentifier" 2>/dev/null || true
 pb "Add :CFBundleIdentifier string io.github.nzblnk-turbo"
 pb "Delete :CFBundleShortVersionString" 2>/dev/null || true
 pb "Add :CFBundleShortVersionString string $version"
+pb "Delete :CFBundleIconName" 2>/dev/null || true
 pb "Delete :CFBundleURLTypes" 2>/dev/null || true
 pb "Add :CFBundleURLTypes array"
 pb "Add :CFBundleURLTypes:0 dict"
