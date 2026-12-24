@@ -24,15 +24,15 @@ send a debug log: [docs/INSTALL.md](docs/INSTALL.md).
 Time from clicking the link to the finished NZB, for the direct search on the Usenet
 server (the search engines NZBIndex and Binsearch answer in well under a second when they
 know a post). Best run of each program, all with the same time window (the day of the link
-±12 hours), one large provider, 40 connections, 100 Mbit/s line, December 2026. All
-programs built identical NZBs.
+±12 hours), one large provider, 40 connections, 100 Mbit/s line, 21 December 2026; the
+age is the post's age on that day. All programs built identical NZBs.
 
-| Post | nzb-monkey-go | **nzblnk-turbo** | **nzblnk-turbo, caches filled** |
-|---|---|---|---|
-| ~107 MB, 3 groups, posted the day before | 60 s | **6.2 s** | **1.3 s** |
-| ~140 MB, 3 groups, 11 months old | 102 s | **10.1 s** | **1.4 s** |
-| ~16 GB, 4 groups, one file never posted (all groups searched to the end) | 451 s | **35.7 s** | 40.9 s |
-| ~100 GB (252,321 segments), 2 groups | 884 s | **31.8 s** | **19.2 s** |
+| Post | Age | nzb-monkey-go | **nzblnk-turbo** | **nzblnk-turbo, caches filled** |
+|---|---|---|---|---|
+| ~107 MB, 3 groups | 4 days | 60 s | **6.2 s** | **1.3 s** |
+| ~140 MB, 3 groups | 11 months | 102 s | **10.1 s** | **1.4 s** |
+| ~16 GB, 4 groups, one file never posted (all groups searched to the end) | 4 days | 451 s | **35.7 s** | 40.9 s |
+| ~100 GB (252,321 segments), 2 groups | 17 days | 884 s | **31.8 s** | **19.2 s** |
 
 - **10–28× faster than nzb-monkey-go, up to 70× with filled caches**, and it downloads a
   few MB instead of 0.7–9 GB per search (measured with the same search method: 2–75 MB
@@ -95,7 +95,10 @@ stated with its case, and otherwise estimates for a typical search.
 
 It also adapts to the provider: if the server refuses connections (because another
 program uses some, or the configured number is above the plan), it uses only as many as
-the server allows and says so at the end.
+the server allows and says so at the end. A connection it cuts off itself (a slow request
+taken over, the search finished) still counts on the server for a moment, so its place is
+kept free for a few seconds before a new one is opened; refusals in that moment are
+retried soon and not reported.
 
 ## Layout
 
