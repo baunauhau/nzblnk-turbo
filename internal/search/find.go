@@ -228,7 +228,18 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 	// run searches one plan; done reports that the whole search is over
 	run := func(plan Plan, last bool) (gr GroupResult, done bool) {
 		gr = GroupResult{Plan: plan}
-		dcap.Store(int32(max(2, req.Workers/4/n))) // lookups still running yield to the search
+		// lookups still running yield to the search while it runs: together a quarter of
+		// the connections, at least 4 each
+		pending := 0
+		for j := range ready {
+			select {
+			case <-ready[j]:
+			default:
+				pending++
+			}
+		}
+		dcap.Store(int32(max(4, req.Workers/4/max(1, pending))))
+		defer dcap.Store(0)
 		logf("Searching %s: articles %d to %d (%d), starting at %d", plan.Group, plan.First, plan.Last, plan.Size(), plan.Center)
 		sreq := Request{Group: plan.Group, Header: req.Header, First: plan.First, Last: plan.Last,
 			Center: plan.Center, Workers: req.Workers, StopWhenComplete: req.StopWhenComplete, scan: req.scan}
