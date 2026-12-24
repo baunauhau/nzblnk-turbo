@@ -11,9 +11,15 @@ package search
 //            - with cached points around a date: those points (checked again) and probes
 //              interpolated between them
 //            - otherwise galloping from the newest article (1k, 4k, 16k, ... back), which
-//              brackets every date without knowing the posting rate
-//   round 2+: probes inside each bracket, clustered around the interpolated position and
-//            a few spread evenly, so a burst or gap of posts still narrows the bracket
+//              brackets every date without knowing the posting rate, and the remaining
+//              connections spread evenly over the group, so an old date starts in a
+//              bracket of a few percent of the group instead of most of it
+//   round 2+: probes inside each bracket (all connections shared among the brackets),
+//            clustered around the interpolated position and a few spread evenly, so a
+//            burst or gap of posts still narrows the bracket
+//
+// Every round waits for its slowest probe (old articles: 1-5 s), so few rounds matter
+// more than few probes.
 //
 // A date is found once its bracket spans at most MinSpan articles or Tolerance of time.
 
@@ -148,7 +154,7 @@ func Dates(ctx context.Context, p *pool.Pool, o DateOptions, targets []time.Time
 			byRange[k] = append(byRange[k], t)
 		}
 		if len(byRange) > 0 {
-			k := max(3, min(24, o.Workers/len(byRange)))
+			k := max(3, o.Workers/len(byRange))
 			for r, ts := range byRange {
 				nums = append(nums, r.lo.Article, r.hi.Article)
 				nums = append(nums, bracketProbes(r.lo.Article, r.hi.Article, r.lo.Date, r.hi.Date, ts, k, o.MinSpan)...)
@@ -158,6 +164,12 @@ func Dates(ctx context.Context, p *pool.Pool, o DateOptions, targets []time.Time
 	if gallop {
 		for d := 1000; d < last-first; d *= 4 {
 			nums = append(nums, last-d)
+		}
+		if spread := o.Workers - len(nums); spread > 0 {
+			step := float64(last-first) / float64(spread+1)
+			for j := 1; j <= spread; j++ {
+				nums = append(nums, first+int(step*float64(j)))
+			}
 		}
 	}
 	if err := probe(nums); err != nil && (len(known) == 0 || ctx.Err() != nil) {
@@ -226,7 +238,7 @@ func Dates(ctx context.Context, p *pool.Pool, o DateOptions, targets []time.Time
 		if len(brackets) == 0 {
 			break
 		}
-		k := max(3, min(24, o.Workers/len(brackets)))
+		k := max(3, o.Workers/len(brackets))
 		var next []int
 		for _, b := range brackets {
 			next = append(next, bracketProbes(b.lo, b.hi, known[b.lo], known[b.hi], b.targets, k, o.MinSpan)...)

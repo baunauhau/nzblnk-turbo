@@ -52,6 +52,9 @@ type FindRequest struct {
 	// IndexWindow: articles searched on each side of a position from the header index
 	// (default 3,000,000).
 	IndexWindow int
+	// DateMinSpan: the precision of the window edges in articles (default 50,000; small
+	// test groups need less)
+	DateMinSpan int
 	// Log, if set, gets progress messages.
 	Log func(string)
 	// Detail, if set, gets details for a debug log (scan statistics)
@@ -116,7 +119,10 @@ const (
 	probeMinRange      = 250_000
 	probeSecondsOfPost = 300 // grid spacing: ~5 minutes of the group's volume
 	probeMinSpacing    = 20_000
-	dateTolerance      = 5 * time.Minute
+	// the window edges need no more precision: another lookup round (1-5 s on old
+	// articles) costs more than reading up to 50,000 articles more (about 0.3 s)
+	dateTolerance = 15 * time.Minute
+	dateMinSpan   = 50_000
 	// indexCheck: articles read on each side of a remembered position to confirm it
 	indexCheck      = 25_000
 	indexCheckChunk = 5_000
@@ -129,6 +135,9 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 		if req.Log != nil {
 			req.Log(fmt.Sprintf(format, a...))
 		}
+	}
+	if req.DateMinSpan <= 0 {
+		req.DateMinSpan = dateMinSpan
 	}
 	if req.IndexWindow <= 0 {
 		req.IndexWindow = 3_000_000
@@ -449,7 +458,7 @@ func planGroup(ctx context.Context, p *pool.Pool, req FindRequest, group string,
 		pl.err = err
 		return pl
 	}
-	o := DateOptions{Group: group, First: r[0], Last: r[1], Workers: req.Workers, Tolerance: dateTolerance, Cache: req.Dates}
+	o := DateOptions{Group: group, First: r[0], Last: r[1], Workers: req.Workers, Tolerance: dateTolerance, MinSpan: req.DateMinSpan, Cache: req.Dates}
 	res, err := Dates(ctx, p, o, []time.Time{from, to, center})
 	if err != nil {
 		pl.err = fmt.Errorf("finding the search window: %w", err)

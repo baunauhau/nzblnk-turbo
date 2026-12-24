@@ -159,7 +159,7 @@ func TestDirectWiden(t *testing.T) {
 	s := testkit.Start(t, testkit.Options{Groups: []testkit.Group{g}, MaxConns: 8})
 	p := pool.New(pool.Config{NNTP: nntp.Config{Addr: s.Addr()}, MaxConns: 8})
 	defer p.Close()
-	d := &Direct{Pool: p, Workers: 8, Hours: 2, Forward: 2, NoDate: 72}
+	d := &Direct{Pool: p, Workers: 8, Hours: 2, Forward: 2, NoDate: 72, DateMinSpan: 500}
 	var msgs []string
 	q := Query{Header: "Wide Post", Groups: []string{g.Name}, Date: base.Add(500_000 * time.Second), Exact: true,
 		Progress: func(m string) { msgs = append(msgs, m) }}

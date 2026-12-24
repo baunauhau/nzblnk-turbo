@@ -46,7 +46,7 @@ func findReq(groups ...string) (FindRequest, *[]string) {
 	var mu sync.Mutex
 	var log []string
 	center := dateBase.Add(postAt + 30*time.Minute)
-	return FindRequest{Header: "Cross Post", Groups: groups, Workers: 16, StopWhenComplete: true,
+	return FindRequest{Header: "Cross Post", Groups: groups, Workers: 16, StopWhenComplete: true, DateMinSpan: 5000,
 		From: center.Add(-12 * time.Hour), To: center.Add(12 * time.Hour), Center: center,
 		Log:  func(s string) { mu.Lock(); log = append(log, s); mu.Unlock() },
 		scan: ScanOptions{HedgeAfter: 200 * time.Millisecond, IdleHedge: 100 * time.Millisecond}}, &log

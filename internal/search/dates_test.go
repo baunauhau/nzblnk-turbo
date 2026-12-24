@@ -106,6 +106,31 @@ func TestDates(t *testing.T) {
 	}
 }
 
+// TestDatesOldDate: an old date without a cache. Round 1 uses every connection (galloping
+// alone brackets an old date only in most of the group), and the coarse precision of the
+// search window needs few rounds.
+func TestDatesOldDate(t *testing.T) {
+	p, g := datePool(t, testkit.Faults{})
+	o := DateOptions{Group: g.Name, First: g.First, Last: g.Last, Workers: 16, MinSpan: 50_000, Tolerance: 15 * time.Minute}
+	targets := []time.Time{postedAt(80_000), postedAt(120_000), postedAt(100_000)}
+	var perRound []int
+	o.Rounds = func(_, n int) { perRound = append(perRound, n) }
+	res, err := Dates(context.Background(), p, o, targets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range res {
+		checkBracket(t, b, o)
+	}
+	t.Logf("probes after each round: %v", perRound)
+	if len(perRound) == 0 || perRound[0] < o.Workers-2 {
+		t.Errorf("round 1 used %v probes, want about %d", perRound, o.Workers)
+	}
+	if len(perRound) > 3 {
+		t.Errorf("%d rounds for an old date: %v", len(perRound), perRound)
+	}
+}
+
 func TestDatesOutside(t *testing.T) {
 	p, g := datePool(t, testkit.Faults{})
 	o := DateOptions{Group: g.Name, First: g.First, Last: g.Last, Workers: 8}
