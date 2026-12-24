@@ -44,6 +44,11 @@ type Config struct {
 	User, Pass  string // empty User = no login
 	Compress    bool   // ask for XFEATURE COMPRESS GZIP TERMINATOR
 	DialTimeout time.Duration
+	// CommandTimeout: the most a simple command (login, GROUP, DATE, STAT) may wait for
+	// its answer; a connection that dies meanwhile would else block until the system
+	// gives up on it (about 15 minutes on Linux). Default 30 s. Data requests are watched
+	// for stalls by the caller instead.
+	CommandTimeout time.Duration
 	// TLSConfig overrides the TLS settings (tests); nil = system roots.
 	TLSConfig *tls.Config
 }
@@ -60,6 +65,7 @@ type Conn struct {
 	aborted    atomic.Bool
 	broken     bool
 	closeOnce  sync.Once
+	timeout    time.Duration // CommandTimeout
 }
 
 // Dial connects, reads the greeting, logs in and switches on compression if asked for and
@@ -92,12 +98,18 @@ func Dial(ctx context.Context, cfg Config) (*Conn, error) {
 		}
 		nc = tlsConn
 	}
-	c := &Conn{nc: nc, w: bufio.NewWriterSize(nc, 4096)}
+	c := &Conn{nc: nc, w: bufio.NewWriterSize(nc, 4096), timeout: cfg.CommandTimeout}
+	if c.timeout <= 0 {
+		c.timeout = 30 * time.Second
+	}
 	c.r = bufio.NewReaderSize(&dataReader{c: c}, 64*1024)
 	c.lastData.Store(time.Now().UnixNano())
 	stop := context.AfterFunc(ctx, c.Abort)
 	defer stop()
-	if err := c.handshake(cfg); err != nil {
+	c.nc.SetDeadline(time.Now().Add(c.timeout))
+	err = c.handshake(cfg)
+	c.nc.SetDeadline(time.Time{})
+	if err != nil {
 		c.nc.Close()
 		if c.aborted.Load() {
 			return nil, ErrAborted
@@ -234,6 +246,8 @@ func (c *Conn) send(cmds ...string) error {
 }
 
 func (c *Conn) cmd(s string) (int, string, error) {
+	c.nc.SetDeadline(time.Now().Add(c.timeout))
+	defer c.nc.SetDeadline(time.Time{})
 	if err := c.send(s); err != nil {
 		return 0, "", err
 	}

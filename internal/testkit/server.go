@@ -81,6 +81,9 @@ type Faults struct {
 	Stall func(cmd string, first, last int) (after int, stall bool)
 	// Delay is waited before every multi-line answer.
 	Delay time.Duration
+	// Silent, if set, may leave a command unanswered: the server sends nothing more on
+	// that connection, as when it dies in the middle (the client must not wait forever).
+	Silent func(cmd string) bool
 }
 
 // Options configure a Server.
@@ -216,6 +219,10 @@ func (x *session) run() {
 			x.s.counts[cmd+" "+f[1]]++
 		}
 		x.s.mu.Unlock()
+		if fn := x.s.opts.Faults.Silent; fn != nil && fn(cmd) {
+			io.Copy(io.Discard, x.r) // until the client closes
+			return
+		}
 		if !x.handle(cmd, f[1:]) {
 			x.w.Flush()
 			return

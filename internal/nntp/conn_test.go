@@ -249,3 +249,49 @@ func TestAbortOnDone(t *testing.T) {
 		t.Fatalf("err %v without cancel", err)
 	}
 }
+
+// TestCommandTimeout: a server that stops answering a simple command (GROUP, DATE, or
+// during the login) does not block the client: the command fails after CommandTimeout
+// and the connection is no longer usable.
+func TestCommandTimeout(t *testing.T) {
+	for _, silent := range []string{"GROUP", "DATE", "AUTHINFO"} {
+		s := start(t, testkit.Faults{Silent: func(cmd string) bool { return cmd == silent }})
+		cfg := Config{Addr: s.Addr(), User: "u", Pass: "p", CommandTimeout: 200 * time.Millisecond}
+		t0 := time.Now()
+		c, err := Dial(context.Background(), cfg)
+		if err == nil {
+			t.Cleanup(func() { c.Close() })
+			if silent == "GROUP" {
+				_, err = c.Group(group)
+			} else {
+				_, err = c.Date()
+			}
+		}
+		if err == nil || !errors.Is(err, ErrBroken) {
+			t.Fatalf("%s unanswered: err %v", silent, err)
+		}
+		if d := time.Since(t0); d > 2*time.Second {
+			t.Fatalf("%s unanswered: waited %v", silent, d)
+		}
+		if c != nil && c.Usable() {
+			t.Fatalf("%s unanswered: connection still usable", silent)
+		}
+	}
+}
+
+// TestCommandTimeoutNotForData: the command deadline does not cut a long data answer.
+func TestCommandTimeoutNotForData(t *testing.T) {
+	s := start(t, testkit.Faults{Delay: 300 * time.Millisecond})
+	c, err := Dial(context.Background(), Config{Addr: s.Addr(), User: "u", Pass: "p", Compress: true, CommandTimeout: 100 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if _, err := c.Group(group); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	if err := c.Headers(context.Background(), 1000, 5000, func(int, []byte) error { n++; return nil }); err != nil || n != 4001 {
+		t.Fatalf("data answer after a delay longer than the command timeout: %d lines, err %v", n, err)
+	}
+}

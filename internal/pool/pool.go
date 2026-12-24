@@ -52,7 +52,7 @@ type Pool struct {
 	open    int // handed out + idle + being dialled
 	limit   int // current limit, MaxConns or lower after a refusal
 	raiseAt time.Time
-	lastCut time.Time // last Discard: the server may still count that connection
+	lastCut time.Time     // last Discard: the server may still count that connection
 	changed chan struct{} // closed and replaced whenever open, idle or limit change
 	closed  bool
 	stats   Stats
