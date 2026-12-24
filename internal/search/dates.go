@@ -35,6 +35,7 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"sync/atomic"
 	"time"
 
 	"github.com/baunauhau/nzblnk-turbo/internal/nzb"
@@ -74,6 +75,12 @@ type DateOptions struct {
 	Cache       DateCache     // optional
 	Stall       time.Duration // default 20 s
 	Stats       *DateStats    // optional: filled in before Dates returns
+	// Window, if set, gets bounds of the span from the first target to the second as they
+	// narrow: at least min and at most max articles (from the brackets so far; a check of
+	// a single date may still move them a little).
+	Window func(min, max int)
+	// Cap, if set and above 0, lowers Workers while Dates runs (another search started).
+	Cap *atomic.Int32
 	// tuning for tests
 	hedgeAfter time.Duration
 	Now        func() time.Time // nil = time.Now
@@ -143,23 +150,24 @@ func Dates(ctx context.Context, p *pool.Pool, o DateOptions, targets []time.Time
 }
 
 type dateSearch struct {
-	o           DateOptions
-	targets     []time.Time
-	first, last int
-	known       map[int]time.Time // article -> date (probed, or cached until checked)
-	checked     map[int]bool      // dated from a 5-article median
-	probed      map[int]bool      // dated by a probe of this search (not only cached)
-	noDate      map[int]bool      // probed, no date
-	fails       map[int]int       // failed probes per article
-	flight      map[int]flying    // probe id -> probe in flight
-	nextID      int
-	endKey      int // the newest end's probe
-	fromCache   []bool
-	stats       DateStats
-	lastErr     error
-	results     chan dateResult
-	finished    chan struct{}
-	fetch       FetchFunc
+	o                DateOptions
+	targets          []time.Time
+	first, last      int
+	known            map[int]time.Time // article -> date (probed, or cached until checked)
+	checked          map[int]bool      // dated from a 5-article median
+	probed           map[int]bool      // dated by a probe of this search (not only cached)
+	noDate           map[int]bool      // probed, no date
+	fails            map[int]int       // failed probes per article
+	flight           map[int]flying    // probe id -> probe in flight
+	nextID           int
+	endKey           int // the newest end's probe
+	lastMin, lastMax int
+	fromCache        []bool
+	stats            DateStats
+	lastErr          error
+	results          chan dateResult
+	finished         chan struct{}
+	fetch            FetchFunc
 }
 
 type flying struct {
@@ -235,6 +243,7 @@ func (d *dateSearch) run(ctx context.Context) ([]Bracket, error) {
 		select {
 		case r := <-d.results:
 			d.apply(r)
+			d.window()
 		case <-tick.C:
 		case <-ctx.Done():
 			return nil, ctx.Err()
@@ -262,6 +271,30 @@ func (d *dateSearch) run(ctx context.Context) ([]Bracket, error) {
 		out[i] = Bracket{Target: t, Low: DatePoint{lo, d.known[lo]}, High: DatePoint{hi, d.known[hi]}, FromCache: d.fromCache[i]}
 	}
 	return out, nil
+}
+
+// window reports the bounds of the span from the first target to the second.
+func (d *dateSearch) window() {
+	if d.o.Window == nil || len(d.targets) < 2 {
+		return
+	}
+	lo0, hi0 := d.bracket(d.targets[0])
+	lo1, hi1 := d.bracket(d.targets[1])
+	mn, mx := max(0, lo1-hi0), hi1-lo0+1
+	if mn != d.lastMin || mx != d.lastMax {
+		d.lastMin, d.lastMax = mn, mx
+		d.o.Window(mn, mx)
+	}
+}
+
+// workers: the probes at the same time now.
+func (d *dateSearch) workers() int {
+	if d.o.Cap != nil {
+		if c := int(d.o.Cap.Load()); c > 0 {
+			return min(d.o.Workers, c)
+		}
+	}
+	return d.o.Workers
 }
 
 // launch starts a probe of the articles a..b for article n. Its answer goes to the
@@ -477,7 +510,8 @@ func (d *dateSearch) candidate(t time.Time, lo, hi int) int {
 
 // fill gives every free connection a probe.
 func (d *dateSearch) fill(ctx context.Context) {
-	limit := d.o.Workers + d.o.Workers/2 // room for hedging next to slow probes
+	w := d.workers()
+	limit := w + w/2 // room for hedging next to slow probes
 	for len(d.flight) < limit {
 		freshN := 0
 		for _, f := range d.flight {
@@ -485,7 +519,7 @@ func (d *dateSearch) fill(ctx context.Context) {
 				freshN++
 			}
 		}
-		if freshN >= d.o.Workers {
+		if freshN >= w {
 			return
 		}
 		// 0. a second copy of a slow probe of a group end

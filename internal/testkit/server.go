@@ -81,6 +81,8 @@ type Faults struct {
 	Stall func(cmd string, first, last int) (after int, stall bool)
 	// Delay is waited before every multi-line answer.
 	Delay time.Duration
+	// DelayFor, if set, is waited as well before a range answer (cmd as for Stall).
+	DelayFor func(group, cmd string, first, last int) time.Duration
 	// Silent, if set, may leave a command unanswered: the server sends nothing more on
 	// that connection, as when it dies in the middle (the client must not wait forever).
 	Silent func(cmd string) bool
@@ -387,6 +389,9 @@ func (x *session) ranged(cmd string, args []string) bool {
 	}
 	if d := x.s.opts.Faults.Delay; d > 0 {
 		time.Sleep(d)
+	}
+	if f := x.s.opts.Faults.DelayFor; f != nil {
+		time.Sleep(f(x.group.Name, kind, first, last))
 	}
 	var body bytes.Buffer
 	stallAfter, stall := -1, false

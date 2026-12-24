@@ -20,6 +20,7 @@ import (
 	"math"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Tensai75/nzbparser"
@@ -64,6 +65,10 @@ type FindRequest struct {
 	Done map[string]Read
 	// tuning for tests
 	scan ScanOptions
+	// set by Find for the date lookups: bounds of each window as it narrows, and a lower
+	// number of probes once a search runs
+	dateWindow func(group string, min, max int)
+	dateCap    *atomic.Int32
 }
 
 // Plan is the search range of one group.
@@ -172,6 +177,24 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 	if _, cached := cacheSizes(req, ranges, all); len(remembered) > 0 || cached {
 		dreq.Workers = max(2, req.Workers/4/n)
 	}
+	// what the lookups know so far: the smallest each window can still be
+	var bmu sync.Mutex
+	lower := map[string]int{}
+	changed := make(chan struct{}, 1)
+	signal := func() {
+		select {
+		case changed <- struct{}{}:
+		default:
+		}
+	}
+	dreq.dateWindow = func(g string, mn, _ int) {
+		bmu.Lock()
+		lower[g] = mn
+		bmu.Unlock()
+		signal()
+	}
+	dcap := &atomic.Int32{}
+	dreq.dateCap = dcap
 	plans := make([]*Plan, n)
 	ready := make([]chan struct{}, n)
 	for i, g := range req.Groups {
@@ -184,6 +207,7 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer signal()
 			defer close(ready[i])
 			r := ranges[i]
 			pl := planGroup(bctx, p, dreq, g, req.From, req.To, req.Center, func(string) ([2]int, error) { return r, nil })
@@ -204,6 +228,7 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 	// run searches one plan; done reports that the whole search is over
 	run := func(plan Plan, last bool) (gr GroupResult, done bool) {
 		gr = GroupResult{Plan: plan}
+		dcap.Store(int32(max(2, req.Workers/4/n))) // lookups still running yield to the search
 		logf("Searching %s: articles %d to %d (%d), starting at %d", plan.Group, plan.First, plan.Last, plan.Size(), plan.Center)
 		sreq := Request{Group: plan.Group, Header: req.Header, First: plan.First, Last: plan.Last,
 			Center: plan.Center, Workers: req.Workers, StopWhenComplete: req.StopWhenComplete, scan: req.scan}
@@ -339,31 +364,68 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 			order = append(order, i)
 		}
 	}
+	cacheOrder := false
 	if est, ok := cacheSizes(req, ranges, order); ok {
+		cacheOrder = true
 		sort.SliceStable(order, func(a, b int) bool { return est[order[a]] < est[order[b]] })
 		if len(order) > 1 {
 			for _, i := range order {
 				logf("Search order from the date cache: %s (~%d articles)", req.Groups[i], est[i])
 			}
 		}
-	} else {
-		for _, i := range order {
-			if _, err := planOf(i); err != nil {
-				return out, err
-			}
+	}
+	isReady := func(i int) bool {
+		select {
+		case <-ready[i]:
+			return true
+		default:
+			return false
 		}
-		sort.SliceStable(order, func(a, b int) bool {
-			pa, pb := plans[order[a]], plans[order[b]]
-			if (pa.err == nil) != (pb.err == nil) {
-				return pa.err == nil
-			}
-			return pa.Size() < pb.Size()
-		})
-		if len(order) > 1 {
-			for _, i := range order {
-				if plans[i].err == nil {
-					logf("Search order: %s (%d articles)", plans[i].Group, plans[i].Size())
+	}
+	// pick returns the group of rest with the smallest window as soon as that is certain:
+	// its lookup is done and every lookup still running already knows its window is
+	// larger. The search starts there while the others go on.
+	pick := func(rest []int) (int, error) {
+		for {
+			best := -1
+			for _, j := range rest {
+				if !isReady(j) {
+					continue
 				}
+				if plans[j].err != nil {
+					return j, nil
+				}
+				if best < 0 || plans[j].Size() < plans[best].Size() {
+					best = j
+				}
+			}
+			if best >= 0 {
+				size, pending, ok := plans[best].Size(), 0, true
+				bmu.Lock()
+				for _, j := range rest {
+					if j != best && !isReady(j) {
+						pending++
+						if mn, has := lower[req.Groups[j]]; !has || mn <= size {
+							ok = false
+						}
+					}
+				}
+				bmu.Unlock()
+				if ok {
+					switch {
+					case pending > 0:
+						logf("Search order: %s next (%d articles); %d more still being looked up, all larger",
+							req.Groups[best], size, pending)
+					case len(rest) > 1:
+						logf("Search order: %s next (%d articles)", req.Groups[best], size)
+					}
+					return best, nil
+				}
+			}
+			select {
+			case <-changed:
+			case <-ctx.Done():
+				return -1, ctx.Err()
 			}
 		}
 	}
@@ -390,9 +452,22 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 			}()
 		}
 	}
-	for k, i := range order {
+	for len(order) > 0 {
 		if ctx.Err() != nil {
 			return out, ctx.Err()
+		}
+		i := order[0]
+		if !cacheOrder {
+			var err error
+			if i, err = pick(order); err != nil {
+				return out, err
+			}
+		}
+		for k, j := range order {
+			if j == i {
+				order = append(order[:k:k], order[k+1:]...)
+				break
+			}
 		}
 		pp, err := planOf(i)
 		if err != nil {
@@ -404,7 +479,7 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 			out.Groups = append(out.Groups, GroupResult{Plan: plan, Err: plan.err})
 			continue
 		}
-		narrow(order[k:])
+		narrow(append([]int{i}, order...))
 		if narrowed[i] != nil {
 			var nw Plan
 			select {
@@ -419,7 +494,7 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 				plan = nw
 			}
 		}
-		if _, done := run(plan, k == len(order)-1); done {
+		if _, done := run(plan, len(order) == 0); done {
 			return out, nil
 		}
 		if ctx.Err() != nil {
@@ -458,8 +533,19 @@ func planGroup(ctx context.Context, p *pool.Pool, req FindRequest, group string,
 		pl.err = err
 		return pl
 	}
-	o := DateOptions{Group: group, First: r[0], Last: r[1], Workers: req.Workers, Tolerance: dateTolerance, MinSpan: req.DateMinSpan, Cache: req.Dates}
+	o := DateOptions{Group: group, First: r[0], Last: r[1], Workers: req.Workers, Tolerance: dateTolerance,
+		MinSpan: req.DateMinSpan, Cache: req.Dates, Cap: req.dateCap}
+	if req.dateWindow != nil {
+		o.Window = func(mn, mx int) { req.dateWindow(group, mn, mx) }
+	}
+	var st DateStats
+	o.Stats = &st
+	t0 := time.Now()
 	res, err := Dates(ctx, p, o, []time.Time{from, to, center})
+	if req.Detail != nil {
+		req.Detail(fmt.Sprintf("dates %s: %s, %d probes (%d checks, %d map), err %v", group,
+			time.Since(t0).Round(time.Millisecond), st.Probes, st.Checks, st.Map, err))
+	}
 	if err != nil {
 		pl.err = fmt.Errorf("finding the search window: %w", err)
 		return pl

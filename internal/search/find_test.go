@@ -70,6 +70,52 @@ func TestFindSmallestFirst(t *testing.T) {
 	}
 }
 
+// TestFindStartsBeforeAllLookups: the lookup in the big group is slow; the small group is
+// searched as soon as its window is known and the big one's is known to be larger.
+func TestFindStartsBeforeAllLookups(t *testing.T) {
+	big := crossGroup("alt.binaries.big", 2_000_000, 500*time.Millisecond, 3, nil)
+	small := crossGroup("alt.binaries.small", 200_000, 5*time.Second, 1, nil)
+	slow := func(group, cmd string, _, _ int) time.Duration {
+		if group == big.Name && cmd == "XHDR Date" {
+			return 150 * time.Millisecond
+		}
+		return 0
+	}
+	s := testkit.Start(t, testkit.Options{Groups: []testkit.Group{big, small}, MaxConns: 16, Faults: testkit.Faults{DelayFor: slow}})
+	p := pool.New(pool.Config{NNTP: nntp.Config{Addr: s.Addr(), Compress: true}, MaxConns: 16})
+	t.Cleanup(p.Close)
+	req, _ := findReq(big.Name, small.Name)
+	var mu sync.Mutex
+	var events []string
+	add := func(m string) { mu.Lock(); events = append(events, m); mu.Unlock() }
+	inner := req.Log
+	req.Log = func(m string) { inner(m); add(m) }
+	req.Detail = add
+	res, err := Find(context.Background(), p, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := strings.Join(events, "\n")
+	if !res.Complete || res.Groups[0].Plan.Group != small.Name {
+		t.Fatalf("complete %v\n%s", res.Complete, all)
+	}
+	searching, bigDone := -1, -1
+	for i, e := range events {
+		if strings.HasPrefix(e, "Searching "+small.Name) && searching < 0 {
+			searching = i
+		}
+		if strings.HasPrefix(e, "dates "+big.Name+":") {
+			bigDone = i
+		}
+	}
+	if searching < 0 || (bigDone >= 0 && bigDone < searching) {
+		t.Fatalf("the small group was searched only after the big lookup:\n%s", all)
+	}
+	if !strings.Contains(all, "still being looked up, all larger") {
+		t.Fatalf("no early start logged:\n%s", all)
+	}
+}
+
 func TestFindNarrowsAfterIncomplete(t *testing.T) {
 	big := crossGroup("alt.binaries.big", 2_000_000, 500*time.Millisecond, 3, nil)
 	small := crossGroup("alt.binaries.small", 200_000, 5*time.Second, 1, func(file, _ int) bool { return file == 3 })
