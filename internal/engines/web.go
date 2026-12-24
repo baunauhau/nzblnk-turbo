@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/Tensai75/nzbparser"
@@ -17,7 +18,14 @@ import (
 // UserAgent is sent to the web engines.
 var UserAgent = "nzblnk-turbo"
 
-const webTimeout = 30 * time.Second
+// Time limits of a web request: the answer must start within webTimeout; after that it is
+// cut only when nothing arrives for webIdle (a large NZB on a busy line takes longer than
+// any fixed limit) or after webMax in all.
+const (
+	webTimeout = 30 * time.Second
+	webIdle    = 30 * time.Second
+	webMax     = 10 * time.Minute
+)
 
 // web is an engine that finds an id on a search page and downloads the NZB for it.
 type web struct {
@@ -27,11 +35,25 @@ type web struct {
 	download string // path, %s = id
 	id       func(body []byte) (string, error)
 	client   *http.Client
+	// time limits; zero = the defaults above (tests set them shorter)
+	timeout, idle, maxTime time.Duration
 }
 
 func (w *web) Name() string { return w.name }
 
+func or(d, def time.Duration) time.Duration {
+	if d > 0 {
+		return d
+	}
+	return def
+}
+
 func (w *web) get(ctx context.Context, u string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, or(w.maxTime, webMax))
+	defer cancel()
+	var stalled atomic.Bool
+	timer := time.AfterFunc(or(w.timeout, webTimeout), func() { stalled.Store(true); cancel() })
+	defer timer.Stop()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
@@ -39,17 +61,40 @@ func (w *web) get(ctx context.Context, u string) ([]byte, error) {
 	req.Header.Set("User-Agent", UserAgent)
 	resp, err := w.client.Do(req)
 	if err != nil {
+		if stalled.Load() {
+			return nil, fmt.Errorf("no answer within %s", or(w.timeout, webTimeout))
+		}
 		return nil, err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 256<<20))
+	idle := or(w.idle, webIdle)
+	timer.Reset(idle)
+	body, err := io.ReadAll(io.LimitReader(idleReader{resp.Body, timer, idle}, 256<<20))
 	if err != nil {
+		if stalled.Load() {
+			return nil, fmt.Errorf("no data for %s", idle)
+		}
 		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("%s: %s", w.name, resp.Status)
 	}
 	return body, nil
+}
+
+// idleReader restarts the idle timer whenever data arrives.
+type idleReader struct {
+	r     io.Reader
+	timer *time.Timer
+	idle  time.Duration
+}
+
+func (r idleReader) Read(p []byte) (int, error) {
+	n, err := r.r.Read(p)
+	if n > 0 {
+		r.timer.Reset(r.idle)
+	}
+	return n, err
 }
 
 func (w *web) Search(ctx context.Context, q Query) (*nzbparser.Nzb, error) {
@@ -78,7 +123,7 @@ func (w *web) Search(ctx context.Context, q Query) (*nzbparser.Nzb, error) {
 // NZBIndex searches nzbindex.com (JSON API, first result).
 func NZBIndex() Engine {
 	return &web{name: "NZBIndex", base: "https://nzbindex.com", search: "/api/search?q=%s",
-		download: "/api/download/%s.nzb", client: &http.Client{Timeout: webTimeout},
+		download: "/api/download/%s.nzb", client: &http.Client{},
 		id: func(body []byte) (string, error) {
 			var r struct {
 				Data struct {
@@ -106,7 +151,7 @@ var reBinsearch = regexp.MustCompile(`href="/details/([^"]+)"`)
 // Binsearch searches binsearch.info (HTML, first result).
 func Binsearch() Engine {
 	return &web{name: "Binsearch", base: "https://binsearch.info", search: "/search?q=%s",
-		download: "/nzb?%s=on", client: &http.Client{Timeout: webTimeout},
+		download: "/nzb?%s=on", client: &http.Client{},
 		id: func(body []byte) (string, error) {
 			m := reBinsearch.FindSubmatch(body)
 			if m == nil {

@@ -90,6 +90,46 @@ func TestWebEngines(t *testing.T) {
 	}
 }
 
+// TestWebSlowDownload: an NZB that takes longer than the first-answer limit in all still
+// arrives while data keeps coming; one that stops is cut after the idle time.
+func TestWebSlowDownload(t *testing.T) {
+	pause := 0 * time.Millisecond
+	s := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "search") {
+			fmt.Fprint(rw, `{"data":{"content":[{"id":"1"}]}}`)
+			return
+		}
+		f := rw.(http.Flusher)
+		half := len(testNZB) / 2
+		for i := 0; i < half; i += 5 { // the first half in small pieces, longer than the limits
+			fmt.Fprint(rw, testNZB[i:min(i+5, half)])
+			f.Flush()
+			time.Sleep(20 * time.Millisecond)
+		}
+		time.Sleep(pause)
+		fmt.Fprint(rw, testNZB[half:])
+	}))
+	defer s.Close()
+	w := NZBIndex().(*web)
+	w.base, w.timeout, w.idle = s.URL, 200*time.Millisecond, 200*time.Millisecond
+	t0 := time.Now()
+	if n, err := w.Search(context.Background(), Query{Header: "Test Post"}); err != nil || n.Files.Len() != 1 {
+		t.Fatalf("slow but steady download: %v", err)
+	}
+	if d := time.Since(t0); d < 500*time.Millisecond {
+		t.Fatalf("the steady download took only %s: not longer than the limits", d)
+	}
+	pause = 600 * time.Millisecond
+	t0 = time.Now()
+	_, err := w.Search(context.Background(), Query{Header: "Test Post"})
+	if err == nil || !strings.Contains(err.Error(), "no data for") {
+		t.Fatalf("stalled download: %v", err)
+	}
+	if d := time.Since(t0); d > 4*time.Second {
+		t.Fatalf("stalled download cut after %s", d)
+	}
+}
+
 func TestWindow(t *testing.T) {
 	now := time.Date(2026, 12, 21, 15, 0, 0, 0, time.UTC)
 	day := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
