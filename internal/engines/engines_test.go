@@ -66,6 +66,20 @@ func TestWebEngines(t *testing.T) {
 			t.Fatalf("%s: want ErrNotFound, got %v", w.Name(), err)
 		}
 	}
+	// unexpected answer shapes (an error object, wrong types, an error page) never panic;
+	// an id that is not a number or a plain string is not used
+	id := NZBIndex().(*web).id
+	for _, b := range []string{``, `null`, `[]`, `{}`, `{"error":"rate limited"}`, `{"data":null}`, `{"data":[]}`,
+		`{"data":{"content":{}}}`, `{"data":{"content":[null]}}`, `{"data":{"content":[{"id":{}}]}}`,
+		`{"data":{"content":[{"id":[1]}]}}`, `{"data":{"content":[{"id":"a/../b"}]}}`, `<html>502 Bad Gateway</html>`} {
+		if v, err := id([]byte(b)); err == nil {
+			t.Fatalf("NZBIndex %s: id %q accepted", b, v)
+		}
+	}
+	if v, err := Binsearch().(*web).id([]byte(`href="/details/a&b=c"`)); err != nil || v != "a%26b%3Dc" {
+		t.Fatalf("Binsearch id not escaped: %q %v", v, err)
+	}
+
 	// a broken search page, a server error, an empty NZB
 	w := NZBIndex().(*web)
 	var ua []string

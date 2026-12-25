@@ -142,11 +142,17 @@ func NZBIndex() Engine {
 			if id == "" || id == "null" {
 				return "", ErrNotFound
 			}
-			return id, nil
+			if !reID.MatchString(id) { // an object, an array or anything else: not an id
+				return "", fmt.Errorf("NZBIndex: unexpected answer: id %.40q", id)
+			}
+			return url.PathEscape(id), nil
 		}}
 }
 
-var reBinsearch = regexp.MustCompile(`href="/details/([^"]+)"`)
+var (
+	reBinsearch = regexp.MustCompile(`href="/details/([^"]+)"`)
+	reID        = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+)
 
 // Binsearch searches binsearch.info (HTML, first result).
 func Binsearch() Engine {
@@ -157,6 +163,6 @@ func Binsearch() Engine {
 			if m == nil {
 				return "", ErrNotFound
 			}
-			return string(m[1]), nil
+			return url.QueryEscape(string(m[1])), nil
 		}}
 }
