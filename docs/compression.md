@@ -63,6 +63,50 @@ What it shows:
   compressed overviews. nzblnk-turbo therefore reads only subjects and asks for
   overviews only for the articles of a post it found.
 
+## Under search-like load
+
+Same provider, 100 Mbit/s line, alt.binaries.test, chunks of 5,000 articles, two
+pipelined requests per connection, as a search reads.
+
+**Data the server had just read (warm), 40 connections, 1 million articles each:**
+
+| Command | Received | Time |
+|---|---|---|
+| `XHDR Subject`, plain | 65 MB | 5.3 s (line full) |
+| `XHDR Subject` after `XFEATURE … TERMINATOR` | 19 MB | **1.7 s** |
+| `XZHDR Subject` | 19 MB | 2.1 s |
+| `XOVER`, plain | 251 MB | 20.0 s (line full) |
+| `XOVER` after `XFEATURE … TERMINATOR` | 61 MB | 5.3 s (line full) |
+| `XZVER` | 61 MB | 5.0 s (line full) |
+
+**Data the server had not touched for a while (cold), all six variants at once on
+interleaved chunks of the same range (7 connections each, 200,000 articles per variant,
+3 rounds on different ranges), time per chunk:**
+
+| Command | Received | Median | 90 % within |
+|---|---|---|---|
+| `XHDR Subject`, plain | 15.6 MB | 1.6–3.5 s | 2.5–19 s |
+| `XHDR Subject` after `XFEATURE … TERMINATOR` | 2.8 MB | 1.7–2.4 s | 3.1–16 s |
+| `XZHDR Subject` | 2.8 MB | 1.1–3.2 s | 3.1–16 s |
+| `XOVER`, plain | 53 MB | 5.2–6.0 s | 5.6–21 s |
+| `XOVER` after `XFEATURE … TERMINATOR` | 10.9 MB | 1.6–2.8 s | 2.7–25 s |
+| `XZVER` | 10.9 MB | 1.4–3.2 s | 2.3–25 s |
+
+What it shows:
+
+- **Cold, the server is the limit, not the line:** about 1.5–3 s per chunk for every
+  compressed variant, subjects or overviews alike, and some chunks take 10–30 s (the same
+  stalls hit all variants of a round). Re-sending slow chunks on idle connections, as the
+  search does, matters more there than the format.
+- **Warm, the line is the limit:** compressed subjects need a third of the time of
+  compressed overviews, and a twelfth of plain overviews.
+- **Subjects never lose:** they cost the server the same time per chunk as overviews and
+  bring 3–4 times less data. Plain `XOVER` is the slowest everywhere.
+- **`XFEATURE` and `XZHDR`/`XZVER` are equal** (identical bytes, no consistent difference
+  in time). An earlier run with the variants one after another on separate ranges had
+  suggested otherwise; with them side by side on the same data the difference vanished,
+  so that was the server's load and the age of the ranges.
+
 ## What nzblnk-turbo uses
 
 1. `XFEATURE COMPRESS GZIP TERMINATOR` at login. With it, every `XHDR`/`XOVER` comes
