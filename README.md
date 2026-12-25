@@ -50,16 +50,18 @@ programs built identical NZBs.
 Data received per search (whole machine, approximate; nzb-monkey-go in the night run,
 nzblnk-turbo on the same day in the afternoon):
 
-| Post | nzb-monkey-go | **nzblnk-turbo** | **nzblnk-turbo, caches filled** |
-|---|---|---|---|
-| ~107 MB, December 2026 | 509 MB | **3 MB** | **< 1 MB** |
-| ~140 MB, January 2026 | 922 MB | **5 MB** | **3 MB** |
-| ~100 GB, December 2026 | 9.2 GB | **51 MB** | **42 MB** |
-| ~7.8 GB, October 2021 | 8.2 GB | **13 MB** | **11 MB** |
-| ~7.6 GB, March 2017 | 3.9 GB | **13 MB** | **13 MB** |
+| Post | nzb-monkey-go | **nzblnk-turbo** | **nzblnk-turbo, caches filled** | Finished NZB |
+|---|---|---|---|---|
+| ~107 MB, December 2026 | 509 MB | **3 MB** | **< 1 MB** | 33 KB |
+| ~140 MB, January 2026 | 922 MB | **5 MB** | **3 MB** | 42 KB |
+| ~100 GB, December 2026 | 9.2 GB | **51 MB** | **42 MB** | 27.5 MB |
+| ~7.8 GB, October 2021 | 8.2 GB | **13 MB** | **11 MB** | 2.1 MB |
+| ~7.6 GB, March 2017 | 3.9 GB | **13 MB** | **13 MB** | 2.1 MB |
 
 nzb-monkey-go reads the full overview of every article in the time window; nzblnk-turbo
-reads only the subjects, compressed, and stops when the post is complete.
+reads only the subjects, compressed, and stops when the post is complete. The last
+column is the size of the NZB file itself: for the large posts, nzblnk-turbo with filled
+caches receives only 1.5–6 times that.
 
 The program has about 5,400 lines of Go (plus 3,000 lines of tests), nzb-monkey-go about
 4,700: the new search, the own NNTP client and the caches need more than they did there,
