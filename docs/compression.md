@@ -1,0 +1,114 @@
+# Header compression
+
+nzblnk-turbo reads the subject of every article in the search window, so how those
+headers travel decides most of a search's time. This page lists the commands that ask a
+server for headers, what each one sends back, how fast it was on a real server, and what
+nzblnk-turbo uses.
+
+All numbers: one large European provider, one connection, December 2026, 5 × 5,000
+consecutive articles per command (25,000 articles), in two busy binary groups. They are
+from a probe that sends each command for the same ranges one after another.
+
+## The commands
+
+| Command | Sends | Standard |
+|---|---|---|
+| `XHDR Subject a-b` | one line per article: number and subject | RFC 2980 (as `HDR` in RFC 3977) |
+| `XOVER a-b` | the overview line: number, subject, from, date, message-id, references, bytes, lines (and Xref) | RFC 2980 (as `OVER` in RFC 3977) |
+| `XFEATURE COMPRESS GZIP` | switches the connection on: every later multi-line answer comes as a zlib stream, marked `[COMPRESS=GZIP]` in its status line, then a plain `.` | none (Giganews and others) |
+| `XFEATURE COMPRESS GZIP TERMINATOR` | as above, but the final `.` is inside the stream, so the stream is self-delimiting | none |
+| `XZHDR Subject a-b` | `XHDR` compressed, for this one answer | none |
+| `XZVER a-b` | `XOVER` compressed, for this one answer | none |
+| `COMPRESS DEFLATE` | the whole connection compressed both ways | RFC 8054, rarely offered |
+
+`XZHDR` and `XZVER` exist in two formats:
+
+- **zlib** (also called the Diablo format): a zlib stream that holds the lines and the
+  final `.\r\n`, the same bytes as `XFEATURE COMPRESS GZIP TERMINATOR` gives.
+- **yEnc** (documented by Astraweb): the lines as raw deflate, yEnc encoded between an
+  `=ybegin` and an `=yend` line (with the CRC32 of the deflate bytes), then the plain `.`.
+
+The name says GZIP, but all of these are zlib or raw deflate streams; none is gzip.
+
+## Measured
+
+alt.binaries.test, 25,000 articles:
+
+| Command | Received | Time | Compression |
+|---|---|---|---|
+| `XHDR Subject`, plain | 1.87 MB | 3.50 s | – |
+| `XHDR Subject` after `XFEATURE … TERMINATOR` | 0.51 MB | 0.39 s | 3.7× |
+| `XZHDR Subject` | 0.51 MB | 0.34 s | 3.7× |
+| `XOVER`, plain | 6.31 MB | 12.6 s | – |
+| `XOVER` after `XFEATURE … TERMINATOR` | 1.49 MB | 0.41 s | 4.2× |
+| `XZVER` | 1.49 MB | 0.40 s | 4.2× |
+
+A second busy group gave the same picture with less compression (2.3× for subjects, 2.8×
+for overviews: more random, obfuscated subjects).
+
+What it shows:
+
+- **Compressed is 9 to 30 times faster, although it is only 3 to 4 times smaller.** The
+  plain answers are slow on the server's side (about 0.5 s per 5,000 subjects, 2.5 s per
+  5,000 overviews), the compressed ones are not.
+- **On this server `XZHDR`/`XZVER` and `XFEATURE` send byte-identical streams** (zlib
+  format, `[COMPRESS=GZIP]` in the status line even for `XZHDR`/`XZVER`). They only
+  differ in how compression is switched on.
+- **Subjects instead of overviews: about 3 times less data**, compressed or not (0.51 vs
+  1.49 MB). For 5,000-article requests both took about the same time, because the
+  answers are small and the time per request dominates. In a real search, all
+  connections stream pipelined requests at once, the line is the limit, and three
+  times less data is three times less waiting: a group with 12 million new articles a
+  day sends about 245 MB of compressed subjects per day of window, but about 720 MB of
+  compressed overviews. nzblnk-turbo therefore reads only subjects and asks for
+  overviews only for the articles of a post it found.
+
+## What nzblnk-turbo uses
+
+1. `XFEATURE COMPRESS GZIP TERMINATOR` at login. With it, every `XHDR`/`XOVER` comes
+   compressed and self-delimiting.
+2. If the server refuses it, `CAPABILITIES` is asked: if it lists `XZHDR` and/or `XZVER`,
+   those are used instead of `XHDR Subject` and `XOVER` (in either format; the format is
+   recognised from the first bytes of each answer).
+3. Otherwise plain `XHDR`/`XOVER`.
+
+Plain `XFEATURE COMPRESS GZIP` without `TERMINATOR` is not used: on the measured server
+some of its streams are cut (see below), and without the terminator inside the stream
+that cannot be told from a complete answer reliably.
+
+## The 4,096-byte bug
+
+On the measured server, a compressed answer whose uncompressed content is an exact
+multiple of 4,096 bytes is never finished: the server compresses in 4 KiB blocks and
+loses the last one, then goes on with the next command as if the answer were complete.
+The client gets the first part of the lines and then nothing more.
+
+- It affects `XFEATURE` (with and without `TERMINATOR`), `XZHDR` and `XZVER` alike: the
+  same range gives the same cut bytes with each of them, with or without `XFEATURE` on
+  the connection. Predicted from the plain answer sizes and checked: 7 of 7 ranges cut; the same
+  ranges one article longer, and ranges whose size misses the rule, came back complete.
+- About 1 in 4,096 compressed answers is hit.
+- It is a server bug, not a different reading of the protocol: the missing lines are not
+  in the bytes sent at all, and waiting longer brings nothing.
+
+nzblnk-turbo sends a `DATE` after every compressed request. If `DATE`'s answer arrives
+while the stream is still open, the answer was cut: the lines so far are kept and the
+rest is asked for again (a different length, so a different answer size), or, if nothing
+came, the range is split in two.
+
+## Which server software
+
+The server answers `400 Unrecognized command`, `412 No Group Selected` and
+`100 Legal Commands`, and offers `XFEATURE`, `XZHDR` and `XZVER`. The open-source Diablo
+reader (`dreaderd`) answers `500 What?` and `412 Not in a newsgroup` and has none of
+these commands. So the server is not Diablo, although its `XZVER` uses the format named
+after it; its software is not public.
+
+## Tests
+
+`internal/nntp/xz_test.go` runs the fallback against the fake server in both formats:
+same lines as plain `XHDR`/`XOVER`, cut answers recognised and completed (single and
+pipelined), the connection still in sync afterwards. `internal/testkit` can play a server
+that refuses `XFEATURE` and offers `XZHDR`/`XZVER` (`Options.XZ = "zlib"` or `"yenc"`).
+The yEnc format is tested only against this fake server so far; no server offering it was
+available.

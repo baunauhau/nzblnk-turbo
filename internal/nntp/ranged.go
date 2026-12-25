@@ -67,11 +67,12 @@ func (c *Conn) OverviewPipelined(ctx context.Context, ranges []Range, fn func(i,
 
 func (c *Conn) pipelined(ctx context.Context, cmd string, ranges []Range, fn func(int, int, []byte) error) (err error) {
 	defer c.abortOnDone(ctx, &err)()
+	wire, xz := c.wire(cmd)
 	var cmds []string
 	for _, r := range ranges {
 		if r.First <= r.Last {
-			cmds = append(cmds, fmt.Sprintf("%s %d-%d", cmd, r.First, r.Last))
-			if c.terminator {
+			cmds = append(cmds, fmt.Sprintf("%s %d-%d", wire, r.First, r.Last))
+			if c.sentinel(xz) {
 				cmds = append(cmds, "DATE")
 			}
 		}
@@ -90,7 +91,7 @@ func (c *Conn) pipelined(ctx context.Context, cmd string, ranges []Range, fn fun
 			continue
 		}
 		seen := r.First - 1
-		err := c.readAnswer(func(line []byte) error {
+		err := c.readAnswer(xz, func(line []byte) error {
 			n, ok := leadingNumber(line)
 			if !ok || n <= seen || n > r.Last {
 				return nil
@@ -128,13 +129,14 @@ func (c *Conn) ranged(ctx context.Context, cmd string, first, last int, fn func(
 		return nil
 	}
 	defer c.abortOnDone(ctx, &err)()
+	wire, xz := c.wire(cmd)
 	todo := []span{{first, last}}
 	recoveries := 0
 	for len(todo) > 0 {
 		s := todo[0]
 		todo = todo[1:]
 		seen := s.a - 1
-		err := c.fetch(fmt.Sprintf("%s %d-%d", cmd, s.a, s.b), func(line []byte) error {
+		err := c.fetch(fmt.Sprintf("%s %d-%d", wire, s.a, s.b), xz, func(line []byte) error {
 			n, ok := leadingNumber(line)
 			if !ok || n <= seen || n > s.b {
 				return nil // not ours or already delivered
@@ -165,12 +167,28 @@ func (c *Conn) ranged(ctx context.Context, cmd string, first, last int, fn func(
 	return nil
 }
 
+// wire is the command sent for cmd ("XHDR <field>" or "XOVER"): its compressed XZ variant
+// where that replaces XFEATURE (xz true), else cmd itself.
+func (c *Conn) wire(cmd string) (string, bool) {
+	switch {
+	case c.terminator:
+	case c.xzhdr && strings.HasPrefix(cmd, "XHDR "):
+		return "XZHDR " + cmd[5:], true
+	case c.xzver && cmd == "XOVER":
+		return "XZVER", true
+	}
+	return cmd, false
+}
+
+// sentinel: a request is followed by DATE when its answer comes compressed.
+func (c *Conn) sentinel(xz bool) bool { return c.terminator || xz }
+
 // fetch sends one multi-line request and passes each line to fn. A compressed request is
 // followed by DATE: if its answer shows up before the stream has ended, the server cut
 // the answer (errTruncated).
-func (c *Conn) fetch(cmdline string, fn func([]byte) error) error {
+func (c *Conn) fetch(cmdline string, xz bool, fn func([]byte) error) error {
 	var err error
-	if c.terminator {
+	if c.sentinel(xz) {
 		err = c.send(cmdline, "DATE")
 	} else {
 		err = c.send(cmdline)
@@ -178,12 +196,13 @@ func (c *Conn) fetch(cmdline string, fn func([]byte) error) error {
 	if err != nil {
 		return err
 	}
-	return c.readAnswer(fn)
+	return c.readAnswer(xz, fn)
 }
 
 // readAnswer reads one answer to a request sent by fetch or pipelined, including the
-// DATE answer that follows it on a compressing connection.
-func (c *Conn) readAnswer(fn func([]byte) error) error {
+// DATE answer that follows it on a compressing connection. xz: the request was XZHDR or
+// XZVER, whose answers are compressed even without the [COMPRESS=GZIP] mark.
+func (c *Conn) readAnswer(xz bool, fn func([]byte) error) error {
 	code, line, err := c.status()
 	if err != nil {
 		return err
@@ -191,9 +210,12 @@ func (c *Conn) readAnswer(fn func([]byte) error) error {
 	var bodyErr error
 	switch code {
 	case 221, 224:
-		if strings.Contains(line, "[COMPRESS=GZIP]") {
+		switch {
+		case xz && c.yEncNext():
+			bodyErr = c.readYEnc(fn)
+		case xz, strings.Contains(line, "[COMPRESS=GZIP]"):
 			bodyErr = c.readCompressed(fn)
-		} else {
+		default:
 			bodyErr = c.readPlain(fn)
 		}
 	case 423, 420: // no articles in the range
@@ -203,7 +225,7 @@ func (c *Conn) readAnswer(fn func([]byte) error) error {
 	if !c.Usable() {
 		return bodyErr
 	}
-	if c.terminator {
+	if c.sentinel(xz) {
 		if code, line, err := c.status(); err != nil {
 			return err
 		} else if code != 111 {

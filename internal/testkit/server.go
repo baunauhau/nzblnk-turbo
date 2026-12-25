@@ -3,8 +3,10 @@ package testkit
 import (
 	"bufio"
 	"bytes"
+	"compress/flate"
 	"compress/zlib"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"net"
 	"strconv"
@@ -98,6 +100,12 @@ type Options struct {
 	// CutLinger: a connection closed without QUIT still counts against MaxConns for this
 	// long, as on a real server that notices the cut late.
 	CutLinger time.Duration
+	// XZ: the server rejects XFEATURE COMPRESS and offers XZHDR and XZVER instead, in one
+	// of the two formats found in the wild: "zlib" (a zlib stream holding the lines and
+	// the final ".\r\n", as Diablo sends it) or "yenc" (raw deflate of the lines, yEnc
+	// encoded between =ybegin and =yend, the plain "." after it, as Astraweb documents).
+	// Compress4K applies to the compressed input as well.
+	XZ string
 }
 
 // Server is a fake NNTP server on 127.0.0.1.
@@ -256,7 +264,11 @@ func (x *session) handle(cmd string, args []string) bool {
 		return false
 	case "CAPABILITIES":
 		x.reply("101 Capabilities list:")
-		for _, c := range []string{"VERSION 2", "READER", "OVER", "HDR", "AUTHINFO USER", "XFEATURE-COMPRESS GZIP TERMINATOR"} {
+		caps := []string{"VERSION 2", "READER", "OVER", "HDR", "AUTHINFO USER", "XFEATURE-COMPRESS GZIP TERMINATOR"}
+		if x.s.opts.XZ != "" {
+			caps = append(caps[:5], "XZVER", "XZHDR")
+		}
+		for _, c := range caps {
 			x.reply("%s", c)
 		}
 		x.reply(".")
@@ -272,8 +284,10 @@ func (x *session) handle(cmd string, args []string) bool {
 		x.reply("111 %s", now().UTC().Format("20060102150405"))
 	case "XFEATURE":
 		up := strings.ToUpper(strings.Join(args, " "))
-		switch up {
-		case "COMPRESS GZIP", "COMPRESS GZIP TERMINATOR":
+		switch {
+		case x.s.opts.XZ != "":
+			x.reply("500 unknown feature")
+		case up == "COMPRESS GZIP", up == "COMPRESS GZIP TERMINATOR":
 			x.compress, x.terminator = true, strings.HasSuffix(up, "TERMINATOR")
 			x.reply("290 feature enabled")
 		default:
@@ -293,6 +307,12 @@ func (x *session) handle(cmd string, args []string) bool {
 		}
 		x.reply("411 no such group")
 	case "XHDR", "HDR", "XOVER", "OVER":
+		return x.ranged(cmd, args)
+	case "XZHDR", "XZVER":
+		if x.s.opts.XZ == "" {
+			x.reply("500 unknown command")
+			return true
+		}
 		return x.ranged(cmd, args)
 	case "STAT":
 		x.stat(args)
@@ -362,7 +382,8 @@ func (x *session) ranged(cmd string, args []string) bool {
 	}
 	var spec string
 	kind := "XOVER"
-	if cmd == "XHDR" || cmd == "HDR" {
+	xz := cmd == "XZHDR" || cmd == "XZVER"
+	if cmd == "XHDR" || cmd == "HDR" || cmd == "XZHDR" {
 		if len(args) != 2 || !(strings.EqualFold(args[0], "Subject") || strings.EqualFold(args[0], "Date")) {
 			x.reply("501 only the Subject and Date headers are supported")
 			return true
@@ -418,6 +439,10 @@ func (x *session) ranged(cmd string, args []string) bool {
 	case stall:
 		x.sendStalled(body.Bytes())
 		return false
+	case xz && x.s.opts.XZ == "yenc":
+		x.w.Write(CompressYEnc(body.Bytes(), x.s.opts.Faults.Compress4K))
+	case xz:
+		x.w.Write(Compress(body.Bytes(), true, x.s.opts.Faults.Compress4K))
 	case x.compress:
 		x.w.Write(Compress(body.Bytes(), x.terminator, x.s.opts.Faults.Compress4K))
 	default:
@@ -464,6 +489,65 @@ func Compress(lines []byte, terminator, bug4K bool) []byte {
 		buf.WriteString(".\r\n")
 	}
 	return buf.Bytes()
+}
+
+// CompressYEnc returns an XZVER/XZHDR answer in the yEnc format: the lines (without the
+// final ".") as raw deflate, yEnc encoded in lines of 128 between =ybegin and =yend (with
+// the CRC of the deflate bytes), then the plain ".\r\n". With bug4K, input of an exact
+// multiple of 4,096 bytes ends after the first lines of its encoding, without =yend.
+func CompressYEnc(lines []byte, bug4K bool) []byte {
+	var raw bytes.Buffer
+	fw, _ := flate.NewWriter(&raw, flate.DefaultCompression)
+	fw.Write(lines)
+	fw.Close()
+	enc := YEncLines(raw.Bytes(), 128)
+	var out bytes.Buffer
+	fmt.Fprintf(&out, "=ybegin line=128 size=%d name=xzver\r\n", raw.Len())
+	if bug4K && len(lines) > 0 && len(lines)%4096 == 0 {
+		for i, l := range enc {
+			if i >= len(enc)/2 {
+				break // never finished
+			}
+			out.Write(l)
+			out.WriteString("\r\n")
+		}
+		return out.Bytes()
+	}
+	for _, l := range enc {
+		out.Write(l)
+		out.WriteString("\r\n")
+	}
+	fmt.Fprintf(&out, "=yend size=%d crc32=%08x\r\n.\r\n", raw.Len(), crc32.ChecksumIEEE(raw.Bytes()))
+	return out.Bytes()
+}
+
+// YEncLines encodes data with yEnc in lines of at most width characters, with NNTP dot
+// stuffing (a line starting with "." gets a second one).
+func YEncLines(data []byte, width int) [][]byte {
+	var lines [][]byte
+	var cur []byte
+	for i, b := range data {
+		e := b + 42
+		switch {
+		case e == 0, e == '\n', e == '\r', e == '=',
+			(e == '\t' || e == ' ') && (len(cur) == 0 || i == len(data)-1):
+			cur = append(cur, '=', e+64)
+		default:
+			cur = append(cur, e)
+		}
+		if len(cur) >= width {
+			lines, cur = append(lines, cur), nil
+		}
+	}
+	if len(cur) > 0 {
+		lines = append(lines, cur)
+	}
+	for i, l := range lines {
+		if l[0] == '.' {
+			lines[i] = append([]byte{'.'}, l...)
+		}
+	}
+	return lines
 }
 
 // AnswerLen is the number of bytes the server compresses for articles first..last: the

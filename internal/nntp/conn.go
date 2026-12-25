@@ -60,12 +60,15 @@ type Conn struct {
 	r          *bufio.Reader
 	w          *bufio.Writer
 	terminator bool // compression with TERMINATOR is active
-	group      string
-	lastData   atomic.Int64 // unix nanos of the last byte received
-	aborted    atomic.Bool
-	broken     bool
-	closeOnce  sync.Once
-	timeout    time.Duration // CommandTimeout
+	// xzhdr, xzver: the server refused XFEATURE COMPRESS but offers these compressed
+	// variants of XHDR and XOVER (see xz.go); they are used instead
+	xzhdr, xzver bool
+	group        string
+	lastData     atomic.Int64 // unix nanos of the last byte received
+	aborted      atomic.Bool
+	broken       bool
+	closeOnce    sync.Once
+	timeout      time.Duration // CommandTimeout
 }
 
 // Dial connects, reads the greeting, logs in and switches on compression if asked for and
@@ -158,6 +161,11 @@ func (c *Conn) handshake(cfg Config) error {
 			return err
 		}
 		c.terminator = code == 290
+		if !c.terminator {
+			if err := c.xzCapabilities(); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
@@ -174,7 +182,7 @@ func (d *dataReader) Read(p []byte) (int, error) {
 }
 
 // Compressed reports whether answers are compressed.
-func (c *Conn) Compressed() bool { return c.terminator }
+func (c *Conn) Compressed() bool { return c.terminator || c.xzhdr || c.xzver }
 
 // LastData is when the last byte arrived; a caller aborts a connection that has been
 // silent too long during a request.
