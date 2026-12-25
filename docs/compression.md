@@ -107,6 +107,34 @@ What it shows:
   suggested otherwise; with them side by side on the same data the difference vanished,
   so that was the server's load and the age of the ranges.
 
+## A second server: yEnc format, no 4,096-byte bug
+
+A second provider with its own backend (`IMPLEMENTATION nntpd` in `CAPABILITIES`) refuses
+`XFEATURE COMPRESS` (`500 Unsupported command.`) and offers `XZHDR` and `XZVER` in the
+**yEnc format**. nzblnk-turbo switches to them by itself there; its answers were line for
+line the same as plain `XHDR`/`XOVER` (8 ranges of 5,000, and pipelined).
+
+- Compression 3.6× for subjects, 3.7× for overviews (alt.binaries.test).
+- Plain answers are not slow there: 0.2–0.3 s per 5,000 articles, compressed or not.
+  Compression saves line, not server time.
+- **No 4,096-byte bug:** 12 of 12 ranges whose content is an exact multiple of 4,096
+  bytes (with and without the final `.` counted) came back complete.
+
+Under load (100 Mbit/s line, 40 connections, 1 million articles per command, each on its
+own range):
+
+| Command | Received | Time |
+|---|---|---|
+| `XHDR Subject`, plain | 68.6 MB | 9.0 s |
+| **`XZHDR Subject`** | 18.5 MB | **4.0 s** |
+| `XOVER`, plain | 234.9 MB | 21.7 s (line nearly full) |
+| `XZVER` | 58.2 MB | 6.9 s |
+
+All four at once on interleaved chunks (10 connections each, 120,000 articles per
+command, two rounds) gave medians per chunk of 1.7–2.0 s for `XZHDR` against 2.6–3.7 s
+for the others. So the order is the same as on the first server: compressed subjects,
+then compressed overviews, then plain subjects, then plain overviews.
+
 ## What nzblnk-turbo uses
 
 1. `XFEATURE COMPRESS GZIP TERMINATOR` at login. With it, every `XHDR`/`XOVER` comes
@@ -154,5 +182,5 @@ after it; its software is not public.
 same lines as plain `XHDR`/`XOVER`, cut answers recognised and completed (single and
 pipelined), the connection still in sync afterwards. `internal/testkit` can play a server
 that refuses `XFEATURE` and offers `XZHDR`/`XZVER` (`Options.XZ = "zlib"` or `"yenc"`).
-The yEnc format is tested only against this fake server so far; no server offering it was
-available.
+Both formats were also checked against real servers (zlib: the first provider, yEnc: the
+second).
