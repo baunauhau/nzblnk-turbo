@@ -73,8 +73,10 @@ nzblnk-turbo --debug "nzblnk:?t=...&h=...&g=...&d=..."
 
 or set `debug = true` in `[general]` of the configuration to get a log for every run
 from the browser. The log holds no passwords: neither those of the server, SABnzbd and
-the link, nor user names. It holds the header and groups of the link, so the search can
-be repeated. The last 10 logs are kept.
+the link, nor user names. A title of its own in the link (`t=`) is left out too, also in
+the name of the saved NZB; a title that is part of the header adds nothing and stays.
+The log holds the header, groups and date of the link, so the search can be repeated.
+The last 10 logs are kept.
 
 ## Uninstall
 

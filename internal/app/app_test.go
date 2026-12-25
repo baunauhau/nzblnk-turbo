@@ -271,7 +271,7 @@ func TestRunAsksDateForWindowedOnly(t *testing.T) {
 func TestRerun(t *testing.T) {
 	l, _ := link.Parse("nzblnk:?h=It's%20a%20Post&t=T&p=secret&g=a.b.one,a.b.two&d=01.12.2026")
 	got := Rerun(l)
-	want := `nzblnk-turbo -s 'It'\''s a Post' -g alt.binaries.one -g alt.binaries.two -d 01.12.2026 -t T`
+	want := `nzblnk-turbo -s 'It'\''s a Post' -g alt.binaries.one -g alt.binaries.two -d 01.12.2026`
 	if got != want {
 		t.Fatalf("%s\n%s", got, want)
 	}

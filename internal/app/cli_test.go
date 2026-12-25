@@ -82,10 +82,13 @@ forward_hours = 12
 		t.Fatalf("logs %v", logs)
 	}
 	lb, _ := os.ReadFile(logs[0])
-	for _, secret := range []string{"SrvSecret42", "srvuser", "LinkPass77"} {
+	for _, secret := range []string{"SrvSecret42", "srvuser", "LinkPass77", "E2E Title", "E2E%20Title"} {
 		if strings.Contains(string(lb), secret) {
 			t.Fatalf("%s in the log", secret)
 		}
+	}
+	if !strings.Contains(u.text(), "E2E Title") { // the console still names the result
+		t.Fatalf("title missing on the console:\n%s", u.text())
 	}
 	for _, want := range []string{"delivered", "rerun", "-s 'E2E Post' -g alt.binaries.test -d ", "ui step", "detail", "os=", "subjects"} {
 		if !strings.Contains(string(lb), want) {

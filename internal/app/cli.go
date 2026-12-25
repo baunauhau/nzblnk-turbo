@@ -221,10 +221,14 @@ func Main(ctx context.Context, env Env, args []string) int {
 		return 2
 	}
 
-	// the debug log: never with secrets
+	// the debug log: never with secrets, nor a title that says more than the header
+	// (header, groups and date are all a report needs)
 	var mask logging.Masker
 	mask.Add(cfg.Secrets()...)
 	mask.Add(l.Password)
+	if l.PrivateTitle() {
+		mask.Add(l.Title, targets.FileName(l.Title, 200))
+	}
 	log, logPath := logging.Discard(), ""
 	if debug || cfg.General.Debug {
 		lg, path, closeLog, err := logging.File(env.Dirs.Logs, &mask)
@@ -396,8 +400,9 @@ func (l *logUI) Confirm(q string, t time.Duration) bool {
 	return yes
 }
 
-// Rerun is the command line that repeats the search of l, without its password: a debug
-// log carries it, so a report can be tested again.
+// Rerun is the command line that repeats the search of l, without its password and
+// title (they only name the result): a debug log carries it, so a report can be tested
+// again.
 func Rerun(l link.Link) string {
 	args := []string{"nzblnk-turbo", "-s", l.Header}
 	for _, g := range l.Groups {
@@ -409,9 +414,6 @@ func Rerun(l link.Link) string {
 		args = append(args, "-d", strconv.FormatInt(l.Date.Unix(), 10))
 	default:
 		args = append(args, "-d", l.Date.Format("02.01.2006"))
-	}
-	if l.Title != "" && l.Title != l.Header {
-		args = append(args, "-t", l.Title)
 	}
 	for i, a := range args[1:] {
 		if a == "" || strings.ContainsAny(a, " \t\n'\"\\$`!*?[]{}()<>|&;#~") {

@@ -61,3 +61,25 @@ func TestNoPasswordInLogs(t *testing.T) {
 		t.Fatalf("password in log: %s", buf.String())
 	}
 }
+
+func TestPrivateTitle(t *testing.T) {
+	for _, c := range []struct {
+		raw     string
+		private bool
+	}{
+		{"nzblnk:?h=Some%20Post&t=Own%20Name&g=a.b.test&d=01.12.2026", true},
+		{"nzblnk:?h=Some%20Post%20Part&t=Some%20Post&g=a.b.test&d=01.12.2026", false}, // within the header
+		{"nzblnk:?h=Some%20Post&g=a.b.test&d=01.12.2026", false},                      // no title: the header
+	} {
+		l, err := Parse(c.raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if l.PrivateTitle() != c.private {
+			t.Fatalf("%s: private %v", c.raw, l.PrivateTitle())
+		}
+		if s := l.String(); c.private == strings.Contains(s, l.Title) {
+			t.Fatalf("%s: %s", c.raw, s)
+		}
+	}
+}

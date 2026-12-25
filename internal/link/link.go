@@ -107,16 +107,30 @@ func ParseDate(s string) (t time.Time, exact bool, err error) {
 	return time.Time{}, false, fmt.Errorf("link: unreadable date %q", s)
 }
 
-// LogValue keeps the password out of logs.
+// PrivateTitle: the title says more than the header (it is not part of it), so a log
+// must not contain it. A title within the header (or the header itself) adds nothing.
+func (l Link) PrivateTitle() bool {
+	return l.Title != "" && !strings.Contains(l.Header, l.Title)
+}
+
+// logTitle is the title as a log may show it.
+func (l Link) logTitle() string {
+	if l.PrivateTitle() {
+		return "***"
+	}
+	return l.Title
+}
+
+// LogValue keeps the password and a title of its own out of logs.
 func (l Link) LogValue() slog.Value {
 	return slog.GroupValue(
-		slog.String("header", l.Header), slog.String("title", l.Title),
+		slog.String("header", l.Header), slog.String("title", l.logTitle()),
 		slog.Bool("password", l.Password != ""), slog.Any("groups", l.Groups),
 		slog.Time("date", l.Date), slog.Bool("exact", l.Exact))
 }
 
-// String is LogValue for fmt: without the password.
+// String is LogValue for fmt: without the password and a title of its own.
 func (l Link) String() string {
 	return fmt.Sprintf("header %q, title %q, password %v, groups %v, date %s (exact %v)",
-		l.Header, l.Title, l.Password != "", l.Groups, l.Date.Format(time.DateTime), l.Exact)
+		l.Header, l.logTitle(), l.Password != "", l.Groups, l.Date.Format(time.DateTime), l.Exact)
 }
