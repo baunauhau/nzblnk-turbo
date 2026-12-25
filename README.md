@@ -37,8 +37,8 @@ programs built identical NZBs.
 | ~7.6 GB, 1 group, March 2017 | 346 s | **23.7 s** (15×) | **6.1 s** (57×) |
 
 - **8–32× faster than nzb-monkey-go, 29–57× with filled caches**: new and old, small and
-  large posts all gain. It downloads a few MB (2–75 MB in earlier measurements) where
-  nzb-monkey-go reads 0.5–9.2 GB per search.
+  large posts all gain.
+- **About 170–630× less data** per search, see the table below.
 - "Caches filled" is the second search in groups the program has searched before: it
   remembers where each day starts in a group, and where post names were seen. Old posts
   gain the most.
@@ -46,6 +46,20 @@ programs built identical NZBs.
 - How fast the provider answers changes with the time of day; on other days the same
   searches took between about half and twice the times above. Compare only
   times taken close together.
+
+Data received per search (whole machine, approximate; nzb-monkey-go in the night run,
+nzblnk-turbo on the same day in the afternoon):
+
+| Post | nzb-monkey-go | **nzblnk-turbo** | **nzblnk-turbo, caches filled** |
+|---|---|---|---|
+| ~107 MB, December 2026 | 509 MB | **3 MB** | **< 1 MB** |
+| ~140 MB, January 2026 | 922 MB | **5 MB** | **3 MB** |
+| ~100 GB, December 2026 | 9.2 GB | **51 MB** | **42 MB** |
+| ~7.8 GB, October 2021 | 8.2 GB | **13 MB** | **11 MB** |
+| ~7.6 GB, March 2017 | 3.9 GB | **13 MB** | **13 MB** |
+
+nzb-monkey-go reads the full overview of every article in the time window; nzblnk-turbo
+reads only the subjects, compressed, and stops when the post is complete.
 
 The program has about 5,400 lines of Go (plus 3,000 lines of tests), nzb-monkey-go about
 4,700: the new search, the own NNTP client and the caches need more than they did there,
