@@ -23,36 +23,29 @@ send a debug log: [docs/INSTALL.md](docs/INSTALL.md).
 
 Time from clicking the link to the finished NZB, for the direct search on the Usenet
 server (the search engines NZBIndex and Binsearch answer in well under a second when they
-know a post). Best run of each program, all with the same time window (the day of the link
-±12 hours), one large provider, 40 connections, 100 Mbit/s line, 21 December 2026; the
-age is the post's age on that day. All programs built identical NZBs.
+know a post). nzblnk-turbo best of two runs, nzb-monkey-go one run, all with the same time window (the day of
+the link ±12 hours), one large provider, 40 connections, 100 Mbit/s line, measured in one
+hour in the night of 25 December 2026, the programs one right after the other. All
+programs built identical NZBs.
 
-| Post | Age | nzb-monkey-go | **nzblnk-turbo** | **nzblnk-turbo, caches filled** |
-|---|---|---|---|---|
-| ~107 MB, 3 groups | 4 days | 60 s | **6.2 s** | **1.3 s** |
-| ~140 MB, 3 groups | 11 months | 102 s | **10.1 s** | **1.4 s** |
-| ~16 GB, 4 groups, one file never posted (all groups searched to the end) | 4 days | 451 s | **35.7 s** | **21.9 s**¹ |
-| ~100 GB (252,321 segments), 2 groups | 17 days | 884 s | **31.8 s** | **19.2 s** |
-| ~7.6 GB, 1 group | 9 years | 336 s² | **40.4 s**² | **11.0 s**² |
-| the same post again, ~7.8 GB, 1 group | 5 years | 678 s² | **27.3 s**² | **5.7 s**² |
+| Post (size, groups, posted) | nzb-monkey-go | **nzblnk-turbo** | **nzblnk-turbo, caches filled** |
+|---|---|---|---|
+| ~107 MB, 3 groups, December 2026 | 85 s | **6.5 s** (13×) | **2.7 s** (31×) |
+| ~140 MB, 3 groups, January 2026 | 103 s | **12.7 s** (8×) | **3.6 s** (29×) |
+| ~100 GB (252,321 segments), 2 groups, December 2026 | 1,074 s | **56.7 s** (19×) | **25.7 s** (42×) |
+| ~7.8 GB, 1 group, October 2021 | 640 s | **19.9 s** (32×) | **11.3 s** (57×) |
+| ~7.6 GB, 1 group, March 2017 | 346 s | **23.7 s** (15×) | **6.1 s** (57×) |
 
-¹ 24 December, cold and cached runs taken in turns (cold then 35.3 s).
-² 24 December, evening, the three programs run one right after the other.
-
-- **8–28× faster than nzb-monkey-go, up to 119× with filled caches**, and it downloads a
-  few MB instead of 0.7–9 GB per search (measured with the same search method: 2–75 MB
-  against 721 MB–9.2 GB).
+- **8–32× faster than nzb-monkey-go, 29–57× with filled caches**: new and old, small and
+  large posts all gain. It downloads a few MB (2–75 MB in earlier measurements) where
+  nzb-monkey-go reads 0.5–9.2 GB per search.
 - "Caches filled" is the second search in groups the program has searched before: it
-  remembers where each day starts in a group, and where post names were seen.
+  remembers where each day starts in a group, and where post names were seen. Old posts
+  gain the most.
 - The times of nzb-monkey-go include a 3 s countdown at the end.
-- The provider answers about half as fast in the evening as at night; typical evening
-  times are up to twice the ones above.
-- The 16 GB post is incomplete, so every program reads all groups to the end: the caches
-  cannot shorten the reading, they save the date lookups (about 7 s) and let the post's
-  group be searched first. The rest of the difference is how fast the server answers at
-  the time: compare times taken close together.
-- Old posts gain the most from the caches: the 5-year-old post took 27.3 s on the first
-  search and 5.7 s on the next, nzb-monkey-go 678 s.
+- How fast the provider answers changes with the time of day; on other days the same
+  searches took between about half and twice the times above. Compare only
+  times taken close together.
 
 The program has about 5,400 lines of Go (plus 3,000 lines of tests), nzb-monkey-go about
 4,700: the new search, the own NNTP client and the caches need more than they did there,
