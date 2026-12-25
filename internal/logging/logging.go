@@ -5,12 +5,14 @@ package logging
 import (
 	"context"
 	"fmt"
+	"html"
 	"io"
 	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -32,7 +34,8 @@ func (m *Masker) Add(secrets ...string) {
 		if len(s) < 3 {
 			continue
 		}
-		for _, v := range []string{s, url.QueryEscape(s), url.PathEscape(s)} {
+		q := strconv.Quote(s) // as %q writes it (quotes, backslashes, control characters)
+		for _, v := range []string{s, url.QueryEscape(s), url.PathEscape(s), q[1 : len(q)-1], html.EscapeString(s)} {
 			if !contains(m.list, v) {
 				m.list = append(m.list, v)
 			}

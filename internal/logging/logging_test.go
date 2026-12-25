@@ -2,8 +2,11 @@ package logging
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"html"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -59,5 +62,27 @@ func TestFile(t *testing.T) {
 	}
 	if _, _, _, err := File(filepath.Join(p, "sub"), &m); err == nil {
 		t.Fatal("folder below a file accepted")
+	}
+}
+
+// TestMaskForms: a secret is masked however a log line carries it: plain, URL encoded,
+// quoted with %q (quotes, backslashes), HTML escaped, inside attributes and groups.
+func TestMaskForms(t *testing.T) {
+	var b bytes.Buffer
+	var m Masker
+	pass, title := `pa"ss\wörd&x`, `Mein "Titel" – Teil 1`
+	m.Add(pass, title)
+	l := New(&b, &m)
+	l.Info("plain "+pass, "attr", pass, "err", errors.New("x "+pass), "group", slog.GroupValue(slog.String("t", title)))
+	l.Info(fmt.Sprintf("quoted %q / %q", pass, title))
+	l.Info("url " + url.QueryEscape(pass) + " " + url.PathEscape(title) + " html " + html.EscapeString(pass))
+	out := b.String()
+	for _, leak := range []string{"pa", "ss", "Titel", "Teil"} {
+		if strings.Contains(out, leak) {
+			t.Fatalf("%q in the log:\n%s", leak, out)
+		}
+	}
+	if strings.Count(out, "***") < 9 {
+		t.Fatalf("not all forms masked:\n%s", out)
 	}
 }
