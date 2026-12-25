@@ -10,7 +10,7 @@ nzb-monkey-go. If you want to keep nzb-monkey-go with all its features, the fast
 search is also available as a fork:
 [baunauhau/nzb-monkey-go](https://github.com/baunauhau/nzb-monkey-go) (branch `turbo`).
 
-**Status:** [1.0.0 released](https://github.com/baunauhau/nzblnk-turbo/releases/tag/v1.0.0). In daily use on Linux, tested on macOS (Apple
+**Status:** [Released](https://github.com/baunauhau/nzblnk-turbo/releases/latest). In daily use on Linux, tested on macOS (Apple
 silicon); Windows builds and passes the tests, but has not yet been tried on a real machine.
 
 ## Install
