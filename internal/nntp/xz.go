@@ -50,68 +50,111 @@ func (c *Conn) yEncNext() bool {
 }
 
 // readYEnc reads an answer in the yEnc format and passes each decompressed line to fn.
-// An answer the server never finished (DATE's answer arrives before "=yend"), or one whose
-// CRC or size does not match, gives errTruncated; the complete lines decoded so far are
-// delivered first.
+// A server may split a large answer into several blocks ("=ybegin" .. "=yend", each its own
+// deflate stream with its own CRC; seen: one block per 10,000 articles), then ".". An
+// answer the server never finished (DATE's answer arrives before "=yend" or between
+// blocks), or a block whose CRC or size does not match, gives errTruncated; the complete
+// lines decoded before are delivered first, nothing from a damaged block or after it.
 func (c *Conn) readYEnc(fn func([]byte) error) error {
-	var raw []byte
 	var long []byte
-	cut := false
-	size, crc, haveCRC := -1, uint32(0), false
+	var cbErr error
+	damaged := false
 	for {
 		if p, _ := c.r.Peek(20); isDateLine(p) {
-			cut = true // the server stopped in the middle; DATE's answer is left for readAnswer
-			break
+			return errTruncated // cut between blocks; DATE's answer is left for readAnswer
 		}
 		line, err := readLine(c.r, &long)
 		if err != nil {
 			return c.fail(err)
 		}
-		if bytes.HasPrefix(line, []byte("=ybegin")) || bytes.HasPrefix(line, []byte("=ypart")) {
+		if len(line) == 1 && line[0] == '.' {
+			if damaged {
+				return errTruncated // damaged: asked for again
+			}
+			return cbErr
+		}
+		if !bytes.HasPrefix(line, []byte("=ybegin")) {
+			return c.fail(&ProtocolError{224, "yEnc answer: " + string(line[:min(len(line), 40)])})
+		}
+		raw, cut, ok, err := c.yEncBlock(&long)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			damaged = true
+		}
+		if !damaged {
+			if err := inflateLines(raw, &long, func(l []byte) error {
+				if cbErr == nil {
+					cbErr = fn(l)
+				}
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
+		if cut {
+			return errTruncated
+		}
+	}
+}
+
+// yEncBlock reads one block after its "=ybegin" line up to "=yend" and returns the decoded
+// bytes; cut: DATE's answer came first (the server stopped, also in the middle of a line;
+// the answer is left for readAnswer), ok: size and CRC match.
+func (c *Conn) yEncBlock(long *[]byte) (raw []byte, cut, ok bool, err error) {
+	g := &guard{r: c.r}
+	for {
+		line := (*long)[:0]
+		for {
+			b, err := g.ReadByte()
+			if err != nil {
+				if g.hit {
+					*long = line
+					return yDecode(raw, line), true, true, nil
+				}
+				return nil, false, false, c.fail(err)
+			}
+			if b == '\n' {
+				break
+			}
+			line = append(line, b)
+		}
+		*long = line
+		line = bytes.TrimSuffix(line, []byte("\r"))
+		if bytes.HasPrefix(line, []byte("=ypart")) {
 			continue
 		}
 		if bytes.HasPrefix(line, []byte("=yend")) {
-			size, crc, haveCRC = yEndFields(line)
-			break
+			size, crc, haveCRC := yEndFields(line)
+			return raw, false, (size < 0 || size == len(raw)) && (!haveCRC || crc32.ChecksumIEEE(raw) == crc), nil
 		}
 		if len(line) > 1 && line[0] == '.' && line[1] == '.' {
 			line = line[1:] // NNTP dot stuffing
 		}
 		raw = yDecode(raw, line)
 	}
-	if !cut {
-		line, err := readLine(c.r, &long)
-		if err != nil {
-			return c.fail(err)
-		}
-		if len(line) != 1 || line[0] != '.' {
-			return c.fail(&ProtocolError{224, "after =yend: " + string(line)})
-		}
-		if (size >= 0 && size != len(raw)) || (haveCRC && crc32.ChecksumIEEE(raw) != crc) {
-			return errTruncated // damaged: asked for again
-		}
-	}
+}
+
+// inflateLines passes the lines of a raw deflate stream to fn; a stream that was cut ends
+// after its last complete line.
+func inflateLines(raw []byte, long *[]byte, fn func([]byte) error) error {
 	br := bufio.NewReaderSize(flate.NewReader(bytes.NewReader(raw)), 64*1024)
-	var cbErr error
 	for {
-		line, err := readLine(br, &long)
+		line, err := readLine(br, long)
 		if err != nil {
-			break // end of the stream (the "." is outside it), or where it was cut
+			return nil // end of the stream (the "." is outside it), or where it was cut
 		}
 		if len(line) == 1 && line[0] == '.' {
-			break // some servers put the terminator inside as well
+			return nil // some servers put the terminator inside as well
 		}
 		if len(line) > 0 && line[0] == '.' {
 			line = line[1:]
 		}
-		if cbErr == nil {
-			cbErr = fn(line)
+		if err := fn(line); err != nil {
+			return err
 		}
 	}
-	if cut {
-		return errTruncated
-	}
-	return cbErr
 }
 
 // yDecode appends the yEnc decoding of one line to dst.

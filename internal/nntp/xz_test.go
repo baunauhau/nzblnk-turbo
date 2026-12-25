@@ -19,10 +19,15 @@ func TestXZFallback(t *testing.T) {
 	pc := dial(t, plain, false)
 	wantHdr, wantOver := collect(t, pc, false, 1000, 5999), collect(t, pc, true, 1000, 2999)
 
-	for _, mode := range []string{"zlib", "yenc"} {
+	// yenc-blocks: answers in blocks of 700 articles (the real server: 10,000)
+	for _, mode := range []string{"zlib", "yenc", "yenc-blocks"} {
 		t.Run(mode, func(t *testing.T) {
+			format, block := mode, 0
+			if mode == "yenc-blocks" {
+				format, block = "yenc", 700
+			}
 			s := testkit.Start(t, testkit.Options{User: "u", Pass: "p", MaxConns: 4, Groups: []testkit.Group{g},
-				Faults: testkit.Faults{Compress4K: true}, XZ: mode})
+				Faults: testkit.Faults{Compress4K: true}, XZ: format, YEncBlock: block})
 			c := dial(t, s, true)
 			if !c.Compressed() || !c.xzhdr || !c.xzver || c.terminator {
 				t.Fatalf("compressed %v, xzhdr %v, xzver %v, terminator %v", c.Compressed(), c.xzhdr, c.xzver, c.terminator)

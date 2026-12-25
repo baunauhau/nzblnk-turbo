@@ -106,6 +106,9 @@ type Options struct {
 	// encoded between =ybegin and =yend, the plain "." after it, as Astraweb documents).
 	// Compress4K applies to the compressed input as well.
 	XZ string
+	// YEncBlock: in the yenc format, articles per =ybegin..=yend block (0 = one block; the
+	// server seen splits every 10,000 articles).
+	YEncBlock int
 }
 
 // Server is a fake NNTP server on 127.0.0.1.
@@ -440,7 +443,7 @@ func (x *session) ranged(cmd string, args []string) bool {
 		x.sendStalled(body.Bytes())
 		return false
 	case xz && x.s.opts.XZ == "yenc":
-		x.w.Write(CompressYEnc(body.Bytes(), x.s.opts.Faults.Compress4K))
+		x.w.Write(CompressYEnc(body.Bytes(), x.s.opts.YEncBlock, x.s.opts.Faults.Compress4K))
 	case xz:
 		x.w.Write(Compress(body.Bytes(), true, x.s.opts.Faults.Compress4K))
 	case x.compress:
@@ -493,31 +496,64 @@ func Compress(lines []byte, terminator, bug4K bool) []byte {
 
 // CompressYEnc returns an XZVER/XZHDR answer in the yEnc format: the lines (without the
 // final ".") as raw deflate, yEnc encoded in lines of 128 between =ybegin and =yend (with
-// the CRC of the deflate bytes), then the plain ".\r\n". With bug4K, input of an exact
-// multiple of 4,096 bytes ends after the first lines of its encoding, without =yend.
-func CompressYEnc(lines []byte, bug4K bool) []byte {
-	var raw bytes.Buffer
-	fw, _ := flate.NewWriter(&raw, flate.DefaultCompression)
-	fw.Write(lines)
-	fw.Close()
-	enc := YEncLines(raw.Bytes(), 128)
-	var out bytes.Buffer
-	fmt.Fprintf(&out, "=ybegin line=128 size=%d name=xzver\r\n", raw.Len())
-	if bug4K && len(lines) > 0 && len(lines)%4096 == 0 {
-		for i, l := range enc {
-			if i >= len(enc)/2 {
-				break // never finished
+// the CRC of the deflate bytes), then the plain ".\r\n"; perBlock > 0 splits the lines
+// into blocks of that many, each its own deflate stream. With bug4K, input of an exact
+// multiple of 4,096 bytes ends in the middle of a line of the block that holds its middle.
+func CompressYEnc(lines []byte, perBlock int, bug4K bool) []byte {
+	var blocks [][]byte // the lines of each block
+	if perBlock <= 0 {
+		blocks = [][]byte{lines}
+	} else {
+		rest := lines
+		for len(rest) > 0 {
+			i, n := 0, 0
+			for n < perBlock && i < len(rest) {
+				j := bytes.IndexByte(rest[i:], '\n')
+				if j < 0 {
+					i = len(rest)
+					break
+				}
+				i += j + 1
+				n++
 			}
+			blocks, rest = append(blocks, rest[:i]), rest[i:]
+		}
+	}
+	var out bytes.Buffer
+	cutAt := -1 // the 4,096-byte bug: the answer stops half way, in the middle of a line
+	if bug4K && len(lines) > 0 && len(lines)%4096 == 0 {
+		cutAt = 0
+		for _, b := range blocks {
+			cutAt += len(b)
+		}
+		cutAt /= 2
+	}
+	done := 0
+	for _, b := range blocks {
+		var raw bytes.Buffer
+		fw, _ := flate.NewWriter(&raw, flate.DefaultCompression)
+		fw.Write(b)
+		fw.Close()
+		fmt.Fprintf(&out, "=ybegin line=128 size=%d name=xzver\r\n", raw.Len())
+		enc := YEncLines(raw.Bytes(), 128)
+		if cutAt >= done && cutAt < done+len(b) {
+			// the block that holds the middle: half its lines and half a line, never finished
+			for _, l := range enc[:len(enc)/2] {
+				out.Write(l)
+				out.WriteString("\r\n")
+			}
+			l := enc[len(enc)/2]
+			out.Write(l[:len(l)/2])
+			return out.Bytes()
+		}
+		for _, l := range enc {
 			out.Write(l)
 			out.WriteString("\r\n")
 		}
-		return out.Bytes()
+		fmt.Fprintf(&out, "=yend size=%d crc32=%08x\r\n", raw.Len(), crc32.ChecksumIEEE(raw.Bytes()))
+		done += len(b)
 	}
-	for _, l := range enc {
-		out.Write(l)
-		out.WriteString("\r\n")
-	}
-	fmt.Fprintf(&out, "=yend size=%d crc32=%08x\r\n.\r\n", raw.Len(), crc32.ChecksumIEEE(raw.Bytes()))
+	out.WriteString(".\r\n")
 	return out.Bytes()
 }
 

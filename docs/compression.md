@@ -27,6 +27,8 @@ from a probe that sends each command for the same ranges one after another.
   final `.\r\n`, the same bytes as `XFEATURE COMPRESS GZIP TERMINATOR` gives.
 - **yEnc** (documented by Astraweb): the lines as raw deflate, yEnc encoded between an
   `=ybegin` and an `=yend` line (with the CRC32 of the deflate bytes), then the plain `.`.
+  A large answer comes in several such blocks, each its own deflate stream with its own
+  CRC (the second server below: one block per 10,000 articles).
 
 The name says GZIP, but all of these are zlib or raw deflate streams; none is gzip.
 
@@ -119,6 +121,10 @@ line the same as plain `XHDR`/`XOVER` (8 ranges of 5,000, and pipelined).
   Compression saves line, not server time.
 - **No 4,096-byte bug:** 12 of 12 ranges whose content is an exact multiple of 4,096
   bytes (with and without the final `.` counted) came back complete.
+- **Blocks of 10,000 articles:** an answer for 20,000 articles holds two `=ybegin` ..
+  `=yend` blocks before the `.`. nzblnk-turbo asks for 5,000 at a time and so never met
+  them at first; it reads any number of blocks since 1.0.3 (ranges of 25,000 checked: the
+  same lines as plain).
 
 Under load (100 Mbit/s line, 40 connections, 1 million articles per command, each on its
 own range):
@@ -180,7 +186,8 @@ after it; its software is not public.
 
 `internal/nntp/xz_test.go` runs the fallback against the fake server in both formats:
 same lines as plain `XHDR`/`XOVER`, cut answers recognised and completed (single and
-pipelined), the connection still in sync afterwards. `internal/testkit` can play a server
-that refuses `XFEATURE` and offers `XZHDR`/`XZVER` (`Options.XZ = "zlib"` or `"yenc"`).
+pipelined; in yEnc also in the middle of a line and between blocks), the connection still
+in sync afterwards. `internal/testkit` can play a server that refuses `XFEATURE` and offers
+`XZHDR`/`XZVER` (`Options.XZ = "zlib"` or `"yenc"`, `Options.YEncBlock` for blocks).
 Both formats were also checked against real servers (zlib: the first provider, yEnc: the
 second).
