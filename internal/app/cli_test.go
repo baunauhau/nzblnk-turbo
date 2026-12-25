@@ -19,11 +19,13 @@ func (u *recUI) Error(f string, a ...any)   { u.lines = append(u.lines, "ERROR "
 func (u *recUI) Success(f string, a ...any) { u.lines = append(u.lines, "OK "+fmt.Sprintf(f, a...)) }
 func (u *recUI) text() string               { return strings.Join(u.lines, "\n") }
 
+// testEnv: temporary folders and a fake system, so no test touches the real nzblnk
+// handler of the machine.
 func testEnv(t *testing.T) (Env, *recUI) {
 	root := t.TempDir()
 	u := &recUI{}
 	return Env{Dirs: platform.Dirs{Config: filepath.Join(root, "cfg"), Cache: filepath.Join(root, "cache"),
-		Logs: filepath.Join(root, "logs")}, UI: u, Version: "test"}, u
+		Logs: filepath.Join(root, "logs")}, UI: u, Version: "test", Sys: (&fakeSys{}).sys()}, u
 }
 
 func TestMainEndToEnd(t *testing.T) {
@@ -155,7 +157,7 @@ func TestMainArgs(t *testing.T) {
 	}{
 		{[]string{"--version"}, 0, "nzblnk-turbo test"},
 		{[]string{"--bogus"}, 2, "flag provided but not defined"},
-		{[]string{"--unregister"}, 1, "no earlier nzblnk handler"},
+		{[]string{"--unregister"}, 0, "not handled by nzblnk-turbo: nothing to undo"},
 		{[]string{"--import-config", "/does/not/exist"}, 1, "Import"},
 	} {
 		u.lines = nil
@@ -186,6 +188,7 @@ type fakeSys struct {
 	exe, prev string
 	args      []string
 	removed   bool
+	ours      bool // links open this program now
 }
 
 func (f *fakeSys) sys() System {
@@ -201,6 +204,7 @@ func (f *fakeSys) sys() System {
 			return f.prev, nil
 		},
 		Remove: func(platform.Dirs) error { f.removed = true; return nil },
+		Ours:   func(string) bool { return f.ours },
 	}
 }
 
@@ -259,10 +263,47 @@ func TestInstall(t *testing.T) {
 	if code := Main(context.Background(), env2, []string{"--uninstall"}); code != 0 || !strings.Contains(u.text(), "no longer handled") {
 		t.Fatalf("%d\n%s", code, u.text())
 	}
-	// no earlier handler: our own entry is removed
-	fs.prev = ""
+	// no earlier handler, links open us: our own entry is removed
+	fs.prev, fs.ours = "", true
 	if code := Main(context.Background(), env, []string{"--uninstall"}); code != 0 || !fs.removed {
 		t.Fatalf("%d removed %v\n%s", code, fs.removed, u.text())
+	}
+	// no earlier handler, links open another program: left alone
+	fs.removed, fs.ours = false, false
+	u.lines = nil
+	if code := Main(context.Background(), env, []string{"--uninstall"}); code != 0 || fs.removed ||
+		!strings.Contains(u.text(), "nothing to undo") {
+		t.Fatalf("%d removed %v\n%s", code, fs.removed, u.text())
+	}
+}
+
+// TestUnregister: --unregister does the same as --uninstall for the handler (restore the
+// earlier one, else remove our own entry if links open us), without deleting the program.
+func TestUnregister(t *testing.T) {
+	env, u := testEnv(t)
+	prog := filepath.Join(t.TempDir(), "nzblnk-turbo")
+	os.WriteFile(prog, []byte("program"), 0o755)
+	env.Exe, env.InstallPath = prog, prog
+	for _, tc := range []struct {
+		prev    string
+		ours    bool
+		removed bool
+		want    string
+	}{
+		{"nzblnk.desktop", true, false, "nzblnk.desktop again"},
+		{"", true, true, "no longer handled by nzblnk-turbo"},
+		{"", false, false, "nothing to undo"},
+	} {
+		fs := &fakeSys{prev: tc.prev, ours: tc.ours}
+		env.Sys = fs.sys()
+		u.lines = nil
+		if code := Main(context.Background(), env, []string{"--unregister"}); code != 0 || fs.removed != tc.removed ||
+			!strings.Contains(u.text(), tc.want) {
+			t.Errorf("prev %q ours %v: %d removed %v\n%s", tc.prev, tc.ours, code, fs.removed, u.text())
+		}
+		if _, err := os.Stat(prog); err != nil {
+			t.Fatal("--unregister deleted the program")
+		}
 	}
 }
 

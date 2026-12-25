@@ -92,3 +92,16 @@ func TestTranslocated(t *testing.T) {
 		t.Fatal("translocation not told apart")
 	}
 }
+
+// TestOurs: links open this program only when its desktop entry is the default.
+func TestOurs(t *testing.T) {
+	saved := xdgMime
+	defer func() { xdgMime = saved }()
+	for cur, want := range map[string]bool{desktopName: true, "nzblnk.desktop": false, "": false} {
+		cur := cur
+		xdgMime = func(args ...string) (string, error) { return cur, nil }
+		if got := Ours("/any/nzblnk-turbo"); got != want {
+			t.Errorf("default %q: Ours %v", cur, got)
+		}
+	}
+}

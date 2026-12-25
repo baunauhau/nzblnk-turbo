@@ -84,6 +84,10 @@ The last 10 logs are kept.
 nzblnk-turbo --uninstall
 ```
 
-The earlier nzblnk handler comes back, and the program is removed. The configuration,
-the caches and the logs stay. Delete them by hand if you no longer need them. The
-places are shown by `--uninstall`.
+The earlier nzblnk handler comes back (on Windows with its icon), and the program is
+removed. If there was none, nzblnk-turbo's own entry is removed, but only while links
+still open nzblnk-turbo: a handler another program set up in the meantime is left alone.
+The configuration, the caches and the logs stay. Delete them by hand if you no longer
+need them. The places are shown by `--uninstall`.
+
+`--unregister` does the same for the handler, but keeps the program.

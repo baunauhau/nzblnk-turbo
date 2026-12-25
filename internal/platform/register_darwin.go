@@ -54,6 +54,10 @@ func Unregister(d Dirs) (string, error) {
 	return "", nil // no earlier handler to name: macOS picks another registered app itself
 }
 
+// Ours: macOS keeps no single handler to compare with; without the saved bundle (no
+// earlier --register) there is nothing of this program to remove.
+func Ours(exe string) bool { return false }
+
 // InstallPath is empty on macOS: the app stays where the user put it (Applications).
 func InstallPath() (string, error) { return "", nil }
 

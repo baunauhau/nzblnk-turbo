@@ -56,6 +56,8 @@ type System struct {
 	Register   func(d platform.Dirs, exe string, args ...string) (string, error)
 	Unregister func(d platform.Dirs) (string, error)
 	Remove     func(d platform.Dirs) error
+	// Ours: nzblnk links open this program now (exe: the running program)
+	Ours func(exe string) bool
 }
 
 func (env Env) sys() System {
@@ -68,6 +70,9 @@ func (env Env) sys() System {
 	}
 	if s.Remove == nil {
 		s.Remove = platform.Remove
+	}
+	if s.Ours == nil {
+		s.Ours = platform.Ours
 	}
 	return s
 }
@@ -96,7 +101,8 @@ const usage = `nzblnk-turbo %s - finds the NZB for an NZBLNK link
   --uninstall            undo --install; configuration, caches and logs are kept
   --register             make this program the handler of nzblnk links (the earlier one is saved;
                          with --debug every run from a link writes a debug log)
-  --unregister           make the earlier handler the default again
+  --unregister           make the earlier handler the default again (without one: stop
+                         handling nzblnk links); the program stays
   --import-config <file> convert an nzb-monkey-go configuration file
   --config <file>        use this configuration file
   --debug                write a log of this run to send with a bug report (no passwords
@@ -173,15 +179,8 @@ func Main(ctx context.Context, env Env, args []string) int {
 		u.Info("Undo with --unregister")
 		return 0
 	case unregister:
-		prev, err := env.sys().Unregister(env.Dirs)
-		if err != nil {
-			u.Error("%v", err)
+		if !env.releaseHandler() {
 			return 1
-		}
-		if prev == "" {
-			u.Success("nzblnk links are no longer handled by nzblnk-turbo")
-		} else {
-			u.Success("nzblnk links open %s again", prev)
 		}
 		return 0
 	}
@@ -478,26 +477,42 @@ func (env Env) install(cfgPath string, debug bool) int {
 	return 0
 }
 
-// uninstall restores the earlier handler (or removes this one) and deletes the installed
-// program; configuration, caches and logs stay.
-func (env Env) uninstall() int {
+// releaseHandler makes nzblnk-turbo stop handling nzblnk links (--unregister and
+// --uninstall): the earlier handler comes back; without one, this program's own entries
+// are removed, but only when links open this program now (another program's
+// registration is left alone).
+func (env Env) releaseHandler() bool {
 	u := env.UI
 	s := env.sys()
 	prev, err := s.Unregister(env.Dirs)
 	switch {
 	case errors.Is(err, platform.ErrNoPrevious):
+		if !s.Ours(env.Exe) {
+			u.Info("nzblnk links are not handled by nzblnk-turbo: nothing to undo")
+			return true
+		}
 		if err := s.Remove(env.Dirs); err != nil {
 			u.Error("Removing the nzblnk handler: %v", err)
-			return 1
+			return false
 		}
 		u.Success("nzblnk links are no longer handled by nzblnk-turbo")
 	case err != nil:
 		u.Error("Restoring the earlier handler: %v", err)
-		return 1
+		return false
 	case prev == "":
 		u.Success("nzblnk links are no longer handled by nzblnk-turbo")
 	default:
 		u.Success("nzblnk links open %s again", prev)
+	}
+	return true
+}
+
+// uninstall restores the earlier handler (or removes this one) and deletes the installed
+// program; configuration, caches and logs stay.
+func (env Env) uninstall() int {
+	u := env.UI
+	if !env.releaseHandler() {
+		return 1
 	}
 	if env.InstallPath != "" {
 		if err := os.Remove(env.InstallPath); err == nil {

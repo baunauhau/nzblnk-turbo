@@ -68,6 +68,12 @@ Terminal=true
 	return fmt.Sprintf("%s (earlier handler: %s)", file, orNone(prev)), nil
 }
 
+// Ours: nzblnk links open this program's desktop entry now.
+func Ours(exe string) bool {
+	cur, err := xdgMime("query", "default", "x-scheme-handler/"+Scheme)
+	return err == nil && cur == desktopName
+}
+
 // Unregister makes the earlier handler the default again and removes this program's entry.
 func Unregister(d Dirs) (string, error) {
 	prev, err := loadPrevious(d)
