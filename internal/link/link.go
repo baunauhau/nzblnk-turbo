@@ -54,6 +54,14 @@ func Parse(uri string) (Link, error) {
 	if l.Header == "" {
 		return l, ErrNoHeader
 	}
+	// the specification allows only g= more than once; with differing h= values the link
+	// is probably broken: the first one is searched, the user is told
+	for _, h := range q["h"][1:] {
+		if h = strings.TrimSpace(h); h != "" && h != l.Header {
+			l.Warnings = append(l.Warnings, fmt.Sprintf("the link has %d different headers (h=): searching only the first, %q", len(q["h"]), l.Header))
+			break
+		}
+	}
 	l.Title = strings.TrimSpace(html.UnescapeString(q.Get("t")))
 	if l.Title == "" {
 		l.Title = l.Header

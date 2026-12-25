@@ -83,3 +83,14 @@ func TestPrivateTitle(t *testing.T) {
 		}
 	}
 }
+
+// TestDuplicateHeader: differing h= values give a warning; the first one is searched.
+func TestDuplicateHeader(t *testing.T) {
+	l, err := Parse("nzblnk:?h=first&h=second&g=a.b.test&d=01.12.2026")
+	if err != nil || l.Header != "first" || len(l.Warnings) != 1 || !strings.Contains(l.Warnings[0], "2 different headers") {
+		t.Fatalf("%v %q %v", err, l.Header, l.Warnings)
+	}
+	if l, _ := Parse("nzblnk:?h=same&h=same&g=a.b.test"); len(l.Warnings) != 0 {
+		t.Fatalf("same header twice: %v", l.Warnings)
+	}
+}

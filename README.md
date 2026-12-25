@@ -19,7 +19,7 @@ Download the archive for your system, then run `nzblnk-turbo --install` (Linux),
 double-click the program (Windows), or drag the app from the disk image to Applications
 and open it (macOS). It replaces an earlier nzblnk handler such as nzb-monkey-go and takes
 over its settings; `--uninstall` brings the earlier handler back. Details, and how to
-send a debug log: [docs/INSTALL.md](docs/INSTALL.md).
+send a debug log: [docs/INSTALL.md](docs/INSTALL.md). Which links it reads: [docs/links.md](docs/links.md).
 
 ## How fast?
 
