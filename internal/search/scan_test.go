@@ -343,3 +343,33 @@ func TestScanSkip(t *testing.T) {
 		t.Fatalf("%+v %v", st, err)
 	}
 }
+
+// TestScanDeadRange: a range the server never answers (every request is aborted by the
+// stall watchdog without a line) is given up although its copies overlap: each copy that
+// read nothing counts as a failure, not only the last one standing.
+func TestScanDeadRange(t *testing.T) {
+	dead := func(first, last int) bool { return first <= 3000 && last >= 2001 }
+	f := &fake{
+		delay: func(first, last int) time.Duration {
+			if dead(first, last) {
+				return 150 * time.Millisecond // silent until the watchdog aborts it
+			}
+			return 0
+		},
+		failAt: func(first, last, call int) bool { return dead(first, last) },
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	got := map[int]int{}
+	st, err := Scan(ctx, quick(ScanOptions{First: 1, Last: 10_000, Chunk: 1000, Workers: 3}), f.fetch,
+		func(n int, _ []byte) bool { got[n]++; return false })
+	if ctx.Err() != nil {
+		t.Fatalf("the scan never ended: %d requests, %+v", f.requests.Load(), st)
+	}
+	if err != nil || st.FailedArticles != 1000 || len(got) != 9000 {
+		t.Fatalf("err %v, got %d, %+v", err, len(got), st)
+	}
+	if n := f.requests.Load(); n > 60 {
+		t.Fatalf("%d requests for one dead range", n)
+	}
+}

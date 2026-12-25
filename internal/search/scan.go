@@ -38,8 +38,9 @@ type ScanOptions struct {
 	IdleHedge time.Duration
 	// MaxCopies of one chunk at the same time (default 3).
 	MaxCopies int
-	// Retries: a chunk whose copies all failed this often without any progress is given up
-	// (default 3); the scan goes on without it.
+	// Retries: a chunk whose copies failed this often without reading anything is given up
+	// (default 3; first split in pieces that get as many tries each); the scan goes on
+	// without it.
 	Retries int
 
 	// Battleship probing: before scanning outward, workers read ProbeWindow lines at each
@@ -432,8 +433,11 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 					st.ChunksDone++
 					break
 				}
-				if run.readTo < from && len(c.copies) == 0 {
-					c.fails++ // no copy got anywhere
+				if run.readTo < from {
+					// this copy read nothing. Counted for every copy, not only the last one
+					// standing: with overlapping copies there is always another one running,
+					// and a range the server never answers was never given up.
+					c.fails++
 				}
 				switch {
 				case c.fails >= opts.Retries && !c.piece && c.last-c.covered(finished[c]) > rescueMin:
