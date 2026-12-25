@@ -6,7 +6,9 @@ Usenet headers directly and saves the NZB to a folder or hands it to SABnzbd.
 It started as a faster direct search for
 [nzb-monkey-go](https://github.com/Tensai75/nzb-monkey-go) by Tensai75 and is now a
 reduced, rebuilt standalone program. Not affiliated with the NZBLNK project or with
-nzb-monkey-go.
+nzb-monkey-go. If you want to keep nzb-monkey-go with all its features, the faster direct
+search is also available as a fork:
+[baunauhau/nzb-monkey-go](https://github.com/baunauhau/nzb-monkey-go) (branch `turbo`).
 
 **Status:** first release in preparation. In daily use on Linux, tested on macOS (Apple
 silicon); Windows builds and passes the tests, but has not yet been tried on a real machine.
