@@ -26,6 +26,7 @@ import (
 	"github.com/baunauhau/nzblnk-turbo/internal/platform"
 	"github.com/baunauhau/nzblnk-turbo/internal/pool"
 	"github.com/baunauhau/nzblnk-turbo/internal/targets"
+	"github.com/baunauhau/nzblnk-turbo/internal/tiles"
 	"github.com/baunauhau/nzblnk-turbo/internal/ui"
 	"github.com/baunauhau/nzblnk-turbo/internal/viz"
 )
@@ -150,6 +151,9 @@ const usage = `nzblnk-turbo %s - finds the NZB for an NZBLNK link
   --open-config          open the configuration in an editor (written first if there is none)
   --open-logs            open the folder of the debug logs
   --paths                show where the program, its configuration, caches and logs are
+  --index                take the names your searches saw into the local index and show it
+                         in the browser (on this machine only; Ctrl+C ends; first steps)
+  --index-port <n>       the port for --index (default: any free one)
   --import-config <file> convert an nzb-monkey-go configuration file
   --config <file>        use this configuration file
   -c, --category <name>  the category for the target in this run (instead of [categories])
@@ -197,7 +201,10 @@ func Main(ctx context.Context, env Env, args []string) int {
 	fs.BoolVar(&version, "version", false, "")
 	fs.BoolVar(&install, "install", false, "")
 	fs.BoolVar(&uninstall, "uninstall", false, "")
-	var openConfig, openLogs, paths bool
+	var openConfig, openLogs, paths, indexView bool
+	var indexPort int
+	fs.BoolVar(&indexView, "index", false, "")
+	fs.IntVar(&indexPort, "index-port", 0, "")
 	fs.BoolVar(&openConfig, "open-config", false, "")
 	fs.BoolVar(&openLogs, "open-logs", false, "")
 	fs.BoolVar(&paths, "paths", false, "")
@@ -212,7 +219,7 @@ func Main(ctx context.Context, env Env, args []string) int {
 	// started without anything (a double click): set up where it is (Windows, like
 	// nzb-monkey-go), else offer to install
 	if fs.NArg() == 0 && header == "" && importPath == "" && !version && !register && !unregister &&
-		!install && !uninstall && !openConfig && !openLogs && !paths && env.Wait {
+		!install && !uninstall && !openConfig && !openLogs && !paths && !indexView && env.Wait {
 		switch {
 		case env.Portable:
 			install = true
@@ -242,6 +249,8 @@ func Main(ctx context.Context, env Env, args []string) int {
 	case paths:
 		env.showPaths(cfgPath)
 		return 0
+	case indexView:
+		return env.indexView(ctx, cfgPath, indexPort)
 	case install:
 		return env.done(env.install(cfgPath, debug), 30)
 	case uninstall:
@@ -907,4 +916,33 @@ func copyExe(src, dst string) error {
 		return err
 	}
 	return os.Rename(tmp.Name(), dst)
+}
+
+// indexView imports the local header index into tiles and serves the index page on
+// 127.0.0.1 until ctx ends.
+func (env Env) indexView(ctx context.Context, cfgPath string, port int) int {
+	u := env.UI
+	st := tiles.NewStore(filepath.Join(env.Dirs.Cache, "tiles"))
+	rep, err := tiles.ImportCache(env.Dirs.Cache, st)
+	if err != nil {
+		u.Error("Importing the names of your searches: %v", err)
+		return 1
+	}
+	u.Info("Imported %d names of %d groups from your searches (%d left out: no date known near them)",
+		rep.Names, rep.Groups, rep.Undated)
+	conns := config.Default().DirectSearch.Connections
+	if cfg, err := config.Load(cfgPath); err == nil {
+		conns = cfg.DirectSearch.Connections
+	}
+	err = tiles.Serve(ctx, port, tiles.Handler(st, env.Dirs.Cache, conns), func(url string) {
+		u.Info("The index is at %s (Ctrl+C ends)", url)
+		if err := env.sys().Open(url, false); err != nil {
+			u.Warn("Opening the browser: %v", err)
+		}
+	})
+	if err != nil {
+		u.Error("%v", err)
+		return 1
+	}
+	return 0
 }

@@ -341,3 +341,65 @@ func (x *HeaderIndex) Collect(group string) (add func(int, []byte), flush func()
 	c := x.Collector(group)
 	return c.Add, func() error { _, _, err := c.Flush(); return err }
 }
+
+// HashBits: the header index keeps this many top bits of a name's hash.
+const HashBits = 32
+
+// NameHashes returns the hashes (FNV-64a of the normalised names) a header from a link is
+// looked up under.
+func NameHashes(header string) []uint64 {
+	var out []uint64
+	for _, k := range headerKeys(header) {
+		out = append(out, keyHash(k))
+	}
+	return out
+}
+
+// SubjectHashes returns the hashes a subject is indexed under.
+func SubjectHashes(subject string) []uint64 {
+	var out []uint64
+	for _, k := range subjectKeys(subject) {
+		out = append(out, keyHash(k))
+	}
+	return out
+}
+
+// Entry is one record of a header index: the top HashBits bits of a name's hash (in the
+// top bits of Hash) and the article number it was seen at (to indexStep).
+type Entry struct {
+	Hash    uint64
+	Article int
+}
+
+// Entries reads the header index of one server folder (dir/<server>) group by group.
+func Entries(serverDir string, fn func(group string, entries []Entry)) error {
+	groups, err := os.ReadDir(serverDir)
+	if err != nil {
+		return err
+	}
+	for _, g := range groups {
+		if !g.IsDir() {
+			continue
+		}
+		files, _ := filepath.Glob(filepath.Join(serverDir, g.Name(), "*"+indexExt))
+		var es []Entry
+		for _, f := range files {
+			block, err := strconv.Atoi(strings.TrimSuffix(filepath.Base(f), indexExt))
+			if err != nil {
+				continue
+			}
+			data, err := os.ReadFile(f)
+			if err != nil {
+				return err
+			}
+			for i := 0; i+indexRecord <= len(data); i += indexRecord {
+				es = append(es, Entry{Hash: uint64(binary.LittleEndian.Uint32(data[i:])) << 32,
+					Article: block*indexBlock + int(binary.LittleEndian.Uint16(data[i+4:]))*indexStep + indexStep/2})
+			}
+		}
+		if len(es) > 0 {
+			fn(g.Name(), es)
+		}
+	}
+	return nil
+}

@@ -1,0 +1,200 @@
+package tiles
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/baunauhau/nzblnk-turbo/internal/index"
+	"github.com/baunauhau/nzblnk-turbo/internal/search"
+)
+
+func TestEncodeDecode(t *testing.T) {
+	h := index.NameHashes("Garden.Photos.2016")[0]
+	s := Shard{Header: Header{Group: "alt.binaries.test", Month: "2016-08", HashBits: MaxHashBits, Lanes: 1 << 7,
+		CellSeconds: 4, Source: "crawl"},
+		Records: []Record{{Hash: h, Minute: 300}, {Hash: 1 << 40, Minute: 2}, {Hash: h, Minute: 300}}}
+	data, err := Encode(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Decode(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Group != s.Group || got.Lanes != s.Lanes || len(got.Records) != 2 {
+		t.Fatalf("%+v", got)
+	}
+	if m := got.Find(h); len(m) != 1 || m[0] != 300 {
+		t.Fatalf("find %v", m)
+	}
+	if m := got.Find(h ^ 1<<10); len(m) != 1 { // below the 48 bits kept
+		t.Fatalf("low bits matter: %v", m)
+	}
+	if m := got.Find(h ^ 1<<40); len(m) != 0 {
+		t.Fatalf("wrong name found: %v", m)
+	}
+	if _, err := Decode(data[:len(data)-3]); err == nil {
+		t.Fatal("truncated accepted")
+	}
+	if _, err := Encode(Shard{Header: Header{Group: "g", Month: "2016-13", HashBits: 48}}); err == nil {
+		t.Fatal("bad month accepted")
+	}
+	if LaneCount(AllLanes) != Lanes || ID(data) == ID(append(data, 0)) {
+		t.Fatal("lanes or id")
+	}
+}
+
+func TestStoreLookup(t *testing.T) {
+	st := NewStore(t.TempDir())
+	h := index.NameHashes("Garden.Photos.2016")[0]
+	for _, sh := range []Shard{
+		{Header: Header{Group: "alt.binaries.test", Month: "2016-08", HashBits: 48, Lanes: AllLanes, Source: "crawl"},
+			Records: []Record{{Hash: h, Minute: 60 * 24 * 5}}},
+		{Header: Header{Group: "alt.binaries.other", Month: "2017-01", HashBits: 32, Source: ImportSource, SlackHours: 3},
+			Records: []Record{{Hash: h, Minute: 10}, {Hash: 5 << 32, Minute: 1}}},
+	} {
+		if _, err := st.Put(sh); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hits, err := st.Lookup("Garden.Photos.2016")
+	if err != nil || len(hits) != 2 {
+		t.Fatalf("%v %v", hits, err)
+	}
+	if hits[0].Group != "alt.binaries.test" || !hits[0].Time.Equal(time.Date(2016, 8, 6, 0, 0, 0, 0, time.UTC)) || hits[0].HashBits != 48 {
+		t.Fatalf("%+v", hits[0])
+	}
+	if hits[1].SlackHours != 3 || hits[1].HashBits != 32 {
+		t.Fatalf("%+v", hits[1])
+	}
+	if hits, _ := st.Lookup("Garden.Photos.2016", "alt.binaries.other"); len(hits) != 1 {
+		t.Fatalf("by group: %v", hits)
+	}
+	if hits, _ := st.Lookup("Something.Else"); len(hits) != 0 {
+		t.Fatalf("%v", hits)
+	}
+	ts, _ := st.Tiles()
+	if len(ts) != 2 || ts[0].Group != "alt.binaries.other" || !ts[0].Imported || ts[1].Lanes != AllLanes || ts[1].Records != 1 {
+		t.Fatalf("%+v", ts)
+	}
+	if n, _ := st.RemoveSource(ImportSource); n != 1 {
+		t.Fatalf("removed %d", n)
+	}
+	if _, err := st.Put(Shard{Header: Header{Group: "../x", Month: "2016-08", HashBits: 48}}); err == nil {
+		t.Fatal("bad group accepted")
+	}
+}
+
+// fakeCache writes a header index (as nzblnk-turbo's search does) and date points.
+func fakeCache(t *testing.T) string {
+	dir := t.TempDir()
+	hx := index.NewHeaderIndex(filepath.Join(dir, "headers"), "news.example.com", 0)
+	add, flush := hx.Collect("alt.binaries.test")
+	// a post seen twice around article 15,000,000, one name seen once (not kept), one far
+	// from any date point (not dated)
+	add(15_000_000, []byte(`Garden.Photos.2016 [1/2] - "garden.photos.2016.part1.rar" yEnc (1/9)`))
+	add(15_000_100, []byte(`Garden.Photos.2016 [2/2] - "garden.photos.2016.part2.rar" yEnc (1/9)`))
+	add(15_000_200, []byte(`Lonely [1/1] - "lonely.bin" yEnc (1/1)`))
+	add(90_000_000, []byte(`Far.Away [1/2] - "far.away.part1.rar" yEnc (1/9)`))
+	add(90_000_100, []byte(`Far.Away [2/2] - "far.away.part2.rar" yEnc (1/9)`))
+	if err := flush(); err != nil {
+		t.Fatal(err)
+	}
+	dc := index.NewDateCache(filepath.Join(dir, "dates"), "news.example.com")
+	d := func(y, m, day int) time.Time { return time.Date(y, time.Month(m), day, 0, 0, 0, 0, time.UTC) }
+	dc.Add("alt.binaries.test", []search.DatePoint{
+		{Article: 10_000_000, Date: d(2016, 8, 1)}, {Article: 20_000_000, Date: d(2016, 8, 3)},
+		{Article: 21_000_000, Date: d(2016, 10, 1)}, {Article: 200_000_000, Date: d(2020, 1, 1)},
+	})
+	return dir
+}
+
+func TestImportCache(t *testing.T) {
+	cache := fakeCache(t)
+	st := NewStore(filepath.Join(cache, "tiles"))
+	rep, err := ImportCache(cache, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Garden.Photos.2016 has two names (header and file base, same text: one), Far.Away
+	// lies between points 3 years apart: not dated
+	if rep.Servers != 1 || rep.Groups != 1 || rep.Names == 0 || rep.Undated == 0 || rep.Shards != 1 {
+		t.Fatalf("%+v", rep)
+	}
+	hits, _ := st.Lookup("Garden.Photos.2016")
+	if len(hits) == 0 || hits[0].Group != "alt.binaries.test" || hits[0].SlackHours != 24 {
+		t.Fatalf("%+v", hits)
+	}
+	// halfway between 1 and 3 August
+	if want := time.Date(2016, 8, 2, 0, 0, 0, 0, time.UTC); hits[0].Time.Sub(want).Abs() > 5*time.Minute {
+		t.Fatalf("time %s", hits[0].Time)
+	}
+	// again: replaced, not doubled
+	if _, err := ImportCache(cache, st); err != nil {
+		t.Fatal(err)
+	}
+	if ts, _ := st.Tiles(); len(ts) != 1 || ts[0].Shards != 1 {
+		t.Fatalf("%+v", ts)
+	}
+	if _, err := ImportCache(t.TempDir(), st); err != nil {
+		t.Fatalf("empty cache: %v", err)
+	}
+}
+
+func TestViewAndHandler(t *testing.T) {
+	cache := fakeCache(t)
+	st := NewStore(filepath.Join(cache, "tiles"))
+	if _, err := ImportCache(cache, st); err != nil {
+		t.Fatal(err)
+	}
+	v, err := BuildView(st, cache, 10, time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Months != 18*12 || len(v.Groups) != 1 {
+		t.Fatalf("%d months, %d groups", v.Months, len(v.Groups))
+	}
+	g := v.Groups[0]
+	aug16 := (2016-2009)*12 + 7
+	if !g.Imported[aug16] || g.Records[aug16] == 0 || g.Articles[aug16] < 10_000_000 || g.Rough[aug16] == false {
+		t.Fatalf("aug 2016: imported %v records %d articles %.0f rough %v", g.Imported[aug16], g.Records[aug16], g.Articles[aug16], g.Rough[aug16])
+	}
+	if g.Articles[0] != 0 {
+		t.Fatal("volume before the first point")
+	}
+	srv := httptest.NewServer(Handler(st, cache, 10))
+	defer srv.Close()
+	get := func(p string) string {
+		r, err := http.Get(srv.URL + p)
+		if err != nil || r.StatusCode != 200 {
+			t.Fatalf("%s: %v %v", p, err, r)
+		}
+		defer r.Body.Close()
+		var b strings.Builder
+		buf := make([]byte, 1<<16)
+		for {
+			n, err := r.Body.Read(buf)
+			b.Write(buf[:n])
+			if err != nil {
+				break
+			}
+		}
+		return b.String()
+	}
+	if !strings.Contains(get("/"), "nzblnk-turbo index") {
+		t.Fatal("page")
+	}
+	var hits []LookupResult
+	if err := json.Unmarshal([]byte(get("/api/lookup?h=Garden.Photos.2016")), &hits); err != nil || len(hits) == 0 || hits[0].HashBits != 32 {
+		t.Fatalf("%v %v", hits, err)
+	}
+	var vv View
+	if err := json.Unmarshal([]byte(get("/api/view")), &vv); err != nil || len(vv.Groups) != 1 {
+		t.Fatalf("%v", err)
+	}
+}

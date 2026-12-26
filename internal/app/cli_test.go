@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -783,5 +784,36 @@ forward_hours = 12
 	u.lines = nil
 	if Main(context.Background(), env, []string{"-c", "Other", link}) != 0 || strings.Contains(u.text(), "CHOOSE") {
 		t.Fatalf("-c:\n%s", u.text())
+	}
+}
+
+// TestIndexView: --index imports the (empty) header index, serves the page and opens it.
+func TestIndexView(t *testing.T) {
+	env, u := testEnv(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := (&fakeSys{}).sys()
+	page := make(chan string, 1)
+	s.Open = func(url string, _ bool) error {
+		go func() {
+			defer cancel()
+			r, err := http.Get(url)
+			if err != nil {
+				page <- err.Error()
+				return
+			}
+			defer r.Body.Close()
+			b, _ := io.ReadAll(r.Body)
+			page <- string(b)
+		}()
+		return nil
+	}
+	env.Sys = s
+	if code := Main(ctx, env, []string{"--index"}); code != 0 {
+		t.Fatalf("%d %s", code, u.text())
+	}
+	if p := <-page; !strings.Contains(p, "nzblnk-turbo index") || !strings.Contains(u.text(), "Imported 0 names") ||
+		!strings.Contains(u.text(), "http://127.0.0.1:") {
+		t.Fatalf("%.200s\n%s", p, u.text())
 	}
 }
