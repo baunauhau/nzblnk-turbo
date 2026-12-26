@@ -153,6 +153,10 @@ const usage = `nzblnk-turbo %s - finds the NZB for an NZBLNK link
   --open-config          open the configuration in an editor (written first if there is none)
   --open-logs            open the folder of the debug logs
   --paths                show where the program, its configuration, caches and logs are
+  --index                show the local index in the browser, and fill it from your news
+                         server (on this machine only; closing its window ends it; if it
+                         runs already, only the browser opens)
+  --index-port <n>       the port for --index (default: any free one)
   --import-config <file> convert an nzb-monkey-go configuration file
   --config <file>        use this configuration file
   -c, --category <name>  the category for the target in this run (instead of [categories])
@@ -956,6 +960,16 @@ func (env Env) indexView(ctx context.Context, cfgPath string, port int) int {
 	u := env.UI
 	ctx, quit := context.WithCancel(ctx)
 	defer quit()
+	urlFile := filepath.Join(env.Dirs.Cache, "index-url")
+	if url := tiles.Running(urlFile); url != "" {
+		u.Info("The index runs already, at %s: opening it in the browser", url)
+		if err := env.sys().Open(url, false); err != nil {
+			u.Warn("Opening the browser: %v", err)
+			return 1
+		}
+		return 0
+	}
+	defer os.Remove(urlFile)
 	st := tiles.NewStore(filepath.Join(env.Dirs.Cache, "tiles"))
 	if rep, ok := convertHeaderIndex(env.Dirs.Cache, st, logging.Discard()); ok {
 		u.Info("Converted the old header index: %d names of %d groups (%d left out: no date known near them)",
@@ -977,6 +991,8 @@ func (env Env) indexView(ctx context.Context, cfgPath string, port int) int {
 	}
 	err := tiles.Serve(ctx, port, tiles.Handler(st, env.Dirs.Cache, cr, quit), func(url string) {
 		u.Info("The index is at %s (closing this window or Ctrl+C ends it)", url)
+		os.MkdirAll(env.Dirs.Cache, 0o755)
+		os.WriteFile(urlFile, []byte(url+"\n"), 0o644)
 		if err := env.sys().Open(url, false); err != nil {
 			u.Warn("Opening the browser: %v", err)
 		}

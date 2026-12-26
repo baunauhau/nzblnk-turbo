@@ -286,6 +286,7 @@ func Handler(st *Store, cacheDir string, cr *Crawler, quit func()) http.Handler 
 			writeJSON(w, cr.Jobs())
 		})
 	}
+	mux.HandleFunc("GET /api/ping", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, PingAnswer) })
 	mux.HandleFunc("POST /api/quit", func(w http.ResponseWriter, r *http.Request) {
 		if quit == nil {
 			http.Error(w, "not here", http.StatusNotFound)
@@ -303,6 +304,33 @@ func Handler(st *Store, cacheDir string, cr *Crawler, quit func()) http.Handler 
 		writeJSON(w, cr.SetConnections(v.N))
 	})
 	return localOnly(mux)
+}
+
+// PingAnswer is what /api/ping says: a program on the port is this index.
+const PingAnswer = "nzblnk-turbo index"
+
+// Running returns the address of an index already running for this cache ("" if none): its
+// address is in the file urlFile while it runs.
+func Running(urlFile string) string {
+	b, err := os.ReadFile(urlFile)
+	if err != nil {
+		return ""
+	}
+	url := strings.TrimSpace(string(b))
+	if !strings.HasPrefix(url, "http://127.0.0.1:") {
+		return ""
+	}
+	c := http.Client{Timeout: 2 * time.Second}
+	r, err := c.Get(url + "api/ping")
+	if err != nil {
+		return ""
+	}
+	defer r.Body.Close()
+	var s string
+	if r.StatusCode != http.StatusOK || json.NewDecoder(r.Body).Decode(&s) != nil || s != PingAnswer {
+		return ""
+	}
+	return url
 }
 
 // Serve runs the page on 127.0.0.1 (port 0 = any free one) until ctx ends; ready gets the

@@ -7,7 +7,7 @@ body{background:var(--bg);color:var(--fg);font:11px/1.35 ui-monospace,Menlo,Cons
 pre{margin:0;font:inherit}
 .dim{color:var(--dim)} .dot{color:var(--dot)} .rough{color:#5a5a5a} .netdot{color:var(--netdot)} .full{color:var(--full)} .part{color:var(--part)} .net{color:var(--net)} .bad{color:var(--bad)}
 .cell{cursor:pointer} .cell:hover{background:#333} .on{background:#555;color:var(--sel)}
-.g{cursor:pointer} .g:hover{color:var(--sel)}
+.g{cursor:pointer} .g:hover{color:var(--sel)} .yr{cursor:pointer;color:var(--dim)} .yr:hover{color:var(--sel)}
 .rule{color:var(--rule)}
 a{color:var(--net)}
 button,input{font:inherit;background:#222;color:var(--fg);border:1px solid #444;padding:1px 6px;cursor:pointer}
@@ -43,15 +43,16 @@ const daysIn = m => { const [y, mo] = ym(m).split('-').map(Number); return new D
 const bits = x => { let n = 0; for (let d = 0; d < 31; d++) if (x & (1 << d)) n++; return n; };
 const share = (g, m) => bits(g.days[m]) / daysIn(m); // part of the month read
 let selDay = 0;
-function cover(g) { let a = 0, c = 0; g.articles.forEach((x, i) => { a += x; c += x * share(g, i); }); return a ? 100 * c / a : 0; }
 function cost(g, months) { let n = 0; for (const i of months) n += g.articles[i] * (1 - share(g, i)); return n; }
 function render() {
-  const W = Math.min(18, Math.max(6, ...V.groups.map(g => abbrev(g.name).length)));
-  let bytes = 0, need = 0, all = 0, cov = 0;
-  for (const g of V.groups) { bytes += sum(g.bytes); need += g.need; g.articles.forEach((a, i) => { all += a; cov += a * share(g, i); }); }
+  const label = g => `${abbrev(g.name)} (${num(sum(g.articles)).replace(' ', '')})`;
+  const SW = 22; // the space column
+  const W = Math.min(26, Math.max(6, ...V.groups.map(g => label(g).length)));
+  let bytes = 0, need = 0, all = 0;
+  for (const g of V.groups) { bytes += sum(g.bytes); need += g.need; all += sum(g.articles); }
   $('top').innerHTML =
-`<b>nzblnk-turbo index</b>  <span class="dim">local tiles · no network yet</span>  <button id="quit">stop the index</button>
-${V.groups.length} groups · ${size(bytes)} of ~${size(need)} when complete · ${all ? (100 * cov / all).toFixed(2) : '0.00'} % of ~${num(all)} articles read · ` +
+`<b>nzblnk-turbo index</b>  <span class="dim">the post names your searches and reads saw, by group and day</span>  <button id="quit">stop the index</button>
+${V.groups.length} groups · ~${num(all)} articles · ${size(bytes)} / ~${size(need)} · ` +
     (V.crawl ? `reading with <input id="conns" size="2" value="${V.connections}"> of ${V.max_conns} connections (~${V.rate} articles/s each)` : '<span class="bad">no news server set up: reading is off</span>');
   $('quit').onclick = async () => {
     if (J.some(j => j.state === 'running') && !confirm('A job is running: stop anyway? Days done are kept.')) return;
@@ -60,31 +61,42 @@ ${V.groups.length} groups · ${size(bytes)} of ~${size(need)} when complete · $
   };
   if (V.crawl) $('conns').onchange = async e => { const n = await post('api/connections', {N: +e.target.value}); if (n) { V.connections = n; e.target.value = n; detail(); } };
   const yrs = Math.ceil(V.months / 12);
-  let s = `<span class="dim">${''.padEnd(W)}   `;
-  for (let y = 0; y < yrs; y++) s += String(+V.first.slice(0, 4) + y).padEnd(13);
-  s += '        space    read</span>\n';
-  const rule = `<span class="rule">${'─'.repeat(W + 3 + yrs * 13 + 24)}</span>\n`;
+  let s = `<span class="dim">${''.padEnd(W)} ${'space (now / all days)'.padStart(SW)}  `;
+  s += '</span>';
+  for (let y = 0; y < yrs; y++) {
+    const yr = String(+V.first.slice(0, 4) + y), on = sel && sel.year === yr ? ' on' : '';
+    s += `<span class="yr${on}" data-y="${yr}" title="select ${yr}">${yr}</span>${' '.repeat(9)}`;
+  }
+  s += '\n';
+  const rule = `<span class="rule">${'─'.repeat(W + SW + 3 + yrs * 13)}</span>\n`;
   s += rule;
   V.groups.forEach((g, gi) => {
-    let a = `<span class="g" data-g="${gi}" title="${esc(g.name)}">${esc(abbrev(g.name).slice(0, W).padEnd(W))}</span> <span class="dim">L</span> `;
-    let b = `<span class="dim">${`(${num(sum(g.articles)).replace(' ', '')})`.padEnd(W)}</span> <span class="dim">N</span> `;
+    // the whole box (name, articles, space) opens the group's actions
+    let a = `<span class="g${sel && sel.g === gi && sel.month === null && !sel.year ? ' on' : ''}" data-g="${gi}" title="${esc(g.name)}: group actions">${esc(label(g).slice(0, W).padEnd(W))} ` +
+      `<span class="dim">${(size(sum(g.bytes)) + ' / ~' + size(g.need)).padStart(SW)}</span></span>  `;
     for (let m = 0; m < V.months; m++) {
-      const on = sel && sel.g === gi && sel.months.includes(m) ? ' on' : '';
+      const on = sel && (sel.g === gi || sel.g === null) && sel.months.includes(m) ? ' on' : '';
       const has = g.articles[m] > 0, f = share(g, m);
       let ch = has ? '·' : ' ', c = g.rough[m] ? 'rough' : 'dot';
       if (f === 1) { ch = '█'; c = 'full'; } else if (f > 0 || g.imported[m]) { ch = '▒'; c = 'part'; }
       a += `<span class="cell ${c}${on}" data-g="${gi}" data-m="${m}">${ch}</span>`;
-      b += `<span class="cell netdot${on}" data-g="${gi}" data-m="${m}">${has ? '·' : ' '}</span>`;
-      if (m % 12 === 11) { a += ' '; b += ' '; }
+      if (m % 12 === 11) a += ' ';
     }
-    s += a + `<span class="dim">${size(sum(g.bytes)).padStart(9)} used ${cover(g).toFixed(1).padStart(5)} %</span>\n` +
-      b + `<span class="dim">${('~' + size(g.need)).padStart(9)} needed</span>\n` + rule;
+    s += a + '\n' + rule;
   });
-  s += `<span class="dim">L local:</span> <span class="full">█ complete</span> <span class="part">▒ partly (some days, or names from your searches)</span> <span class="dot">·</span> <span class="dim">nothing yet</span> <span class="rough">·</span> <span class="dim">articles guessed (map the months)   blank: no articles known
-N network: <span class="netdot">·</span> nothing known yet (no network yet)   later ░ 1 peer ▒ 2–3 ▓ 4+</span>`;
+  s += `<span class="full">█ complete</span> <span class="part">▒ partly (some days, or names from your searches)</span> <span class="dot">·</span> <span class="dim">nothing yet</span> <span class="rough">·</span> <span class="dim">articles guessed (map the months)   blank: no articles known
+space: what the index takes now / about what it would take with every day read</span>`;
   const map = $('map');
   map.innerHTML = s;
   map.onclick = e => {
+    const yr = e.target.closest('[data-y]');
+    if (yr) { // a year: in the group selected, else in all groups
+      selDay = 0;
+      const g = sel ? sel.g : null, months = [...Array(V.months).keys()].filter(i => ym(i).startsWith(yr.dataset.y));
+      sel = {g, months, month: null, year: yr.dataset.y};
+      render();
+      return;
+    }
     const t = e.target.closest('[data-g]');
     if (!t) return;
     const gi = +t.dataset.g;
@@ -106,13 +118,23 @@ function act(label, spec, articles) {
 }
 function detail() {
   if (!sel || !V) return;
-  const g = V.groups[sel.g], d = $('detail');
-  const net = '<button disabled>load month</button> <button disabled>load year (all available)</button>  <span class="dim">no network yet</span>';
+  const d = $('detail');
+  if (sel.year) {
+    const y = sel.year, ms = sel.months;
+    const row = g => {
+      const read = ms.reduce((n, i) => n + bits(g.days[i]), 0), days = ms.reduce((n, i) => n + (g.articles[i] > 0 ? daysIn(i) : 0), 0);
+      return `${esc(g.name.padEnd(30))} ~${num(ms.reduce((n, i) => n + g.articles[i], 0)).padStart(7)} articles · ${read} of ${days} days read · ${size(ms.reduce((n, i) => n + g.bytes[i], 0))}  ` +
+        act(`load ${y}`, {kind: 'crawl', group: g.name, span: y}, cost(g, ms));
+    };
+    d.innerHTML = sel.g !== null ? `<b>${y}</b>   ${row(V.groups[sel.g])}\n\nClick a month for its days, or a year above for another year.`
+      : `<b>${y}</b> in all groups (select a group first to see only its year)\n\n` + V.groups.map(row).join('\n');
+    return;
+  }
+  const g = V.groups[sel.g];
   if (sel.month === null) {
-    d.innerHTML = `<b>${esc(g.name)}</b>   ~${num(sum(g.articles))} articles · ${sum(g.records)} names · ${size(sum(g.bytes))} of ~${size(g.need)} (${(g.names_per_article * 1000).toFixed(1)} names per 1,000 articles, ${g.names_per_article === 0.003 ? 'assumed' : 'measured'}) · read ${cover(g).toFixed(1)} %
+    d.innerHTML = `<b>${esc(g.name)}</b>   ~${num(sum(g.articles))} articles · ${sum(g.records)} names · ${size(sum(g.bytes))} / ~${size(g.need)} (${(g.names_per_article * 1000).toFixed(1)} names per 1,000 articles, ${g.names_per_article === 0.003 ? 'assumed' : 'measured'})
 
 from your news server:  <button data-job='${esc(JSON.stringify({kind: 'map', group: g.name}))}'${V.crawl ? '' : ' disabled'}>map its months (article counts per month, a few minutes)</button>  ${loadAll(g)}
-from the network:       ${net}
 
 Click a month for month and year actions.`;
   } else {
@@ -143,8 +165,7 @@ local: ${state} · ${g.records[m]} names · ${size(g.bytes[m])}
 days (UTC): ${strip}  <span class="dim">█ read  ▒ in the queue</span>
 
 from your news server:  ${randomBtn}  ${dayBtn}
-                        ${act(`load ${mo}`, {kind: 'crawl', group: g.name, span: mo}, cost(g, [m]))}  ${act(`load ${y}`, {kind: 'crawl', group: g.name, span: y}, cost(g, yearMonths))}  ${loadAll(g)}
-from the network:       ${net}`;
+                        ${act(`load ${mo}`, {kind: 'crawl', group: g.name, span: mo}, cost(g, [m]))}  ${act(`load ${y}`, {kind: 'crawl', group: g.name, span: y}, cost(g, yearMonths))}  ${loadAll(g)}`;
   }
   const rnd = d.querySelector('#rnd');
   if (rnd) rnd.onclick = async () => {
@@ -161,7 +182,7 @@ from the network:       ${net}`;
 function bar(f, w = 24) { const n = Math.round(Math.max(0, Math.min(1, f)) * w); return '▕' + '█'.repeat(n) + '░'.repeat(w - n) + '▏'; }
 function renderJobs() {
   const el = $('jobs');
-  if (!J.length) { el.innerHTML = '<span class="dim">Pipeline: nothing queued. Jobs run one after another; Ctrl+C in the terminal ends the program.</span>'; return; }
+  if (!J.length) { el.innerHTML = '<span class="dim">Pipeline: nothing queued. Jobs run one after another; closing the index window ends them (days done are kept).</span>'; return; }
   const active = J.filter(j => j.state === 'queued' || j.state === 'running').length, paused = J.filter(j => j.state === 'paused').length;
   let s = `<b>Pipeline</b>  ${active} waiting or running${paused ? `, ${paused} paused` : ''}  ${active + paused ? '<button data-cancel="0">cancel all</button>' : ''}  <span class="dim">each day is written to the index when it is done: a pause or cancel keeps the days done</span>\n`;
   for (const j of J.slice(-30).reverse()) {
@@ -225,5 +246,16 @@ function stopped() {
 }
 // the index runs as long as its window: notice when it is gone
 setInterval(() => fetch('api/jobs').then(r => { if (!r.ok) throw 0; }).catch(stopped), 3000);
+// a click outside the map's cells, the details and the buttons clears the selection
+function unselect() {
+  if (!sel) return;
+  sel = null; selDay = 0;
+  $('detail').innerHTML = 'Click a month or a group name.';
+  render();
+}
+document.addEventListener('click', e => {
+  if (!e.target.closest('[data-g], [data-y], #detail, button, input, a')) unselect();
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') unselect(); });
 load().then(pollJobs);
 </script></body></html>

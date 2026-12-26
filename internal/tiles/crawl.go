@@ -103,7 +103,7 @@ type progress struct {
 func NewCrawler(st *Store, cfg nntp.Config, host string, maxConns int, dates func(string) search.DateCache) *Crawler {
 	c := &Crawler{Store: st, NNTP: cfg, Host: host, MaxConns: maxConns, Dates: dates, wake: make(chan struct{}, 1),
 		live: map[int]*progress{}, points: map[string][]search.DatePoint{}}
-	c.conns.Store(int32(min(10, maxConns)))
+	c.conns.Store(int32(maxConns)) // all of them: a search from a link still gets its own (share)
 	return c
 }
 
