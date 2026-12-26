@@ -138,7 +138,7 @@ retried soon and not reported.
 | `cmd/nzblnk-turbo` | entry point |
 | `internal/app` | one request: link → sources in order → best NZB → target |
 | `internal/ui` | the only package that writes to the terminal |
-| `internal/engines` | direct search, NZBIndex, Binsearch behind one interface |
+| `internal/engines` | direct search, NZBIndex, Binsearch, Easynews behind one interface |
 | `internal/nzb` | NZB assembly and completeness check |
 | `internal/targets` | folder, SABnzbd, NZBGet |
 | `internal/search` | direct search: planning, date lookup, scanner, overviews |

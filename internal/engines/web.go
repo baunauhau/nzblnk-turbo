@@ -37,6 +37,8 @@ type web struct {
 	client   *http.Client
 	// time limits; zero = the defaults above (tests set them shorter)
 	timeout, idle, maxTime time.Duration
+	// login: where the login is configured, named when the engine refuses it
+	login string
 }
 
 func (w *web) Name() string { return w.name }
@@ -49,14 +51,23 @@ func or(d, def time.Duration) time.Duration {
 }
 
 func (w *web) get(ctx context.Context, u string) ([]byte, error) {
+	return w.do(ctx, http.MethodGet, u, nil, nil)
+}
+
+// do sends a request (body and header may be nil) and reads the answer within the time
+// limits.
+func (w *web) do(ctx context.Context, method, u string, body io.Reader, header http.Header) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, or(w.maxTime, webMax))
 	defer cancel()
 	var stalled atomic.Bool
 	timer := time.AfterFunc(or(w.timeout, webTimeout), func() { stalled.Store(true); cancel() })
 	defer timer.Stop()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	req, err := http.NewRequestWithContext(ctx, method, u, body)
 	if err != nil {
 		return nil, err
+	}
+	for k, v := range header {
+		req.Header[k] = v
 	}
 	req.Header.Set("User-Agent", UserAgent)
 	resp, err := w.client.Do(req)
@@ -69,17 +80,20 @@ func (w *web) get(ctx context.Context, u string) ([]byte, error) {
 	defer resp.Body.Close()
 	idle := or(w.idle, webIdle)
 	timer.Reset(idle)
-	body, err := io.ReadAll(io.LimitReader(idleReader{resp.Body, timer, idle}, 256<<20))
+	out, err := io.ReadAll(io.LimitReader(idleReader{resp.Body, timer, idle}, 256<<20))
 	if err != nil {
 		if stalled.Load() {
 			return nil, fmt.Errorf("no data for %s", idle)
 		}
 		return nil, err
 	}
+	if resp.StatusCode == http.StatusUnauthorized && w.login != "" {
+		return nil, fmt.Errorf("%s: %s: check %s", w.name, resp.Status, w.login)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("%s: %s", w.name, resp.Status)
 	}
-	return body, nil
+	return out, nil
 }
 
 // idleReader restarts the idle timer whenever data arrives.

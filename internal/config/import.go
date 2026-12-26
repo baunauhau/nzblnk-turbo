@@ -118,6 +118,15 @@ func Import(path string) (c Config, notes []string, err error) {
 			c.Sources = append(c.Sources, e.name)
 		}
 	}
+	en := &c.Easynews
+	r.str("easynews", "username", &en.Username)
+	r.str("easynews", "password", &en.Password)
+	r.bool("easynews", "subject_search_only", &en.SubjectOnly)
+	r.bool("easynews", "oldest_result", &en.Oldest)
+	if contains(c.Sources, "easynews") && (en.Username == "" || en.Password == "") {
+		c.Sources = remove(c.Sources, "easynews")
+		note("easynews has no login and was dropped from the sources")
+	}
 	d := &c.DirectSearch
 	r.str("directsearch", "host", &d.Host)
 	r.int("directsearch", "port", &d.Port)

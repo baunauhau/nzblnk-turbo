@@ -59,6 +59,15 @@ add_paused = %s
 # -100 very low, -50 low, 0 normal, 50 high, 100 very high, 900 force
 priority = %d
 
+[easynews]
+# The login of the Easynews web search; to use it, add easynews to [sources] order
+username = %s
+password = %s
+# Search the subjects only, not the keywords (finds fewer obfuscated posts)
+subject_search_only = %s
+# Several posts and no date in the link: take the oldest instead of the newest
+oldest_result = %s
+
 [categories]
 # The category for the target, chosen by the title of the link: the first pattern that
 # matches wins (a regular expression, upper and lower case alike). Without a match, the
@@ -71,7 +80,7 @@ max_missing_segments_percent = %s
 max_missing_files = %d
 
 [sources]
-# Tried in this order until a complete NZB is found: nzbindex, binsearch, directsearch,
+# Tried in this order until a complete NZB is found: nzbindex, binsearch, easynews, directsearch,
 # and further servers as directsearch.<name> (see [directsearch.<name>] below)
 order = %s
 
@@ -95,6 +104,7 @@ header_index_max_mb = %d
 		q(c.SABnzbd.BasicAuthUser), q(c.SABnzbd.BasicAuthPass), q(c.SABnzbd.BasePath), q(c.SABnzbd.Category), b(c.SABnzbd.AddPaused),
 		q(c.NZBGet.Host), c.NZBGet.Port, b(c.NZBGet.SSL), b(c.NZBGet.SkipCheck), q(c.NZBGet.Username), q(c.NZBGet.Password),
 		q(c.NZBGet.BasePath), q(c.NZBGet.Category), b(c.NZBGet.AddPaused), c.NZBGet.Priority,
+		q(c.Easynews.Username), q(c.Easynews.Password), b(c.Easynews.SubjectOnly), b(c.Easynews.Oldest),
 		c.categoriesText(),
 		strconv.FormatFloat(c.Check.MaxMissingSegmentsPercent, 'f', -1, 64), c.Check.MaxMissingFiles,
 		q(strings.Join(c.Sources, ", ")),

@@ -380,6 +380,9 @@ func Main(ctx context.Context, env Env, args []string) int {
 			a.Engines = append(a.Engines, engines.NZBIndex())
 		case s == "binsearch":
 			a.Engines = append(a.Engines, engines.Binsearch())
+		case s == "easynews":
+			e := cfg.Easynews
+			a.Engines = append(a.Engines, engines.NewEasynews(e.Username, e.Password, e.SubjectOnly, e.Oldest))
 		case config.IsServer(s):
 			d, _ := cfg.Server(s)
 			// a pool of its own: each server has its own connection limit; the servers

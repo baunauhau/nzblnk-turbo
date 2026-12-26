@@ -242,3 +242,94 @@ func TestDirectWiden(t *testing.T) {
 		t.Fatalf("the wider search read everything again: %v", msgs)
 	}
 }
+
+// TestEasynews: search with the login, one post chosen by group and date, its files sent
+// to dl-nzb as nzb-monkey-go did.
+func TestEasynews(t *testing.T) {
+	day := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	row := func(hash, set, group, name string, at time.Time) string {
+		subj := fmt.Sprintf(`Test Post [1/1] - &quot;%s.rar&quot; yEnc (1/9)`, name)
+		if set == "near" {
+			subj = fmt.Sprintf(`Test Post [%d/2] - &quot;%s.rar&quot; yEnc (1/9)`, map[string]int{"b": 1, "c": 2}[name], name)
+		}
+		return fmt.Sprintf(`{"0":%q,"6":%q,"9":%q,"10":%q,"11":".rar","19":%q,"sig":"s-%s","ts":%d}`, hash, subj, group, name, set, hash, at.Unix())
+	}
+	answer := `{"data":[` + strings.Join([]string{
+		row("h1", "newer", "alt.binaries.test", "a", day.Add(72*time.Hour)), // newest, other day
+		row("h2", "near", "alt.binaries.test", "b", day.Add(13*time.Hour)),  // the day of the link
+		row("h3", "near", "alt.binaries.test", "c", day.Add(13*time.Hour)),
+		row("h4", "elsewhere", "alt.binaries.other", "d", day.Add(12*time.Hour)), // closest, other group
+		`{"0":"","19":"","sig":""}`,
+	}, ",") + `]}`
+	var query string
+	var form map[string][]string
+	var auth []string
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		u, p, _ := r.BasicAuth()
+		auth = append(auth, u+":"+p)
+		if u != "enuser" || p != "enpass" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/2.0/search/solr-search/":
+			query = r.URL.RawQuery
+			fmt.Fprint(w, answer)
+		case "/2.0/api/dl-nzb":
+			if err := r.ParseMultipartForm(1 << 20); err != nil {
+				t.Errorf("form: %v", err)
+			}
+			form = r.MultipartForm.Value
+			fmt.Fprint(w, strings.Replace(testNZB, `date="1700000000"`, `date=""`, 1)) // Easynews leaves date empty
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer s.Close()
+	e := NewEasynews("enuser", "enpass", false, false)
+	e.base = s.URL
+	n, err := e.Search(context.Background(), Query{Header: "Test Post", Groups: []string{"alt.binaries.test"}, Date: day})
+	if err != nil || n.Files.Len() != 1 {
+		t.Fatalf("%v %v", n, err)
+	}
+	if !strings.Contains(query, "gps=Test+Post") || !strings.Contains(query, "s1=dtime") {
+		t.Fatalf("query %s", query)
+	}
+	if form["autoNZB"][0] != "1" || form["0&sig=s-h2"][0] != "h2|Yg:LnJhcg" || form["1&sig=s-h3"][0] != "h3|Yw:LnJhcg" || len(form) != 3 {
+		t.Fatalf("form %v", form)
+	}
+	// no date: the newest; with oldest_result the oldest (in the groups of the link)
+	if _, err := e.Search(context.Background(), Query{Header: "Test Post", Groups: []string{"alt.binaries.test"}}); err != nil ||
+		form["0&sig=s-h1"] == nil {
+		t.Fatalf("newest: %v %v", form, err)
+	}
+	e.Oldest = true
+	if _, err := e.Search(context.Background(), Query{Header: "Test Post", Groups: []string{"alt.binaries.test"}}); err != nil ||
+		form["0&sig=s-h2"] == nil {
+		t.Fatalf("oldest: %v %v", form, err)
+	}
+	// none in the groups of the link: closest to the date of all
+	e.Oldest, e.SubjectOnly = false, true
+	if _, err := e.Search(context.Background(), Query{Header: "Test Post", Groups: []string{"alt.binaries.none"}, Date: day}); err != nil ||
+		form["0&sig=s-h4"] == nil || !strings.Contains(query, "sbj=Test+Post") {
+		t.Fatalf("other group: %v %s %v", form, query, err)
+	}
+	// a part of a post close to the date loses against the whole post
+	answer = `{"data":[` + strings.Join([]string{
+		`{"0":"p1","6":"Big [3/40] - &quot;x.rar&quot; yEnc (1/9)","9":"alt.binaries.test","19":"part","sig":"s-p1","ts":` + fmt.Sprint(day.Add(12*time.Hour).Unix()) + `}`,
+		`{"0":"w1","6":"Big [1/2] - &quot;y.rar&quot; yEnc (1/9)","9":"alt.binaries.test","19":"whole","sig":"s-w1","ts":` + fmt.Sprint(day.Add(-40*time.Hour).Unix()) + `}`,
+		`{"0":"w2","6":"Big [2/2] - &quot;y.par2&quot; yEnc (1/9)","9":"alt.binaries.test","19":"whole","sig":"s-w2","ts":` + fmt.Sprint(day.Add(-40*time.Hour).Unix()) + `}`,
+	}, ",") + `]}`
+	if _, err := e.Search(context.Background(), Query{Header: "Big", Groups: []string{"alt.binaries.test"}, Date: day}); err != nil ||
+		form["0&sig=s-w1"] == nil || len(form) != 3 {
+		t.Fatalf("whole post: %v %v", form, err)
+	}
+	answer = `{"data":[]}`
+	if _, err := e.Search(context.Background(), Query{Header: "x"}); err != ErrNotFound {
+		t.Fatalf("empty: %v", err)
+	}
+	e.Pass = "wrong"
+	if _, err := e.Search(context.Background(), Query{Header: "x"}); err == nil || !strings.Contains(err.Error(), "check username and password in [easynews]") {
+		t.Fatalf("login: %v", err)
+	}
+}

@@ -33,7 +33,7 @@ Ergebnis: 8- bis 43-mal schneller als nzb-monkey-go, mit gefüllten Caches 29- b
 (Messungen in der [README](../README.md#how-fast)).
 
 Bewusst weggelassen: die Ziele Synology Download Station und „Programm ausführen“ (es
-gibt Ordner, SABnzbd und NZBGet), die Quellen NZBKing und Easynews, und die Auswahl
+gibt Ordner, SABnzbd und NZBGet), die Quelle NZBKing, und die Auswahl
 einer Kategorie von Hand. Wer das braucht, nimmt den
 [Fork von nzb-monkey-go](https://github.com/baunauhau/nzb-monkey-go) mit derselben
 schnellen Suche.
@@ -129,7 +129,8 @@ Programm. Konfiguration, Caches und Logs bleiben. Mehr in [INSTALL.md](INSTALL.m
    `YYYY-MM-DD`, `today`, `yesterday`, `3d`, `12h`). Ohne Eingabe sucht es die letzten
    72 Stunden.
 2. **Die Quellen der Reihe nach** (`[sources] order`). NZBIndex und Binsearch antworten
-   in unter einer Sekunde, wenn sie den Post kennen. Ist eine NZB vollständig, ist die
+   in unter einer Sekunde, wenn sie den Post kennen, Easynews (mit Zugang) in wenigen
+   Sekunden. Ist eine NZB vollständig, ist die
    Suche fertig.
 3. **Sonst die Direktsuche auf dem Server:**
    - Das Datum wird in eine Artikelnummer umgerechnet: einige Sekunden, mit Datums-Cache
@@ -226,6 +227,7 @@ die Ausgabe nicht in ein Terminal geht, und unter Windows außerhalb von Windows
 | `The server of [directsearch] allowed only 8 of the 10 configured connections` | Der Server hat Verbindungen abgelehnt. | Läuft nebenher SABnzbd, ist das normal; sonst `connections` auf die genannte Zahl setzen. |
 | `nntp: authentication failed` | Benutzername oder Passwort stimmt nicht. | `[directsearch]` prüfen. |
 | `NZBGet: 401 Unauthorized: check username and password in [nzbget]` | NZBGet hat die Anmeldung abgelehnt. | `username` und `password` unter `[nzbget]` prüfen (NZBGet, Settings, Security). |
+| `Easynews: 401 Unauthorized: check username and password in [easynews]` | Easynews hat die Anmeldung abgelehnt. | Die Anmeldung der Easynews-Websuche unter `[easynews]` eintragen. |
 | `unknown group …` / `nntp: no such group` | Auf dem Server gibt es diese Gruppe nicht: Tippfehler im Link, oder der Anbieter führt sie nicht. | – |
 | `the link names no groups` | Die Direktsuche braucht `g=` im Link. | – |
 | `the link has 2 different headers (h=)` | Der Link enthält mehrere Header; gesucht wird der erste. | Siehe [links.md](links.md). |
@@ -299,6 +301,25 @@ password = "blockgeheim"
 connections = 8
 hours = 24
 ```
+
+### Easynews als Quelle
+
+```ini
+[sources]
+order = "nzbindex, binsearch, easynews, directsearch"
+
+[easynews]
+username = "name"
+password = "geheim"
+```
+
+Easynews durchsucht seinen eigenen Index und baut die NZB selbst; dafür braucht es den
+Zugang der Easynews-Websuche (manche Usenet-Anbieter geben ihn zum Tarif dazu). Findet es
+mehrere Posts, nimmt das Programm einen aus den Gruppen des Links, vollständige vor
+unvollständigen, dann den zeitlich nächsten am Datum des Links (ohne Datum den neuesten,
+mit `oldest_result = true` den ältesten). Fehlen Easynews Dateien des Posts, sucht das
+Programm bei der nächsten Quelle weiter. `subject_search_only = true` sucht nur im
+Betreff statt in den Stichworten. Aus nzb-monkey-go übernommen: `[EASYNEWS]`.
 
 ### Kategorien
 
@@ -418,7 +439,7 @@ of [directsearch.block] allowed only 8 of the 10 configured connections“. Setz
 `[general]`. Der Pfad des Logs steht im Fenster. Mehr in [INSTALL.md](INSTALL.md#something-does-not-work).
 
 **Stehen meine Zugangsdaten im Log?** Nein. Ersetzt durch `***` werden die Benutzernamen
-und Passwörter aller Server, der API-Key und die Basic-Auth-Daten von SABnzbd, Benutzer und Passwort von NZBGet, das
+und Passwörter aller Server, der API-Key und die Basic-Auth-Daten von SABnzbd, Benutzer und Passwort von NZBGet und Easynews, das
 Entpack-Passwort des Links und ein eigener Titel des Links, auch in URL-kodierter, in
 Anführungszeichen gesetzter oder HTML-Schreibweise. Header, Gruppen, Datum und Servername
 bleiben, damit man mit dem Log einen Fehler nachvollziehen kann. Werte mit weniger als 3

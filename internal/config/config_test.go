@@ -41,7 +41,7 @@ func TestLoadErrors(t *testing.T) {
 		"[general]\ntarget = sabnzbd\n":                           "api_key is empty",
 		"[sources]\norder = nzbking\n":                            "unknown source",
 		"[sources]\norder = binsearch, binsearch\n":               "listed twice",
-		"[sources]\norder = easynews\n":                           "unknown source",
+		"[sources]\norder = easynews\n":                           "[easynews] username and password are needed",
 		"[sources]\norder = directsearch\n":                       "host and port are needed",
 		"[directsearch]\nconnections = many\n":                    "not a number",
 		"[general]\ndebug = maybe\n":                              "not true or false",
@@ -125,7 +125,7 @@ connections = 40
 		t.Fatalf("sources %v", c.Sources)
 	}
 	all := strings.Join(notes, "\n")
-	for _, want := range []string{"nzbking", "categorize", "passtoclipboard", "search engine easynews is not supported"} {
+	for _, want := range []string{"nzbking", "categorize", "passtoclipboard", "easynews has no login and was dropped"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("note %q missing:\n%s", want, all)
 		}
@@ -361,5 +361,26 @@ func TestImportCategories(t *testing.T) {
 	}
 	if c, _, _ := Import(write(t, strings.Replace(old, "auto", "off", 1))); len(c.Categories) != 0 {
 		t.Fatalf("off: %+v", c.Categories)
+	}
+}
+
+func TestImportEasynews(t *testing.T) {
+	old := "[GENERAL]\n[SEARCHENGINES]\neasynews = 1\nnzbindex = 2\n[EASYNEWS]\nusername = \"enuser\"\npassword = \"enpass\"\nsubject_search_only = true\noldest_result = true\n"
+	c, notes, err := Import(write(t, old))
+	if err != nil || c.Sources[0] != "easynews" || c.Easynews != (Easynews{"enuser", "enpass", true, true}) {
+		t.Fatalf("%+v %v %v", c.Easynews, c.Sources, err)
+	}
+	if err := c.Validate(); err != nil {
+		t.Fatalf("%v %v", err, notes)
+	}
+	if s := strings.Join(c.Secrets(), " "); !strings.Contains(s, "enuser") || !strings.Contains(s, "enpass") {
+		t.Fatalf("secrets %q", s)
+	}
+	p := filepath.Join(t.TempDir(), "c.conf")
+	if err := c.Write(p); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Load(p); err != nil || got.Easynews != c.Easynews {
+		t.Fatalf("%+v %v", got.Easynews, err)
 	}
 }
