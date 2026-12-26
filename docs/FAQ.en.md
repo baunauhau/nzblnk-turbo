@@ -28,7 +28,7 @@ server much more selectively:
 - **It checks the NZB** for completeness and takes the best of all sources, from several
   servers if you like.
 
-Result: 8 to 32 times faster than nzb-monkey-go, 29 to 57 times with filled caches
+Result: 8 to 43 times faster than nzb-monkey-go, 29 to 82 times with filled caches
 (measurements in the [README](../README.md#how-fast)).
 
 Left out on purpose: the targets NZBGet, Synology Download Station and "execute a
@@ -126,6 +126,29 @@ and logs stay. More in [INSTALL.md](INSTALL.md#uninstall).
 before and after the date of the link (72 each by default). As it reads outward from the
 date, a post near its date is found fast even in a large window. A larger window only
 costs time when the post is missing or the date in the link is wrong.
+
+**Why does a search sometimes take much longer, although the date is right?** Mostly
+because the coarse sampling missed the post. In a large window the program first reads a
+few lines at points spread over the whole window ("battleship"). The points lie about
+5 minutes of the group's traffic apart, so a post that took longer than that to upload is
+hit in the first round, wherever it lies.
+
+- **When sampling misses:** a post uploaded faster than that (several GB in a minute or
+  two) is narrower than the gap between the points and can fall through. Very small posts
+  (a few files) are almost never hit by samples. A finer grid follows, and all the while
+  the program reads outward from the date: the post is found and complete in the end,
+  only later.
+- **What makes it worse:** a link with the day only, without a time (reading starts in
+  the middle of the day, a post in the evening lies hours away, in a busy group millions
+  of articles), a busy group, and few connections.
+- **When everything is read:** only when the post is not in the window at all, or not
+  complete (wrong date, parts removed). Then the program reads the whole window and
+  offers to double it.
+
+Example: a post of 8,790 parts uploaded in 89 seconds, link with the day only, posted in
+the evening, 27.7 million articles in the window. The coarse grid missed it, the finer
+grid hit it after 74 seconds, the search took 91 s with 25 connections. Searched again it
+took 5 s: the header index then knows where the post lies.
 
 **What does the live board show?** In a terminal the program shows what is running at
 the top and the messages below, as before. At the end the last picture and all messages

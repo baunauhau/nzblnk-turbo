@@ -29,7 +29,7 @@ aber viel gezielter:
 - **Es prüft die NZB** auf Vollständigkeit und nimmt die beste aller Quellen, auf Wunsch
   von mehreren Servern.
 
-Ergebnis: 8- bis 32-mal schneller als nzb-monkey-go, mit gefüllten Caches 29- bis 57-mal
+Ergebnis: 8- bis 43-mal schneller als nzb-monkey-go, mit gefüllten Caches 29- bis 82-mal
 (Messungen in der [README](../README.md#how-fast)).
 
 Bewusst weggelassen: die Ziele NZBGet, Synology Download Station und „Programm
@@ -131,6 +131,30 @@ Programm. Konfiguration, Caches und Logs bleiben. Mehr in [INSTALL.md](INSTALL.m
 des Links liest die Direktsuche (Standard je 72). Weil sie vom Datum nach außen liest,
 ist ein Post nahe am Datum auch in einem großen Fenster schnell gefunden. Ein größeres
 Fenster kostet nur dann Zeit, wenn der Post fehlt oder das Datum im Link falsch ist.
+
+**Warum dauert eine Suche manchmal viel länger, obwohl das Datum stimmt?** Meist, weil
+die grobe Stichprobe den Post verfehlt hat. In einem großen Fenster liest das Programm
+zuerst ein paar Zeilen an Punkten, die über das ganze Fenster verteilt sind
+(„Schiffe versenken“). Die Punkte liegen etwa 5 Minuten Datenverkehr der Gruppe
+auseinander: Ein Post, dessen Upload länger gedauert hat, wird in der ersten Runde
+getroffen, egal wo er liegt.
+
+- **Wann die Stichprobe danebengeht:** Ein schneller hochgeladener Post (mehrere GB in
+  ein, zwei Minuten) ist schmaler als der Abstand der Punkte und kann durchrutschen. Sehr
+  kleine Posts (wenige Dateien) treffen Stichproben fast nie. Dann folgt ein feineres
+  Raster, und die ganze Zeit liest das Programm vom Datum aus nach außen: Der Post wird
+  gefunden und ist am Ende vollständig, nur später.
+- **Was es verschlimmert:** ein Link nur mit Tag, ohne Uhrzeit (gelesen wird ab der
+  Tagesmitte, ein Post am Abend liegt Stunden entfernt, in einer vollen Gruppe Millionen
+  Artikel), eine volle Gruppe und wenige Verbindungen.
+- **Wann alles gelesen wird:** nur, wenn der Post gar nicht im Fenster liegt oder nicht
+  vollständig ist (falsches Datum, Teile gelöscht). Dann liest das Programm das ganze
+  Fenster und bietet an, es zu verdoppeln.
+
+Beispiel: ein Post mit 8.790 Teilen, in 89 Sekunden hochgeladen, Link nur mit Tag,
+abends gepostet, 27,7 Millionen Artikel im Fenster. Das grobe Raster hat ihn verfehlt,
+das feinere nach 74 Sekunden getroffen, die Suche dauerte mit 25 Verbindungen 91 s. Ein
+zweites Mal gesucht: 5 s, denn dann weiß der Header-Index, wo der Post liegt.
 
 **Wie lange bleibt das Fenster offen?** Nach Erfolg `success_wait` Sekunden (Standard 3),
 nach einem Fehler `error_wait` (Standard 10), beides unter `[general]`.
