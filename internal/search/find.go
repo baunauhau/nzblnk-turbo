@@ -15,9 +15,14 @@ package search
 //  4. With StopWhenComplete, the first complete post ends the search.
 
 import (
+	"bytes"
+	"compress/zlib"
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"fmt"
 	"math"
+	"os"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -281,6 +286,13 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 				s.ProbeHit, s.ProbeHitAfter.Round(time.Millisecond), s.Stopped,
 				r.Hits, r.Overviews.Lines, r.OverviewRanges, r.OverviewTime.Round(time.Millisecond), r.Overviews.ChunksFailed,
 				plan.Center, r.HitLow, r.HitHigh, r.ReadToFirst, r.FirstAfter.Round(time.Millisecond), r.ReadToComplete, r.CompleteAfter.Round(time.Millisecond)))
+		}
+		if req.Detail != nil {
+			s := gr.Result.Subjects
+			req.Detail(fmt.Sprintf("%s: request times: chunks %s; probes %s", plan.Group, quantiles(s.ChunkTimes), quantiles(s.ProbeTimes)))
+			if os.Getenv("NZBLNK_BENCH_HITS") != "" && len(gr.Result.Matched) > 0 {
+				req.Detail(fmt.Sprintf("%s: hit positions %s", plan.Group, packPositions(gr.Result.Matched)))
+			}
 		}
 		if flush != nil {
 			if err := flush(); err != nil {
@@ -589,6 +601,38 @@ func planGroup(ctx context.Context, p *pool.Pool, req FindRequest, group string,
 		pl.Rate = float64(pl.Size()) / d
 	}
 	return pl
+}
+
+// quantiles: n, p10, p50, p90, p99 and max of request times, for the debug log.
+func quantiles(ds []time.Duration) string {
+	if len(ds) == 0 {
+		return "none"
+	}
+	x := append([]time.Duration(nil), ds...)
+	sort.Slice(x, func(i, j int) bool { return x[i] < x[j] })
+	q := func(f float64) time.Duration { return x[min(len(x)-1, int(f*float64(len(x))))].Round(time.Millisecond) }
+	return fmt.Sprintf("n %d p10 %s p50 %s p90 %s p99 %s max %s", len(x), q(0.1), q(0.5), q(0.9), q(0.99), x[len(x)-1].Round(time.Millisecond))
+}
+
+// packPositions: the article numbers of the hits, sorted, as varint gaps, zlib, base64 (a
+// benchmark replays a case with them; NZBLNK_BENCH_HITS turns the log line on).
+func packPositions(hits map[int]string) string {
+	ns := make([]int, 0, len(hits))
+	for n := range hits {
+		ns = append(ns, n)
+	}
+	sort.Ints(ns)
+	var raw []byte
+	prev := 0
+	for _, n := range ns {
+		raw = binary.AppendUvarint(raw, uint64(n-prev))
+		prev = n
+	}
+	var b bytes.Buffer
+	z := zlib.NewWriter(&b)
+	z.Write(raw)
+	z.Close()
+	return base64.StdEncoding.EncodeToString(b.Bytes())
 }
 
 // interpolate places the date of b between its two probes by their dates (the lookup stops

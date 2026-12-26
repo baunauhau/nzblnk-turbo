@@ -108,6 +108,9 @@ type ScanStats struct {
 	Probes                           int  // probe requests sent
 	ProbeHit                         int  // article of the first probe hit (0 = none)
 	ProbeHitAfter                    time.Duration
+	// how long each request took: complete chunk reads (a whole copy) and probes; for the
+	// debug log and a model of the server
+	ChunkTimes, ProbeTimes []time.Duration
 }
 
 // ErrScanFailed: more than half of the chunks were given up.
@@ -348,17 +351,21 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 			}
 		}
 		hit := 0
-		_ = fetch(pctx, p, min(p+w-1, opts.Last), func(n int, v []byte) {
+		sent := time.Now()
+		err := fetch(pctx, p, min(p+w-1, opts.Last), func(n int, v []byte) {
 			if hit == 0 && opts.Probe(v) {
 				hit = n
 				cancel()
 			}
 		})
-		if opts.OnProbe != nil {
-			mu.Lock()
-			opts.OnProbe(p, min(p+w-1, opts.Last), hit)
-			mu.Unlock()
+		mu.Lock()
+		if err == nil && hit == 0 {
+			st.ProbeTimes = append(st.ProbeTimes, time.Since(sent))
 		}
+		if opts.OnProbe != nil {
+			opts.OnProbe(p, min(p+w-1, opts.Last), hit)
+		}
+		mu.Unlock()
 		if hit == 0 {
 			return
 		}
@@ -410,6 +417,7 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 			st.Copies++
 			mu.Unlock()
 
+			sent := time.Now()
 			err := fetch(cctx, from, c.last, func(n int, v []byte) {
 				mu.Lock()
 				defer mu.Unlock()
@@ -446,6 +454,9 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 			switch {
 			case c.done || stopped:
 			case err == nil:
+				if from == c.first {
+					st.ChunkTimes = append(st.ChunkTimes, time.Since(sent))
+				}
 				finished[c] = append(finished[c], [2]int{from, c.last})
 				if c.covered(finished[c]) >= c.last {
 					finish(c)

@@ -1,8 +1,13 @@
 package search
 
 import (
+	"bytes"
+	"compress/zlib"
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"fmt"
+	"io"
 	"strings"
 	"sync"
 	"testing"
@@ -381,5 +386,32 @@ func TestInterpolate(t *testing.T) {
 		if got := interpolate(x); got != 1000 {
 			t.Fatal(x, got)
 		}
+	}
+}
+
+func TestPackPositions(t *testing.T) {
+	hits := map[int]string{16_000_000_123: "a", 16_000_000_007: "b", 16_000_090_000: "c"}
+	b, err := base64.StdEncoding.DecodeString(packPositions(hits))
+	if err != nil {
+		t.Fatal(err)
+	}
+	z, err := zlib.NewReader(bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(z)
+	var got []int
+	prev := 0
+	for len(raw) > 0 {
+		d, k := binary.Uvarint(raw)
+		raw = raw[k:]
+		prev += int(d)
+		got = append(got, prev)
+	}
+	if fmt.Sprint(got) != "[16000000007 16000000123 16000090000]" {
+		t.Fatal(got)
+	}
+	if q := quantiles([]time.Duration{3 * time.Second, time.Second, 2 * time.Second}); !strings.HasPrefix(q, "n 3 p10 1s p50 2s") {
+		t.Fatal(q)
 	}
 }
