@@ -4,6 +4,11 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Build this release again and attach the files to it (e.g. v1.1.2); empty = a test build"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -15,12 +20,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
       - run: go vet ./... && go test -race ./...
       - name: Archives
-        run: scripts/release.sh "${{ github.event_name == 'release' && github.ref_name || '' }}"
+        run: scripts/release.sh "${{ github.event_name == 'release' && github.ref_name || inputs.tag || '' }}"
       - uses: actions/upload-artifact@v4
         with:
           name: dist
@@ -28,9 +34,13 @@ jobs:
 
   macos-app:
     needs: build
-    runs-on: macos-latest
+    # the arm64 runners were not handed out for hours (1.1.2): the Intel ones build the
+    # same universal app (lipo, osacompile and codesign do not care)
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/download-artifact@v4
         with:
           name: dist
@@ -65,7 +75,7 @@ jobs:
           name: release
           path: out/
       - name: Attach to the release
-        if: github.event_name == 'release'
+        if: github.event_name == 'release' || inputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.ref_name }}" out/* --repo "${{ github.repository }}"
+        run: gh release upload "${{ github.event_name == 'release' && github.ref_name || inputs.tag }}" out/* --clobber --repo "${{ github.repository }}"
