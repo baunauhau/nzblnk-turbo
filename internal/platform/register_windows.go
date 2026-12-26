@@ -195,13 +195,16 @@ func menuEntries(m string, d Dirs, exe string) []shortcut {
 		notepad = filepath.Join(r, "System32", "notepad.exe")
 	}
 	return []shortcut{
-		{filepath.Join(m, "nzblnk-turbo settings.lnk"), notepad, `"` + filepath.Join(d.Config, "nzblnk-turbo.conf") + `"`,
+		{filepath.Join(m, "nzblnk-turbo config.lnk"), notepad, `"` + filepath.Join(d.Config, "nzblnk-turbo.conf") + `"`,
 			d.Config, "", "The configuration of nzblnk-turbo"},
 		{filepath.Join(m, "nzblnk-turbo logs.lnk"), d.Logs, "", "", "", "The debug logs of nzblnk-turbo"},
-		{filepath.Join(m, "Uninstall nzblnk-turbo.lnk"), exe, "--uninstall", filepath.Dir(exe), exe + ",0",
+		{filepath.Join(m, "nzblnk-turbo uninstall.lnk"), exe, "--uninstall", filepath.Dir(exe), exe + ",0",
 			"Stop handling nzblnk links and remove these entries; the folder stays"},
 	}
 }
+
+// oldShortcuts: the names of 1.3 and 1.4, removed when the entries are written again.
+var oldShortcuts = []string{"nzblnk-turbo settings.lnk", "Uninstall nzblnk-turbo.lnk"}
 
 // shortcutScript writes the shortcuts given as JSON in NZBLNK_SHORTCUTS.
 const shortcutScript = `$ErrorActionPreference = 'Stop'
@@ -216,7 +219,7 @@ foreach ($x in @($env:NZBLNK_SHORTCUTS | ConvertFrom-Json)) {
   $s.Save()
 }`
 
-// AddEntries puts the program into the Start menu (settings, logs, uninstall) and into
+// AddEntries puts the program into the Start menu (config, logs, uninstall) and into
 // the installed apps of Windows (current user, no administrator rights), for exe where it
 // is now; a second call updates them (new place, new version).
 func AddEntries(d Dirs, exe, version string) (string, error) {
@@ -224,6 +227,11 @@ func AddEntries(d Dirs, exe, version string) (string, error) {
 	m, err := menuDir()
 	if err == nil {
 		err = os.MkdirAll(m, 0o755)
+	}
+	if err == nil {
+		for _, f := range oldShortcuts {
+			os.Remove(filepath.Join(m, f))
+		}
 	}
 	if err == nil {
 		var js []byte
@@ -254,7 +262,7 @@ func AddEntries(d Dirs, exe, version string) (string, error) {
 	if len(errs) > 0 {
 		return "", errors.New(strings.Join(errs, "; "))
 	}
-	return `Start menu: nzblnk-turbo (settings, logs, uninstall); listed under Installed apps`, nil
+	return `Start menu: nzblnk-turbo config, nzblnk-turbo logs, nzblnk-turbo uninstall; listed under Installed apps`, nil
 }
 
 func addUninstallEntry(exe, version string) error {
@@ -309,6 +317,9 @@ func RemoveEntries() error {
 			if err := os.Remove(s.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
 				errs = append(errs, err.Error())
 			}
+		}
+		for _, f := range oldShortcuts {
+			os.Remove(filepath.Join(m, f))
 		}
 		os.Remove(m) // only if empty
 	}

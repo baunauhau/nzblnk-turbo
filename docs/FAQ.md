@@ -72,11 +72,12 @@ Windows in `nzblnk-turbo.conf` neben dem Programm. Ein Texteditor genügt; Ände
 gelten ab dem nächsten Link.
 
 **Wie öffne ich Konfiguration und Logs?** Ohne die Ordner zu suchen:
-- **Linux:** im Anwendungsmenü „nzblnk-turbo settings“ und „nzblnk-turbo logs“ (legt
-  `--install` an; „Uninstall nzblnk-turbo“ steht auch dort).
+- **Linux:** im Anwendungsmenü „nzblnk-turbo config“ und „nzblnk-turbo logs“ (legt
+  `--install` an; „nzblnk-turbo uninstall“ steht auch dort).
 - **macOS:** die App in „Programme“ öffnen (Doppelklick): ein kleines Menü bietet
-  „Open settings“, „Open log folder“, „Set up again“ und „Uninstall“.
-- **Windows:** im Startmenü, Ordner „nzblnk-turbo“.
+  „Open config“, „Open logs“, „Set up again“ und „Uninstall“.
+- **Windows:** im Startmenü, Ordner „nzblnk-turbo“: „nzblnk-turbo config“, „nzblnk-turbo
+  logs“, „nzblnk-turbo uninstall“.
 - **Überall:** `nzblnk-turbo --open-config` (schreibt vorher eine Konfiguration, wenn es
   keine gibt), `--open-logs`, und `--paths` zeigt, wo Programm, Konfiguration, Caches und
   Logs liegen und was nzblnk-Links öffnet.
@@ -115,7 +116,7 @@ deinem Ordner gegen die alte tauschen und doppelklicken; woanders entpackt über
 die Konfiguration, beginnt aber mit leeren Caches.
 
 **Wie werde ich nzblnk-turbo wieder los?** `nzblnk-turbo --uninstall` (unter Windows:
-„Uninstall nzblnk-turbo“ im Startmenü oder unter „Installierte Apps“) stellt den
+„nzblnk-turbo uninstall“ im Startmenü oder unter „Installierte Apps“) stellt den
 früheren Handler wieder her (oder entfernt den eigenen Eintrag, wenn es keinen gab) und
 löscht das Programm. Unter Windows entfernt es stattdessen die Einträge im Startmenü und
 unter „Installierte Apps“; den Ordner löschst du selbst. `--unregister` macht dasselbe für den Handler, behält aber das

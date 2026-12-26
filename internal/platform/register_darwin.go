@@ -39,13 +39,41 @@ func Register(d Dirs, exe string, args ...string) (string, error) {
 		return "", fmt.Errorf("lsregister: %v: %s", err, out)
 	}
 	_ = savePrevious(d, bundle)
+	others := forgetGoneCopies(bundle)
 	// macOS keeps every copy it has seen (Trash, disk images, an older download) and may
 	// pick another one: then links would not open this app
 	if h := waitHandler(func(h string) bool { return h == bundle }); h != "" && h != bundle {
 		return "", fmt.Errorf("macOS opens nzblnk links with %s, not with %s. Delete that copy (and empty the Trash, "+
 			"eject a mounted nzblnk-turbo disk image), then run the install again", h, bundle)
 	}
+	if len(others) > 0 {
+		return fmt.Sprintf("%s (macOS also knows the copies %s: delete them if you do not need them, so they do "+
+			"not show among your apps)", bundle, strings.Join(others, ", ")), nil
+	}
 	return bundle, nil
+}
+
+// forgetGoneCopies: macOS remembers every nzblnk-turbo.app it has seen (an ejected disk
+// image, a deleted download) and lists them among the apps. Those that no longer exist
+// are forgotten; the others, apart from bundle, are returned.
+func forgetGoneCopies(bundle string) (others []string) {
+	out, err := exec.Command(lsregister, "-dump").Output()
+	if err != nil {
+		return nil
+	}
+	for _, p := range AppCopies(string(out)) {
+		if p == bundle {
+			continue
+		}
+		if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
+			exec.Command(lsregister, "-u", p).Run()
+			continue
+		}
+		if !strings.Contains(p, "/.Trash/") {
+			others = append(others, p)
+		}
+	}
+	return others
 }
 
 // handler asks macOS which app opens nzblnk links now ("" if none or unknown; replaced in
@@ -118,7 +146,7 @@ func ProgramDirs(exe string) (Dirs, error) { return UserDirs() }
 // Earlier: nothing to take over from an earlier version (only Windows moved its files).
 func Earlier(d Dirs, exe string) (configs []string, copy string) { return nil, "" }
 
-// AddEntries: none on macOS, the app itself offers settings and logs when opened.
+// AddEntries: none on macOS, the app itself offers config and logs when opened.
 func AddEntries(d Dirs, exe, version string) (string, error) { return "", nil }
 
 // RemoveEntries: see AddEntries.

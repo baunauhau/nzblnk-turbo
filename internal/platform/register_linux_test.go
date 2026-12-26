@@ -124,7 +124,7 @@ func TestMenuEntriesLinux(t *testing.T) {
 		t.Fatal(err)
 	}
 	apps := filepath.Join(data, "applications")
-	b, _ := os.ReadFile(filepath.Join(apps, "nzblnk-turbo-settings.desktop"))
+	b, _ := os.ReadFile(filepath.Join(apps, "nzblnk-turbo-config.desktop"))
 	if !strings.Contains(string(b), `Exec="/home/a/.local/bin/nzblnk-turbo" --open-config`) || !strings.Contains(string(b), "Terminal=false") {
 		t.Fatalf("%s", b)
 	}
@@ -139,5 +139,20 @@ func TestMenuEntriesLinux(t *testing.T) {
 	left, _ := filepath.Glob(filepath.Join(apps, "*"))
 	if len(left) != 1 || filepath.Base(left[0]) != desktopName {
 		t.Fatalf("left: %v", left) // the link handler is Remove's business
+	}
+}
+
+func TestAppCopies(t *testing.T) {
+	dump := `bundle id:                  1234
+path:                       /Applications/nzblnk-turbo.app (0x3350)
+name:                       nzblnk-turbo
+path:                       /Volumes/nzblnk-turbo/nzblnk-turbo.app (0x31e0)
+path:                       /Applications/Other.app (0x1)
+path:                       /Applications/nzblnk-turbo.app (0x3350)
+path:                       /Users/a/My Apps/nzblnk-turbo.app
+`
+	got := AppCopies(dump)
+	if strings.Join(got, "|") != "/Applications/nzblnk-turbo.app|/Volumes/nzblnk-turbo/nzblnk-turbo.app|/Users/a/My Apps/nzblnk-turbo.app" {
+		t.Fatalf("%q", got)
 	}
 }

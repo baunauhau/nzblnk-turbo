@@ -69,11 +69,12 @@ double-click `nzblnk-turbo.exe` there once.
 apply from the next link on.
 
 **How do I open the configuration and the logs?** Without looking for the folders:
-- **Linux:** application menu, "nzblnk-turbo settings" and "nzblnk-turbo logs" (made by
-  `--install`; "Uninstall nzblnk-turbo" is there too).
+- **Linux:** application menu, "nzblnk-turbo config" and "nzblnk-turbo logs" (made by
+  `--install`; "nzblnk-turbo uninstall" is there too).
 - **macOS:** open the app in Applications (double-click): a small menu offers "Open
-  settings", "Open log folder", "Set up again" and "Uninstall".
-- **Windows:** Start menu, folder "nzblnk-turbo".
+  config", "Open logs", "Set up again" and "Uninstall".
+- **Windows:** Start menu, folder "nzblnk-turbo": "nzblnk-turbo config", "nzblnk-turbo
+  logs", "nzblnk-turbo uninstall".
 - **Everywhere:** `nzblnk-turbo --open-config` (writes a configuration first if there is
   none), `--open-logs`, and `--paths` to show where the program, configuration, caches
   and logs are and what opens nzblnk links.
@@ -112,7 +113,7 @@ place of the old one and double-click it; unzipped elsewhere, it takes over the
 configuration, but starts with empty caches.
 
 **How do I get rid of nzblnk-turbo?** `nzblnk-turbo --uninstall` (on Windows:
-"Uninstall nzblnk-turbo" in the Start menu or under Installed apps) restores the earlier
+"nzblnk-turbo uninstall" in the Start menu or under Installed apps) restores the earlier
 handler (or removes its own entry if there was none) and deletes the program. On Windows
 it removes the Start menu and Installed apps entries instead; the folder stays for you
 to delete.

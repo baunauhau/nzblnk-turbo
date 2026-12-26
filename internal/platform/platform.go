@@ -108,5 +108,27 @@ func PortableDirs(exe string) Dirs {
 	return Dirs{Config: dir, Cache: filepath.Join(dir, "cache"), Logs: filepath.Join(dir, "logs")}
 }
 
+// AppCopies returns the paths of nzblnk-turbo apps in an lsregister -dump (each once, in
+// order).
+func AppCopies(dump string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, line := range strings.Split(dump, "\n") {
+		rest, ok := strings.CutPrefix(strings.TrimSpace(line), "path:")
+		if !ok {
+			continue
+		}
+		p := strings.TrimSpace(rest)
+		if i := strings.LastIndex(p, " (0x"); i > 0 && strings.HasSuffix(p, ")") {
+			p = p[:i]
+		}
+		if filepath.Base(p) == "nzblnk-turbo.app" && !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // ShortVersion is a version as Windows lists it ("v1.2.0" -> "1.2.0").
 func ShortVersion(v string) string { return strings.TrimPrefix(v, "v") }

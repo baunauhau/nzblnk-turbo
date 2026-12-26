@@ -22,8 +22,8 @@ cd nzblnk-turbo_<version>_linux-amd64
 
 The program is copied to `~/.local/bin/nzblnk-turbo` and registered as the handler of
 `nzblnk:` links (desktop entry `nzblnk-turbo.desktop`, opened in a terminal window).
-The application menu gets "nzblnk-turbo settings", "nzblnk-turbo logs" and "Uninstall
-nzblnk-turbo". Use the `arm64` archive on a Raspberry Pi or another ARM machine.
+The application menu gets "nzblnk-turbo config", "nzblnk-turbo logs" and "nzblnk-turbo
+uninstall". Use the `arm64` archive on a Raspberry Pi or another ARM machine.
 
 ## Windows
 
@@ -35,7 +35,7 @@ nzblnk-turbo". Use the `arm64` archive on a Raspberry Pi or another ARM machine.
 As with nzb-monkey-go, the program stays where you put it, and everything it writes stays
 in that folder: the configuration `nzblnk-turbo.conf` next to the program, the caches in
 `cache`, the debug logs in `logs`. The double click registers it for `nzblnk:` links and
-adds a Start menu folder "nzblnk-turbo" (settings, logs, uninstall) and an entry under
+adds a Start menu folder "nzblnk-turbo" (nzblnk-turbo config, logs, uninstall) and an entry under
 Installed apps, all for the current user only (no administrator rights needed). Moved
 the folder? Double-click `nzblnk-turbo.exe` in its new place once more. Windows may warn
 about an unknown publisher, because the program is not signed: choose "More info", then
@@ -66,7 +66,7 @@ taken over, the old copy of the program is removed. The old caches in
    the search in a Terminal window. If you refused, allow it later in System Settings,
    Privacy & Security, Automation. A Terminal window then runs the install.
 
-Opened again later, the app shows a small menu: open the settings, open the log folder,
+Opened again later, the app shows a small menu: open the configuration, open the logs,
 set it up again (make it the handler of nzblnk links) or uninstall.
 
 Links then open a Terminal window with the search. macOS has no single earlier handler
@@ -101,7 +101,7 @@ The last 10 logs are kept.
 nzblnk-turbo --uninstall
 ```
 
-On Windows: "Uninstall nzblnk-turbo" in the Start menu, or nzblnk-turbo under Installed
+On Windows: "nzblnk-turbo uninstall" in the Start menu, or nzblnk-turbo under Installed
 apps.
 
 The earlier nzblnk handler comes back (on Windows with its icon), and the program is

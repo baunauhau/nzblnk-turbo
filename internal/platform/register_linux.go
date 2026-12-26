@@ -151,15 +151,19 @@ type menuEntry struct {
 }
 
 var menuEntries = []menuEntry{
-	{"nzblnk-turbo-settings.desktop", "nzblnk-turbo settings", "Open the configuration of nzblnk-turbo", "--open-config",
+	{"nzblnk-turbo-config.desktop", "nzblnk-turbo config", "Open the configuration of nzblnk-turbo", "--open-config",
 		"preferences-system", false},
 	{"nzblnk-turbo-logs.desktop", "nzblnk-turbo logs", "Open the folder with the debug logs of nzblnk-turbo", "--open-logs",
 		"folder", false},
-	{"nzblnk-turbo-uninstall.desktop", "Uninstall nzblnk-turbo", "Stop handling nzblnk links and remove nzblnk-turbo",
+	{"nzblnk-turbo-uninstall.desktop", "nzblnk-turbo uninstall", "Stop handling nzblnk links and remove nzblnk-turbo",
 		"--uninstall", "edit-delete", true},
 }
 
-// AddEntries puts settings, logs and uninstall into the application menu (desktop entries
+// oldMenuFiles: entries of test builds under other names, removed by AddEntries and
+// RemoveEntries.
+var oldMenuFiles = []string{"nzblnk-turbo-settings.desktop"}
+
+// AddEntries puts config, logs and uninstall into the application menu (desktop entries
 // of the current user); a second call updates them.
 func AddEntries(d Dirs, exe, version string) (string, error) {
 	apps, err := applications()
@@ -168,6 +172,9 @@ func AddEntries(d Dirs, exe, version string) (string, error) {
 	}
 	if err := os.MkdirAll(apps, 0o755); err != nil {
 		return "", err
+	}
+	for _, f := range oldMenuFiles {
+		os.Remove(filepath.Join(apps, f))
 	}
 	for _, m := range menuEntries {
 		entry := fmt.Sprintf(`[Desktop Entry]
@@ -184,7 +191,7 @@ Categories=Network;Utility;
 		}
 	}
 	updateDB(apps)
-	return "Application menu: nzblnk-turbo settings, nzblnk-turbo logs, Uninstall nzblnk-turbo", nil
+	return "Application menu: nzblnk-turbo config, nzblnk-turbo logs, nzblnk-turbo uninstall", nil
 }
 
 // RemoveEntries takes the entries of AddEntries out of the application menu.
@@ -194,6 +201,9 @@ func RemoveEntries() error {
 		return err
 	}
 	var errs []string
+	for _, f := range oldMenuFiles {
+		os.Remove(filepath.Join(apps, f))
+	}
 	for _, m := range menuEntries {
 		if err := os.Remove(filepath.Join(apps, m.file)); err != nil && !os.IsNotExist(err) {
 			errs = append(errs, err.Error())

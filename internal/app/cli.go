@@ -646,7 +646,7 @@ func (env Env) install(cfgPath string, debug bool) int {
 	if env.Portable {
 		u.Info("All files of nzblnk-turbo stay in %s. Moved the folder? Start nzblnk-turbo.exe there once more.",
 			filepath.Dir(exe))
-		u.Info(`Undo: "Uninstall nzblnk-turbo" in the Start menu, or nzblnk-turbo under Installed apps`)
+		u.Info(`Undo: "nzblnk-turbo uninstall" in the Start menu, or nzblnk-turbo under Installed apps`)
 		return 0
 	}
 	u.Info("Undo with: %s --uninstall", exe)
