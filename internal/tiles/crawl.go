@@ -4,16 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"html"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/baunauhau/nzblnk-turbo/internal/index"
 	"github.com/baunauhau/nzblnk-turbo/internal/match"
 	"github.com/baunauhau/nzblnk-turbo/internal/nntp"
-	"github.com/baunauhau/nzblnk-turbo/internal/nzb"
 	"github.com/baunauhau/nzblnk-turbo/internal/pool"
 	"github.com/baunauhau/nzblnk-turbo/internal/search"
 )
@@ -71,6 +68,9 @@ type Crawler struct {
 	// MaxConns: the most connections a job may use (the plan's limit for this program)
 	MaxConns int
 	Now      func() time.Time
+	// Hedge: when a part is given a second copy and when a copy that gets no lines is
+	// given up (zero: defaults)
+	Hedge Hedge
 
 	mu      sync.Mutex
 	jobs    []*Job
@@ -390,38 +390,7 @@ func (c *Crawler) crawl(ctx context.Context, pl *pool.Pool, dc search.DateCache,
 	}
 	p.total.Store(total)
 	names := newNames(p)
-	per := 1
-	work := make(chan []nntp.Range)
-	go func() {
-		defer close(work)
-		for i := 0; i < len(ranges); i += per {
-			select {
-			case work <- ranges[i:min(i+per, len(ranges))]:
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
-	var wg sync.WaitGroup
-	errs := make(chan error, conns)
-	for w := 0; w < conns; w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for batch := range work {
-				if err := readBatch(ctx, pl, j.Group, batch, names); err != nil {
-					errs <- err
-					return
-				}
-			}
-		}()
-	}
-	wg.Wait()
-	close(errs)
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	for err := range errs {
+	if err := readChunks(ctx, pl, j.Group, ranges, conns, names, p, c.hedge()); err != nil {
 		return "", err
 	}
 	recs := names.records(start, end)
@@ -432,48 +401,6 @@ func (c *Crawler) crawl(ctx context.Context, pl *pool.Pool, dc search.DateCache,
 	p.names.Store(int64(len(recs)))
 	what := dayList(mask)
 	return fmt.Sprintf("%s: %d names from %s articles", what, len(recs), short(int(p.read.Load()))), nil
-}
-
-// readBatch reads the overview of some ranges on one connection; a broken connection is
-// retried once on another.
-func readBatch(ctx context.Context, pl *pool.Pool, group string, batch []nntp.Range, names *names) error {
-	var err error
-	for try := 0; try < 3; try++ {
-		var conn *nntp.Conn
-		conn, err = pl.Get(ctx, group)
-		if err != nil {
-			return err
-		}
-		done, last := 0, 0
-		err = conn.OverviewPipelined(ctx, batch, func(i, num int, line []byte) error {
-			done, last = i, num
-			o, err := nzb.ParseOverview(string(line))
-			if err == nil {
-				names.add(html.UnescapeString(strings.ToValidUTF8(o.Subject, "")), o.Date)
-			}
-			return nil
-		})
-		if err == nil {
-			pl.Put(conn)
-			return nil
-		}
-		pl.Discard(conn)
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		// go on after the last article read
-		batch = append([]nntp.Range(nil), batch[done:]...)
-		if last >= batch[0].First {
-			batch[0].First = last + 1
-		}
-		if batch[0].First > batch[0].Last {
-			batch = batch[1:]
-		}
-		if len(batch) == 0 {
-			return nil
-		}
-	}
-	return err
 }
 
 // names collects the names of a read: only names seen at least twice are kept (single
@@ -495,11 +422,9 @@ func newNames(p *progress) *names {
 	return &names{p: p, seen: map[uint64]nameSeen{}, kept: map[uint64]time.Time{}, window: 2_000_000}
 }
 
-func (x *names) add(subject string, date time.Time) {
-	hs := index.SubjectHashes(subject)
+func (x *names) add(hs []uint64, date time.Time) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	x.p.read.Add(1)
 	for _, h := range hs {
 		if t, ok := x.kept[h]; ok {
 			if !date.IsZero() && date.Before(t) {

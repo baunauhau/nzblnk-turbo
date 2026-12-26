@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,7 +16,7 @@ import (
 
 // crawlServer: 100,000 articles 20 s apart from 1 August 2016, a post of 150 articles in
 // the middle, every other article a subject of its own.
-func crawlServer(t *testing.T) (*Crawler, *Store) {
+func crawlServer(t *testing.T, faults ...testkit.Faults) (*Crawler, *Store) {
 	base := time.Date(2016, 8, 1, 0, 0, 0, 0, time.UTC)
 	g := testkit.Group{Name: "alt.binaries.test", First: 1, Last: 100_000, Article: func(n int) testkit.Article {
 		a := testkit.DefaultArticle(n)
@@ -26,7 +27,11 @@ func crawlServer(t *testing.T) (*Crawler, *Store) {
 		}
 		return a
 	}}
-	s := testkit.Start(t, testkit.Options{Groups: []testkit.Group{g}, MaxConns: 6})
+	o := testkit.Options{Groups: []testkit.Group{g}, MaxConns: 8}
+	if len(faults) > 0 {
+		o.Faults = faults[0]
+	}
+	s := testkit.Start(t, o)
 	cache := t.TempDir()
 	st := NewStore(filepath.Join(cache, "tiles"))
 	cr := NewCrawler(st, nntp.Config{Addr: s.Addr(), Compress: true, DialTimeout: 5 * time.Second}, "test", 4,
@@ -143,5 +148,47 @@ func TestCrawlYearMapCancel(t *testing.T) {
 	cr.Cancel(0)
 	if j := waitJobs(t, cr); j[len(j)-1].State != StateCancelled && j[len(j)-1].State != StateDone {
 		t.Fatalf("%+v", j[len(j)-1])
+	}
+}
+
+// A part that hangs is read again, a slow part gets a second copy: the month is read
+// completely once and in about the time of the fast parts.
+func TestCrawlSlowParts(t *testing.T) {
+	var mu sync.Mutex
+	asked := map[int]int{} // XOVER of a part: times asked
+	count := func(first int) int {
+		mu.Lock()
+		defer mu.Unlock()
+		asked[first]++
+		return asked[first]
+	}
+	const hang, slow = 40_001, 60_001 // parts of 20,000 (the month starts at article 1)
+	cr, st := crawlServer(t, testkit.Faults{
+		Stall: func(cmd string, first, last int) (int, bool) {
+			return 10, cmd == "XOVER" && first == hang && count(first) == 1
+		},
+		DelayFor: func(group, cmd string, first, last int) time.Duration {
+			if cmd == "XOVER" && first == slow && count(first) == 1 {
+				return 8 * time.Second
+			}
+			return 0
+		},
+	})
+	cr.Hedge = Hedge{After: 300 * time.Millisecond, Stall: 4 * time.Second}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go cr.Run(ctx)
+	cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016-08"})
+	j := waitJobs(t, cr)[0]
+	if j.State != StateDone || j.Read < 100_000 || j.Read > 100_100 {
+		t.Fatalf("%+v", j)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if asked[hang] < 2 || asked[slow] < 2 {
+		t.Fatalf("parts not read again: %v", asked)
+	}
+	if hits, _ := st.Lookup("Garden.Photos.2016"); len(hits) != 1 {
+		t.Fatalf("%+v", hits)
 	}
 }

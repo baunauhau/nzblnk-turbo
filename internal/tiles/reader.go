@@ -1,0 +1,233 @@
+package tiles
+
+import (
+	"context"
+	"errors"
+	"html"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/baunauhau/nzblnk-turbo/internal/index"
+	"github.com/baunauhau/nzblnk-turbo/internal/nntp"
+	"github.com/baunauhau/nzblnk-turbo/internal/nzb"
+	"github.com/baunauhau/nzblnk-turbo/internal/pool"
+)
+
+// Hedge tunes readChunks. Servers answer parts of old months very unevenly (the same
+// 20,000 overview lines in 2.5 s or in 47 s), so connections take the next part as they
+// get free, and once no part is left a part that takes much longer than usual gets a
+// second copy on a free connection: whichever ends first counts.
+type Hedge struct {
+	After time.Duration // a second copy no sooner than this (default 20 s)
+	Times float64       // and not before this many times the usual time of a part (default 3)
+	Stall time.Duration // a copy without a line for this long is given up and the part read again (default 60 s)
+	Tries int           // reads of a part before the job fails (default 4)
+}
+
+func (c *Crawler) hedge() Hedge {
+	h := c.Hedge
+	if h.After <= 0 {
+		h.After = 20 * time.Second
+	}
+	if h.Times <= 0 {
+		h.Times = 3
+	}
+	if h.Stall <= 0 {
+		h.Stall = 60 * time.Second
+	}
+	if h.Tries <= 0 {
+		h.Tries = 4
+	}
+	return h
+}
+
+type part struct {
+	r        nntp.Range
+	done     atomic.Int64 // most lines a copy has read (for the progress)
+	copies   int
+	tries    int
+	start    time.Time
+	cancels  []context.CancelFunc
+	finished bool
+}
+
+type seenLine struct {
+	hashes []uint64
+	date   time.Time
+}
+
+// readChunks reads the overview of the ranges with workers connections and gives the
+// names to names; a part's names count only when a copy has read it completely.
+func readChunks(ctx context.Context, pl *pool.Pool, group string, ranges []nntp.Range, workers int, names *names, p *progress, h Hedge) error {
+	var mu sync.Mutex
+	cond := sync.NewCond(&mu)
+	todo := make([]*part, len(ranges))
+	for i, r := range ranges {
+		todo[i] = &part{r: r}
+	}
+	running := map[*part]bool{}
+	left := len(todo)
+	var took []time.Duration
+	var failed error
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		for {
+			select {
+			case <-tick.C:
+				mu.Lock()
+				cond.Broadcast()
+				mu.Unlock()
+			case <-stop:
+				return
+			}
+		}
+	}()
+	usual := func() time.Duration { // under mu
+		if len(took) < 5 {
+			return 0
+		}
+		d := append([]time.Duration(nil), took...)
+		sort.Slice(d, func(i, j int) bool { return d[i] < d[j] })
+		return d[len(d)/2]
+	}
+	// pick returns a part to read, or nil when the job is over
+	pick := func() *part {
+		mu.Lock()
+		defer mu.Unlock()
+		for {
+			if left == 0 || failed != nil || ctx.Err() != nil {
+				return nil
+			}
+			if len(todo) > 0 {
+				pt := todo[0]
+				todo = todo[1:]
+				pt.copies++
+				if pt.start.IsZero() {
+					pt.start = time.Now()
+				}
+				running[pt] = true
+				return pt
+			}
+			wait := max(h.After, time.Duration(h.Times*float64(usual())))
+			var slow *part
+			for pt := range running {
+				if pt.copies == 1 && !pt.finished && time.Since(pt.start) > wait && (slow == nil || pt.start.Before(slow.start)) {
+					slow = pt
+				}
+			}
+			if slow != nil {
+				slow.copies++
+				return slow
+			}
+			cond.Wait()
+		}
+	}
+	read := func(pt *part) {
+		cctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		mu.Lock()
+		pt.cancels = append(pt.cancels, cancel)
+		mu.Unlock()
+		var last atomic.Int64
+		last.Store(time.Now().UnixNano())
+		var stalled atomic.Bool
+		watch := make(chan struct{})
+		go func() {
+			t := time.NewTicker(min(h.Stall/4, 5*time.Second))
+			defer t.Stop()
+			for {
+				select {
+				case <-t.C:
+					if time.Since(time.Unix(0, last.Load())) > h.Stall {
+						stalled.Store(true)
+						cancel()
+						return
+					}
+				case <-watch:
+					return
+				}
+			}
+		}()
+		var lines []seenLine
+		n := int64(0)
+		conn, err := pl.Get(cctx, group)
+		if err == nil {
+			err = conn.OverviewPipelined(cctx, []nntp.Range{pt.r}, func(_, _ int, line []byte) error {
+				last.Store(time.Now().UnixNano())
+				if o, err := nzb.ParseOverview(string(line)); err == nil {
+					lines = append(lines, seenLine{index.SubjectHashes(html.UnescapeString(strings.ToValidUTF8(o.Subject, ""))), o.Date})
+				}
+				n++
+				for d := pt.done.Load(); n > d; d = pt.done.Load() {
+					if pt.done.CompareAndSwap(d, n) {
+						p.read.Add(n - d)
+						break
+					}
+				}
+				return nil
+			})
+			if err == nil {
+				pl.Put(conn)
+			} else {
+				pl.Discard(conn)
+			}
+		}
+		close(watch)
+		if stalled.Load() && err != nil {
+			err = errors.New("no answer for a part")
+		}
+		mu.Lock()
+		pt.copies--
+		won := false
+		switch {
+		case pt.finished:
+		case err == nil:
+			pt.finished, won = true, true
+			left--
+			delete(running, pt)
+			took = append(took, time.Since(pt.start))
+			for _, cf := range pt.cancels {
+				cf()
+			}
+		case ctx.Err() != nil:
+		case pt.copies == 0:
+			delete(running, pt)
+			pt.tries++
+			if pt.tries >= h.Tries {
+				failed = err
+			} else {
+				p.read.Add(-pt.done.Swap(0))
+				pt.start, pt.cancels = time.Time{}, nil
+				todo = append(todo, pt)
+			}
+		}
+		cond.Broadcast()
+		mu.Unlock()
+		if won {
+			for _, l := range lines {
+				names.add(l.hashes, l.date)
+			}
+		}
+	}
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for pt := pick(); pt != nil; pt = pick() {
+				read(pt)
+			}
+		}()
+	}
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return failed
+}
