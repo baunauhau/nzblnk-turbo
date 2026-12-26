@@ -62,8 +62,12 @@ type seenLine struct {
 
 // readChunks reads the overview of the ranges with workers connections; commit gets a
 // part's lines (with its owner) once a copy has read it completely.
-func readChunks(ctx context.Context, pl *pool.Pool, group string, ranges []nntp.Range, owner []int, workers int, p *progress, h Hedge,
-	commit func(owner int, lines []seenLine, n int64)) error {
+//
+// limit (may change while it runs) caps the connections in use: workers above it stop,
+// cutting their parts short, which are read again later (a search from a link was started
+// and gets the connections).
+func readChunks(ctx context.Context, pl *pool.Pool, group string, ranges []nntp.Range, owner []int, workers int, limit *atomic.Int32,
+	p *progress, h Hedge, commit func(owner int, lines []seenLine, n int64)) error {
 	var mu sync.Mutex
 	cond := sync.NewCond(&mu)
 	todo := make([]*part, len(ranges))
@@ -71,6 +75,8 @@ func readChunks(ctx context.Context, pl *pool.Pool, group string, ranges []nntp.
 		todo[i] = &part{r: r, owner: owner[i]}
 	}
 	running := map[*part]bool{}
+	slot := make([]context.CancelFunc, workers) // the copy each worker reads
+	yielded := make([]bool, workers)
 	left := len(todo)
 	var took []time.Duration
 	var failed error
@@ -83,6 +89,12 @@ func readChunks(ctx context.Context, pl *pool.Pool, group string, ranges []nntp.
 			select {
 			case <-tick.C:
 				mu.Lock()
+				for w := int(limit.Load()); w < workers; w++ {
+					if slot[w] != nil && !yielded[w] {
+						yielded[w] = true
+						slot[w]()
+					}
+				}
 				cond.Broadcast()
 				mu.Unlock()
 			case <-stop:
@@ -99,12 +111,16 @@ func readChunks(ctx context.Context, pl *pool.Pool, group string, ranges []nntp.
 		return d[len(d)/2]
 	}
 	// pick returns a part to read, or nil when the job is over
-	pick := func() *part {
+	pick := func(w int) *part {
 		mu.Lock()
 		defer mu.Unlock()
 		for {
 			if left == 0 || failed != nil || ctx.Err() != nil {
 				return nil
+			}
+			if w >= int(limit.Load()) {
+				cond.Wait()
+				continue
 			}
 			if len(todo) > 0 {
 				pt := todo[0]
@@ -130,11 +146,12 @@ func readChunks(ctx context.Context, pl *pool.Pool, group string, ranges []nntp.
 			cond.Wait()
 		}
 	}
-	read := func(pt *part) {
+	read := func(pt *part, w int) {
 		cctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		mu.Lock()
 		pt.cancels = append(pt.cancels, cancel)
+		slot[w], yielded[w] = cancel, false
 		mu.Unlock()
 		var last atomic.Int64
 		last.Store(time.Now().UnixNano())
@@ -174,10 +191,10 @@ func readChunks(ctx context.Context, pl *pool.Pool, group string, ranges []nntp.
 				}
 				return nil
 			})
-			if err == nil {
+			if err == nil && w < int(limit.Load()) {
 				pl.Put(conn)
 			} else {
-				pl.Discard(conn)
+				pl.Discard(conn) // (or its place is given away)
 			}
 		}
 		close(watch)
@@ -185,10 +202,19 @@ func readChunks(ctx context.Context, pl *pool.Pool, group string, ranges []nntp.
 			err = errors.New("no answer for a part")
 		}
 		mu.Lock()
+		gaveWay := yielded[w]
+		slot[w], yielded[w] = nil, false
 		pt.copies--
 		won := false
 		switch {
 		case pt.finished:
+		case err != nil && gaveWay && ctx.Err() == nil:
+			if pt.copies == 0 { // read again later, first of all; not a failure
+				delete(running, pt)
+				p.read.Add(-pt.done.Swap(0))
+				pt.start, pt.cancels = time.Time{}, nil
+				todo = append([]*part{pt}, todo...)
+			}
 		case err == nil:
 			pt.finished, won = true, true
 			left--
@@ -218,12 +244,12 @@ func readChunks(ctx context.Context, pl *pool.Pool, group string, ranges []nntp.
 	var wg sync.WaitGroup
 	for w := 0; w < workers; w++ {
 		wg.Add(1)
-		go func() {
+		go func(w int) {
 			defer wg.Done()
-			for pt := pick(); pt != nil; pt = pick() {
-				read(pt)
+			for pt := pick(w); pt != nil; pt = pick(w) {
+				read(pt, w)
 			}
-		}()
+		}(w)
 	}
 	wg.Wait()
 	if err := ctx.Err(); err != nil {

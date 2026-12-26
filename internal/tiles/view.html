@@ -2,10 +2,10 @@
 <html lang="en"><head><meta charset="utf-8">
 <title>nzblnk-turbo index</title>
 <style>
-:root{--bg:#111;--fg:#ccc;--dim:#666;--full:#6c6;--part:#db4;--sel:#fff;--net:#8ab;--rule:#2a2a2a;--bad:#e66}
+:root{--bg:#111;--fg:#ccc;--dim:#666;--full:#6c6;--part:#db4;--sel:#fff;--net:#8ab;--rule:#2a2a2a;--bad:#e66;--dot:#aaa;--netdot:#3c3c3c}
 body{background:var(--bg);color:var(--fg);font:11px/1.35 ui-monospace,Menlo,Consolas,monospace;margin:16px}
 pre{margin:0;font:inherit}
-.dim{color:var(--dim)} .rough{color:#484848} .full{color:var(--full)} .part{color:var(--part)} .net{color:var(--net)} .bad{color:var(--bad)}
+.dim{color:var(--dim)} .dot{color:var(--dot)} .rough{color:#5a5a5a} .netdot{color:var(--netdot)} .full{color:var(--full)} .part{color:var(--part)} .net{color:var(--net)} .bad{color:var(--bad)}
 .cell{cursor:pointer} .cell:hover{background:#333} .on{background:#555;color:var(--sel)}
 .g{cursor:pointer} .g:hover{color:var(--sel)}
 .rule{color:var(--rule)}
@@ -64,17 +64,17 @@ ${V.groups.length} groups · ${size(bytes)} of ~${size(need)} when complete · $
     for (let m = 0; m < V.months; m++) {
       const on = sel && sel.g === gi && sel.months.includes(m) ? ' on' : '';
       const has = g.articles[m] > 0, f = share(g, m);
-      let ch = has ? '·' : ' ', c = g.rough[m] ? 'rough' : 'dim';
+      let ch = has ? '·' : ' ', c = g.rough[m] ? 'rough' : 'dot';
       if (f === 1) { ch = '█'; c = 'full'; } else if (f > 0 || g.imported[m]) { ch = '▒'; c = 'part'; }
       a += `<span class="cell ${c}${on}" data-g="${gi}" data-m="${m}">${ch}</span>`;
-      b += `<span class="cell net${on}" data-g="${gi}" data-m="${m}">${has ? '·' : ' '}</span>`;
+      b += `<span class="cell netdot${on}" data-g="${gi}" data-m="${m}">${has ? '·' : ' '}</span>`;
       if (m % 12 === 11) { a += ' '; b += ' '; }
     }
     s += a + `<span class="dim">${size(sum(g.bytes)).padStart(9)} used ${cover(g).toFixed(1).padStart(5)} %</span>\n` +
       b + `<span class="dim">${('~' + size(g.need)).padStart(9)} needed</span>\n` + rule;
   });
-  s += `<span class="dim">L local:</span> <span class="full">█ complete</span> <span class="part">▒ partly (some days, or names from your searches)</span> <span class="dim">· nothing yet</span> <span class="rough">·</span> <span class="dim">articles guessed (map the months)   blank: no articles known
-N network: · nothing known yet (no network yet)   later ░ 1 peer ▒ 2–3 ▓ 4+</span>`;
+  s += `<span class="dim">L local:</span> <span class="full">█ complete</span> <span class="part">▒ partly (some days, or names from your searches)</span> <span class="dot">·</span> <span class="dim">nothing yet</span> <span class="rough">·</span> <span class="dim">articles guessed (map the months)   blank: no articles known
+N network: <span class="netdot">·</span> nothing known yet (no network yet)   later ░ 1 peer ▒ 2–3 ▓ 4+</span>`;
   const map = $('map');
   map.innerHTML = s;
   map.onclick = e => {
@@ -111,23 +111,38 @@ Click a month for month and year actions.`;
     let strip = '';
     for (let d = 1; d <= dn; d++) {
       const on = d === selDay ? ' on' : '', r = read & (1 << (d - 1));
-      strip += `<span class="cell ${r ? 'full' : 'dim'}${on}" data-day="${d}" title="${mo}-${String(d).padStart(2, '0')}">${r ? '█' : '·'}</span>`;
+      const q = !r && J.some(j => j.kind === 'crawl' && j.group === g.name && j.month === mo && (!j.day || j.day === d) && ['queued', 'running', 'paused'].includes(j.state));
+      strip += `<span class="cell ${r ? 'full' : q ? 'part' : 'dot'}${on}" data-day="${d}" title="${mo}-${String(d).padStart(2, '0')}${q ? ' (in the queue)' : ''}">${r ? '█' : q ? '▒' : '·'}</span>`;
       if (d % 7 === 0) strip += ' ';
     }
     const state = bits(read) === dn ? 'complete' : bits(read) > 0 ? `${bits(read)} of ${dn} days read` + (g.imported[m] ? ', and names from your searches' : '') : g.imported[m] ? 'names from your searches only' : 'nothing yet';
     const dayStr = selDay ? `${mo}-${String(selDay).padStart(2, '0')}` : '';
+    // days neither read nor waiting in the queue (a whole month in the queue covers all)
+    const busy = J.filter(j => j.kind === 'crawl' && j.group === g.name && j.month === mo && ['queued', 'running', 'paused'].includes(j.state));
+    const open = busy.some(j => !j.day) ? [] : [...Array(dn).keys()].map(i => i + 1).filter(d =>
+      !(read & (1 << (d - 1))) && !busy.some(j => j.day === d) && `${mo}-${String(d).padStart(2, '0')}` < today);
+    const randomBtn = `<button id="rnd"${V.crawl && open.length ? '' : ' disabled'}>random day (${open.length} open)</button>`;
     const dayBtn = !selDay ? '<span class="dim">(click a day to load just that day)</span>'
       : read & (1 << (selDay - 1)) ? `<span class="dim">${dayStr} is read</span>`
       : dayStr >= today ? `<span class="dim">${dayStr} is not over yet (UTC)</span>`
       : act(`load ${dayStr}`, {kind: 'crawl', group: g.name, span: dayStr}, g.articles[m] / dn);
     d.innerHTML = `<b>${esc(g.name)}</b>   ${mo}   ~${num(g.articles[m])} articles${g.rough[m] ? ' (guessed: map the months for real counts)' : ''}
 local: ${state} · ${g.records[m]} names · ${size(g.bytes[m])}
-days (UTC): ${strip}
+days (UTC): ${strip}  <span class="dim">█ read  ▒ in the queue</span>
 
-from your news server:  ${dayBtn}
+from your news server:  ${randomBtn}  ${dayBtn}
                         ${act(`load ${mo}`, {kind: 'crawl', group: g.name, span: mo}, cost(g, [m]))}  ${act(`load ${y}`, {kind: 'crawl', group: g.name, span: y}, cost(g, yearMonths))}
 from the network:       ${net}`;
   }
+  const rnd = d.querySelector('#rnd');
+  if (rnd) rnd.onclick = async () => {
+    const mo = ym(sel.month), dn = daysIn(sel.month), read = g.days[sel.month], today = new Date().toISOString().slice(0, 10);
+    const busy = J.filter(j => j.kind === 'crawl' && j.group === g.name && j.month === mo && ['queued', 'running', 'paused'].includes(j.state));
+    const open = [...Array(dn).keys()].map(i => i + 1).filter(x => !(read & (1 << (x - 1))) && !busy.some(j => j.day === x) && `${mo}-${String(x).padStart(2, '0')}` < today);
+    if (!open.length || busy.some(j => !j.day)) return;
+    const pick = open[Math.floor(Math.random() * open.length)];
+    if (await post('api/jobs', {kind: 'crawl', group: g.name, span: `${mo}-${String(pick).padStart(2, '0')}`})) await pollJobs();
+  };
   d.querySelectorAll('[data-day]').forEach(e => e.onclick = () => { selDay = +e.dataset.day; detail(); });
   d.querySelectorAll('button[data-job]').forEach(b => b.onclick = async () => { if (await post('api/jobs', JSON.parse(b.dataset.job))) pollJobs(); });
 }
@@ -164,6 +179,7 @@ async function pollJobs() {
   clearTimeout(timer);
   J = await (await fetch('api/jobs')).json();
   renderJobs();
+  detail();
   const done = J.filter(j => j.state !== 'queued' && j.state !== 'running').length;
   const mapping = J.some(j => j.kind === 'map' && j.state === 'running');
   if (done !== lastDone || mapping) { lastDone = done; await load(); }

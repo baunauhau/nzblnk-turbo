@@ -26,6 +26,7 @@ import (
 	"github.com/baunauhau/nzblnk-turbo/internal/platform"
 	"github.com/baunauhau/nzblnk-turbo/internal/pool"
 	"github.com/baunauhau/nzblnk-turbo/internal/search"
+	"github.com/baunauhau/nzblnk-turbo/internal/share"
 	"github.com/baunauhau/nzblnk-turbo/internal/targets"
 	"github.com/baunauhau/nzblnk-turbo/internal/tiles"
 	"github.com/baunauhau/nzblnk-turbo/internal/ui"
@@ -385,6 +386,15 @@ func Main(ctx context.Context, env Env, args []string) int {
 		p *pool.Pool
 	}
 	var servers []server
+	// a running index (--index) gives way while this search uses its servers
+	var hosts []string
+	for _, s := range cfg.Sources {
+		if d, ok := cfg.Server(s); ok && config.IsServer(s) {
+			hosts = append(hosts, d.Host)
+		}
+	}
+	searching := share.Search(env.Dirs.Cache, hosts...)
+	defer searching()
 	for _, s := range cfg.Sources {
 		switch {
 		case s == "nzbindex":
@@ -397,12 +407,18 @@ func Main(ctx context.Context, env Env, args []string) int {
 		case config.IsServer(s):
 			d, _ := cfg.Server(s)
 			// a pool of its own: each server has its own connection limit; the servers
-			// are searched one after the other, never at the same time
-			p := pool.New(pool.Config{MaxConns: d.Connections, AbortGrace: 3 * time.Second, NNTP: nntp.Config{Addr: net.JoinHostPort(d.Host, strconv.Itoa(d.Port)),
+			// are searched one after the other, never at the same time; the few
+			// connections an index keeps reading with are not counted
+			conns := d.Connections
+			if n := share.Wait(ctx, env.Dirs.Cache, d.Host, 2, 3*time.Second); n > 0 {
+				conns = max(1, conns-n)
+				log.Info("an index reads from this server too", "source", d.Source, "its connections", n, "ours", conns)
+			}
+			p := pool.New(pool.Config{MaxConns: conns, AbortGrace: 3 * time.Second, NNTP: nntp.Config{Addr: net.JoinHostPort(d.Host, strconv.Itoa(d.Port)),
 				TLS: d.SSL, User: d.Username, Pass: d.Password, Compress: true, DialTimeout: 20 * time.Second}})
 			defer p.Close()
 			servers = append(servers, server{d, p})
-			de := &engines.Direct{Label: strings.TrimPrefix(s, config.ServerPrefix), Pool: p, Workers: d.Connections,
+			de := &engines.Direct{Label: strings.TrimPrefix(s, config.ServerPrefix), Pool: p, Workers: conns,
 				Hours: d.Hours, Forward: d.ForwardHours, NoDate: 72}
 			if s == "directsearch" {
 				de.Label = ""
@@ -423,6 +439,7 @@ func Main(ctx context.Context, env Env, args []string) int {
 	a.Category = chooseCategory(ctx, u, cfg, a.Target, l, category)
 	t0 := time.Now()
 	res, err := a.Run(ctx, l)
+	searching()
 	for _, sv := range servers {
 		s, d := sv.p.Stats(), sv.d
 		if s.Settling > 0 {
@@ -940,6 +957,7 @@ func (env Env) indexView(ctx context.Context, cfgPath string, port int) int {
 			func(server string) search.DateCache {
 				return index.NewDateCache(filepath.Join(env.Dirs.Cache, "dates"), server)
 			})
+		cr.Share = env.Dirs.Cache
 		go cr.Run(ctx)
 	} else {
 		u.Warn("No news server in the configuration: the index can only be looked at, not filled")

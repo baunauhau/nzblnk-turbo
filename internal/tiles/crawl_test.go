@@ -11,12 +11,18 @@ import (
 	"github.com/baunauhau/nzblnk-turbo/internal/index"
 	"github.com/baunauhau/nzblnk-turbo/internal/nntp"
 	"github.com/baunauhau/nzblnk-turbo/internal/search"
+	"github.com/baunauhau/nzblnk-turbo/internal/share"
 	"github.com/baunauhau/nzblnk-turbo/internal/testkit"
 )
 
 // crawlServer: 100,000 articles 20 s apart from 1 August 2016, a post of 150 articles in
 // the middle, every other article a subject of its own.
 func crawlServer(t *testing.T, faults ...testkit.Faults) (*Crawler, *Store) {
+	cr, st, _ := crawlServer2(t, faults...)
+	return cr, st
+}
+
+func crawlServer2(t *testing.T, faults ...testkit.Faults) (*Crawler, *Store, *testkit.Server) {
 	base := time.Date(2016, 8, 1, 0, 0, 0, 0, time.UTC)
 	g := testkit.Group{Name: "alt.binaries.test", First: 1, Last: 100_000, Article: func(n int) testkit.Article {
 		a := testkit.DefaultArticle(n)
@@ -37,7 +43,7 @@ func crawlServer(t *testing.T, faults ...testkit.Faults) (*Crawler, *Store) {
 	cr := NewCrawler(st, nntp.Config{Addr: s.Addr(), Compress: true, DialTimeout: 5 * time.Second}, "test", 4,
 		func(server string) search.DateCache { return index.NewDateCache(filepath.Join(cache, "dates"), server) })
 	cr.Now = func() time.Time { return time.Date(2016, 9, 15, 0, 0, 0, 0, time.UTC) }
-	return cr, st
+	return cr, st, s
 }
 
 func waitJobs(t *testing.T, cr *Crawler) []Job {
@@ -269,5 +275,47 @@ func TestCrawlPauseResume(t *testing.T) {
 	}
 	if hits, _ := st.Lookup("Garden.Photos.2016"); len(hits) != 1 {
 		t.Fatalf("%+v", hits)
+	}
+}
+
+// While a search from a link runs on the same server, a read uses two connections and
+// says so; afterwards it goes on with all, and nothing is lost or read twice.
+func TestCrawlGivesWay(t *testing.T) {
+	cr, st, srv := crawlServer2(t, testkit.Faults{DelayFor: func(group, cmd string, first, last int) time.Duration {
+		if cmd == "XOVER" && last-first > 1_000 {
+			return time.Second
+		}
+		return 0
+	}})
+	cr.MaxConns = 6
+	cr.SetConnections(6)
+	cr.Share = t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go cr.Run(ctx)
+	cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016-08"})
+	deadline := time.Now().Add(20 * time.Second)
+	for cr.Jobs()[0].Read == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	release := share.Search(cr.Share, "test")
+	ok := false
+	for time.Now().Before(deadline) {
+		if j := cr.Jobs()[0]; j.Yielding && share.IndexConns(cr.Share, "test") == 2 && srv.Active() <= 2 {
+			ok = true
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !ok {
+		t.Fatalf("did not give way: %+v, index says %d, server has %d", cr.Jobs()[0], share.IndexConns(cr.Share, "test"), srv.Active())
+	}
+	release()
+	j := waitJobs(t, cr)[0]
+	if j.State != StateDone || j.Yielding || DaysRead(st, "alt.binaries.test", "2016-08") != AllDays("2016-08") || j.Read > 125_000 {
+		t.Fatalf("%+v", j)
+	}
+	if share.IndexConns(cr.Share, "test") != 0 {
+		t.Fatal("index still says it reads")
 	}
 }

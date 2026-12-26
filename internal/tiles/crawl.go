@@ -13,6 +13,7 @@ import (
 	"github.com/baunauhau/nzblnk-turbo/internal/nntp"
 	"github.com/baunauhau/nzblnk-turbo/internal/pool"
 	"github.com/baunauhau/nzblnk-turbo/internal/search"
+	"github.com/baunauhau/nzblnk-turbo/internal/share"
 )
 
 // CrawlSource marks shards read from a news server.
@@ -44,20 +45,22 @@ type JobSpec struct {
 
 // Job is one step of the pipeline, as the page shows it.
 type Job struct {
-	ID      int       `json:"id"`
-	Kind    string    `json:"kind"`
-	Group   string    `json:"group"`
-	Month   string    `json:"month,omitempty"`
-	Day     int       `json:"day,omitempty"` // 0 = the days of the month not read yet
-	State   string    `json:"state"`
-	Read    int64     `json:"read"`  // articles read
-	Total   int64     `json:"total"` // articles to read (0 = not known yet)
-	Names   int64     `json:"names"` // names kept so far
-	Note    string    `json:"note,omitempty"`
-	Error   string    `json:"error,omitempty"`
-	Started time.Time `json:"started,omitzero"`
-	Ended   time.Time `json:"ended,omitzero"`
-	pausing bool
+	ID    int    `json:"id"`
+	Kind  string `json:"kind"`
+	Group string `json:"group"`
+	Month string `json:"month,omitempty"`
+	Day   int    `json:"day,omitempty"` // 0 = the days of the month not read yet
+	State string `json:"state"`
+	Read  int64  `json:"read"`  // articles read
+	Total int64  `json:"total"` // articles to read (0 = not known yet)
+	Names int64  `json:"names"` // names kept so far
+	// Yielding: a search from a link runs, the job uses only a few connections
+	Yielding bool      `json:"yielding,omitempty"`
+	Note     string    `json:"note,omitempty"`
+	Error    string    `json:"error,omitempty"`
+	Started  time.Time `json:"started,omitzero"`
+	Ended    time.Time `json:"ended,omitzero"`
+	pausing  bool
 }
 
 // Crawler runs jobs one after another against one news server.
@@ -70,6 +73,10 @@ type Crawler struct {
 	// MaxConns: the most connections a job may use (the plan's limit for this program)
 	MaxConns int
 	Now      func() time.Time
+	// Share, if set, is the cache folder where searches from links mark themselves (package
+	// share): while one runs on Host, jobs use only YieldConns connections
+	Share      string
+	YieldConns int // default 2
 	// Hedge: when a part is given a second copy and when a copy that gets no lines is
 	// given up (zero: defaults)
 	Hedge Hedge
@@ -85,7 +92,10 @@ type Crawler struct {
 	points  map[string][]search.DatePoint // dates found by a running map, for the view
 }
 
-type progress struct{ read, total, names atomic.Int64 }
+type progress struct {
+	read, total, names atomic.Int64
+	yielding           atomic.Bool
+}
 
 // NewCrawler returns a crawler; Run must be started for jobs to run.
 func NewCrawler(st *Store, cfg nntp.Config, host string, maxConns int, dates func(string) search.DateCache) *Crawler {
@@ -190,6 +200,7 @@ func (c *Crawler) Jobs() []Job {
 		out[i] = *j
 		if p := c.live[j.ID]; p != nil {
 			out[i].Read, out[i].Total, out[i].Names = p.read.Load(), p.total.Load(), p.names.Load()
+			out[i].Yielding = p.yielding.Load()
 		}
 	}
 	return out
@@ -310,8 +321,45 @@ func (c *Crawler) next() *Job {
 
 func (c *Crawler) run(ctx context.Context, j *Job, p *progress) (string, error) {
 	conns := c.Connections()
-	cfg := c.NNTP
-	pl := pool.New(pool.Config{MaxConns: conns, NNTP: cfg})
+	// the connections in use: fewer while a search from a link runs on the same server
+	limit := &atomic.Int32{}
+	update := func() {
+		lim := conns
+		if c.Share != "" && share.Searching(c.Share, c.Host) {
+			few := c.YieldConns
+			if few <= 0 {
+				few = 2
+			}
+			lim = min(conns, few)
+		}
+		limit.Store(int32(lim))
+		p.yielding.Store(lim < conns)
+		if c.Share != "" {
+			share.Reading(c.Share, c.Host, lim)
+		}
+	}
+	update()
+	stop := make(chan struct{})
+	defer func() {
+		close(stop)
+		if c.Share != "" {
+			share.Reading(c.Share, c.Host, 0)
+		}
+	}()
+	go func() {
+		t := time.NewTicker(time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-t.C:
+				update()
+			case <-stop:
+				return
+			}
+		}
+	}()
+	// idle connections close soon: places given away must be free on the server
+	pl := pool.New(pool.Config{MaxConns: conns, IdleClose: 3 * time.Second, NNTP: c.NNTP})
 	defer pl.Close()
 	conn, err := pl.Get(ctx, j.Group)
 	if err != nil {
@@ -324,13 +372,13 @@ func (c *Crawler) run(ctx context.Context, j *Job, p *progress) (string, error) 
 	}
 	dc := c.Dates(c.Host)
 	if j.Kind == KindMap {
-		return c.mapGroup(ctx, pl, dc, j, p, info, conns)
+		return c.mapGroup(ctx, pl, dc, j, p, info, conns, limit)
 	}
-	return c.crawl(ctx, pl, dc, j, p, info, conns)
+	return c.crawl(ctx, pl, dc, j, p, info, conns, limit)
 }
 
 // mapGroup looks up where every month starts, from the first one the view shows to now.
-func (c *Crawler) mapGroup(ctx context.Context, pl *pool.Pool, dc search.DateCache, j *Job, p *progress, info nntp.GroupInfo, conns int) (string, error) {
+func (c *Crawler) mapGroup(ctx context.Context, pl *pool.Pool, dc search.DateCache, j *Job, p *progress, info nntp.GroupInfo, conns int, limit *atomic.Int32) (string, error) {
 	first, _ := MonthStart(FirstMonth)
 	var targets []time.Time
 	for t := first; t.Before(c.now()); t = t.AddDate(0, 1, 0) {
@@ -348,7 +396,7 @@ func (c *Crawler) mapGroup(ctx context.Context, pl *pool.Pool, dc search.DateCac
 	// a month's start to within 12 hours is enough for its article count (a read of
 	// days looks up the days more closely)
 	if _, err := search.Dates(ctx, pl, search.DateOptions{Group: j.Group, First: info.First, Last: info.Last,
-		Workers: conns, Tolerance: 12 * time.Hour, Cache: dc, Watch: &mapWatch{c: c, p: p, targets: targets}}, targets); err != nil {
+		Workers: conns, Tolerance: 12 * time.Hour, Cache: dc, Cap: limit, Watch: &mapWatch{c: c, p: p, targets: targets}}, targets); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("%d months mapped, %s articles in the group", len(targets), short(info.Last-info.First+1)), nil
@@ -366,7 +414,7 @@ func short(n int) string {
 
 // crawl reads the days of a month not read yet (or one day) and stores a shard of the
 // names seen twice. Days are found by their date: each run of days is read in one piece.
-func (c *Crawler) crawl(ctx context.Context, pl *pool.Pool, dc search.DateCache, j *Job, p *progress, info nntp.GroupInfo, conns int) (string, error) {
+func (c *Crawler) crawl(ctx context.Context, pl *pool.Pool, dc search.DateCache, j *Job, p *progress, info nntp.GroupInfo, conns int, limit *atomic.Int32) (string, error) {
 	start, _ := MonthStart(j.Month)
 	have := DaysRead(c.Store, j.Group, j.Month)
 	now := c.now()
@@ -391,7 +439,7 @@ func (c *Crawler) crawl(ctx context.Context, pl *pool.Pool, dc search.DateCache,
 		targets = append(targets, day(d+1))
 	}
 	res, err := search.Dates(ctx, pl, search.DateOptions{Group: j.Group, First: info.First, Last: info.Last,
-		Workers: conns, Tolerance: 10 * time.Minute, MinSpan: 1000, Cache: dc}, targets)
+		Workers: conns, Tolerance: 10 * time.Minute, MinSpan: 1000, Cache: dc, Cap: limit}, targets)
 	if err != nil {
 		return "", err
 	}
@@ -475,7 +523,7 @@ func (c *Crawler) crawl(ctx context.Context, pl *pool.Pool, dc search.DateCache,
 		kept += int64(len(recs))
 		p.names.Store(kept)
 	}
-	err = readChunks(ctx, pl, j.Group, ranges, owner, conns, p, c.hedge(), commit)
+	err = readChunks(ctx, pl, j.Group, ranges, owner, conns, limit, p, c.hedge(), commit)
 	c.Store.Compact(j.Group, j.Month) // the day shards of the month as one
 	if err != nil {
 		return "", err
