@@ -27,20 +27,21 @@ Questions and configuration examples, also for several servers: [FAQ (Deutsch)](
 
 Time from clicking the link to the finished NZB, for the direct search on the Usenet
 server (the search engines NZBIndex and Binsearch answer in well under a second when they
-know a post). nzblnk-turbo best of two runs, nzb-monkey-go one run, all with the same time window (the day of
-the link ±12 hours), one large provider, 40 connections, 100 Mbit/s line, measured in one
-hour in the night of 25 December 2026, the programs one right after the other. All
-programs built identical NZBs.
+know a post). nzblnk-turbo the mean of two runs in the night of 26 December 2026;
+nzb-monkey-go the mean of one run in the night of 25 and one in the night of 26 December.
+All with the same time window (the day of the link ±12 hours), one large provider, 40
+connections, 100 Mbit/s line, the programs one right after the other. All programs built
+identical NZBs.
 
 | Post (size, groups, posted) | nzb-monkey-go | **nzblnk-turbo** | **nzblnk-turbo, caches filled** |
 |---|---|---|---|
-| ~107 MB, 3 groups, December 2026 | 85 s | **6.5 s** (13×) | **2.7 s** (31×) |
-| ~140 MB, 3 groups, January 2026 | 103 s | **12.7 s** (8×) | **3.6 s** (29×) |
-| ~100 GB (252,321 segments), 2 groups, December 2026 | 1,074 s | **56.7 s** (19×) | **25.7 s** (42×) |
-| ~7.8 GB, 1 group, October 2021 | 640 s | **19.9 s** (32×) | **11.3 s** (57×) |
-| ~7.6 GB, 1 group, March 2017 | 346 s | **23.7 s** (15×) | **6.1 s** (57×) |
+| ~107 MB, 3 groups, December 2026 | 72 s | **6.6 s** (11×) | **2.5 s** (29×) |
+| ~140 MB, 3 groups, January 2026 | 107 s | **12.9 s** (8×) | **1.3 s** (82×) |
+| ~100 GB (252,321 segments), 2 groups, December 2026 | 1,053 s | **33.2 s** (32×) | **20.6 s** (51×) |
+| ~7.8 GB, 1 group, October 2021 | 910 s | **21.0 s** (43×) | **12.2 s** (75×) |
+| ~7.6 GB, 1 group, March 2017 | 336 s | **17.5 s** (19×) | **5.3 s** (63×) |
 
-- **8–32× faster than nzb-monkey-go, 29–57× with filled caches**: new and old, small and
+- **8–43× faster than nzb-monkey-go, 29–82× with filled caches**: new and old, small and
   large posts all gain.
 - **About 170–630× less data** per search, see the table below.
 - "Caches filled" is the second search in groups the program has searched before: it
@@ -51,8 +52,8 @@ programs built identical NZBs.
   searches took between about half and twice the times above. Compare only
   times taken close together.
 
-Data received per search (whole machine, approximate; nzb-monkey-go in the night run,
-nzblnk-turbo on the same day in the afternoon):
+Data received per search (whole machine, approximate; nzb-monkey-go in the night of 25
+December, nzblnk-turbo on the same day in the afternoon):
 
 | Post | nzb-monkey-go | **nzblnk-turbo** | **nzblnk-turbo, caches filled** | Finished NZB |
 |---|---|---|---|---|
