@@ -7,13 +7,11 @@
 // names one read of part of that month found. Shards of one tile are combined when looked
 // up, so shards from different readers (and later from other users) add up.
 //
-// Which part of a month a shard read is told by lanes: the month's articles are cut into
-// Cells equal cells (about 100 articles each; the first shard of a tile sets the number,
-// later ones keep it), and lane k holds the cells whose number is k modulo Lanes. Reading
-// one lane is a 1/Lanes sample that hits every post longer than Lanes cells uploaded in one
-// piece; all Lanes lanes are the whole month. Cells are shares of the month, not article
-// numbers, so lanes read on different servers fit together. Shards imported from the local
-// header index have no lanes: what they read is not known.
+// Which part of a month a shard read is told by its days: bit d-1 set = UTC day d was
+// read completely. Dates are the same on every server (the Date header carries its zone),
+// so days read on different servers fit together, and a day read tells for sure whether a
+// post of that day is there. Shards imported from the local header index have no days:
+// what they read is not known.
 package tiles
 
 import (
@@ -33,11 +31,17 @@ import (
 // hit can be handed out without checking it on a server.
 const MaxHashBits = 64
 
-// Lanes: a month is read in this many interleaved lanes (one lane = a 1/50 sample).
-const Lanes = 50
+// Days is the number of days of month m (YYYY-MM); 0 if m is not a month.
+func Days(m string) int {
+	t, err := MonthStart(m)
+	if err != nil {
+		return 0
+	}
+	return int(t.AddDate(0, 1, 0).Sub(t) / (24 * time.Hour))
+}
 
-// AllLanes has every lane set.
-const AllLanes = uint64(1)<<Lanes - 1
+// AllDays has a bit for every day of month m.
+func AllDays(m string) uint64 { return uint64(1)<<Days(m) - 1 }
 
 // Record is one name seen in a month: the top bits of its hash (Shard.HashBits are valid)
 // and the minute of the month it was seen at.
@@ -52,9 +56,8 @@ type Header struct {
 	Month string `json:"month"` // YYYY-MM
 	// HashBits: how many top bits of the hashes are valid (32 from the header index, else 64)
 	HashBits int `json:"hash_bits"`
-	// Lanes: bit k set = lane k was read completely; 0 = not known (imported)
-	Lanes uint64 `json:"lanes"`
-	Cells int    `json:"cells,omitempty"` // cells of the month the lanes are made of
+	// Days: bit d-1 set = UTC day d was read completely; 0 = not known (imported)
+	Days uint64 `json:"days"`
 	// Articles: about how many articles the read covered
 	Articles int64 `json:"articles,omitempty"`
 	// Source: "import" (local header index) or "crawl"
@@ -71,7 +74,8 @@ type Shard struct {
 }
 
 const (
-	magic     = "NZBLNK-TILE 1\n"
+	magic     = "NZBLNK-TILE 2\n"
+	magicAny  = "NZBLNK-TILE "
 	recordLen = 10 // 8 bytes hash, 2 bytes minute
 	monthFmt  = "2006-01"
 )
@@ -171,8 +175,8 @@ func (s Shard) Find(h uint64) []uint16 {
 	return out
 }
 
-// LaneCount is the number of lanes read.
-func LaneCount(l uint64) int {
+// DayCount is the number of days set.
+func DayCount(l uint64) int {
 	n := 0
 	for ; l != 0; l &= l - 1 {
 		n++

@@ -5,7 +5,7 @@
 :root{--bg:#111;--fg:#ccc;--dim:#666;--full:#6c6;--part:#db4;--sel:#fff;--net:#8ab;--rule:#2a2a2a;--bad:#e66}
 body{background:var(--bg);color:var(--fg);font:11px/1.35 ui-monospace,Menlo,Consolas,monospace;margin:16px}
 pre{margin:0;font:inherit}
-.dim{color:var(--dim)} .full{color:var(--full)} .part{color:var(--part)} .net{color:var(--net)} .bad{color:var(--bad)}
+.dim{color:var(--dim)} .rough{color:#484848} .full{color:var(--full)} .part{color:var(--part)} .net{color:var(--net)} .bad{color:var(--bad)}
 .cell{cursor:pointer} .cell:hover{background:#333} .on{background:#555;color:var(--sel)}
 .g{cursor:pointer} .g:hover{color:var(--sel)}
 .rule{color:var(--rule)}
@@ -37,16 +37,16 @@ async function post(path, body) {
   if (!r.ok) { alert(await r.text()); return null; }
   return r.json();
 }
-function cover(g) { let a = 0, c = 0; g.articles.forEach((x, i) => { a += x; c += x * g.lanes[i] / V.lanes; }); return a ? 100 * c / a : 0; }
-function cost(g, months, sample) {
-  let n = 0;
-  for (const i of months) { const a = g.articles[i], l = g.lanes[i]; if (l < V.lanes) n += sample ? a / V.lanes : a * (1 - l / V.lanes); }
-  return n;
-}
+const daysIn = m => { const [y, mo] = ym(m).split('-').map(Number); return new Date(Date.UTC(y, mo, 0)).getUTCDate(); };
+const bits = x => { let n = 0; for (let d = 0; d < 31; d++) if (x & (1 << d)) n++; return n; };
+const share = (g, m) => bits(g.days[m]) / daysIn(m); // part of the month read
+let selDay = 0;
+function cover(g) { let a = 0, c = 0; g.articles.forEach((x, i) => { a += x; c += x * share(g, i); }); return a ? 100 * c / a : 0; }
+function cost(g, months) { let n = 0; for (const i of months) n += g.articles[i] * (1 - share(g, i)); return n; }
 function render() {
   const W = Math.min(18, Math.max(6, ...V.groups.map(g => abbrev(g.name).length)));
   let bytes = 0, need = 0, all = 0, cov = 0;
-  for (const g of V.groups) { bytes += sum(g.bytes); need += g.need; g.articles.forEach((a, i) => { all += a; cov += a * g.lanes[i] / V.lanes; }); }
+  for (const g of V.groups) { bytes += sum(g.bytes); need += g.need; g.articles.forEach((a, i) => { all += a; cov += a * share(g, i); }); }
   $('top').innerHTML =
 `<b>nzblnk-turbo index</b>  <span class="dim">local tiles · no network yet</span>
 ${V.groups.length} groups · ${size(bytes)} of ~${size(need)} when complete · ${all ? (100 * cov / all).toFixed(2) : '0.00'} % of ~${num(all)} articles read · ` +
@@ -55,24 +55,25 @@ ${V.groups.length} groups · ${size(bytes)} of ~${size(need)} when complete · $
   const yrs = Math.ceil(V.months / 12);
   let s = `<span class="dim">${''.padEnd(W)}   `;
   for (let y = 0; y < yrs; y++) s += String(+V.first.slice(0, 4) + y).padEnd(13);
-  s += 'used / ~needed · read</span>\n';
-  const rule = `<span class="rule">${'─'.repeat(W + 3 + yrs * 13 + 26)}</span>\n`;
+  s += '        space    read</span>\n';
+  const rule = `<span class="rule">${'─'.repeat(W + 3 + yrs * 13 + 24)}</span>\n`;
   s += rule;
   V.groups.forEach((g, gi) => {
     let a = `<span class="g" data-g="${gi}" title="${esc(g.name)}">${esc(abbrev(g.name).slice(0, W).padEnd(W))}</span> <span class="dim">L</span> `;
     let b = `<span class="dim">${`(${num(sum(g.articles)).replace(' ', '')})`.padEnd(W)}</span> <span class="dim">N</span> `;
     for (let m = 0; m < V.months; m++) {
       const on = sel && sel.g === gi && sel.months.includes(m) ? ' on' : '';
-      const has = g.articles[m] > 0, l = g.lanes[m];
-      let ch = has ? '·' : ' ', c = 'dim';
-      if (l === V.lanes) { ch = '█'; c = 'full'; } else if (l > 0 || g.imported[m]) { ch = '▒'; c = 'part'; }
+      const has = g.articles[m] > 0, f = share(g, m);
+      let ch = has ? '·' : ' ', c = g.rough[m] ? 'rough' : 'dim';
+      if (f === 1) { ch = '█'; c = 'full'; } else if (f > 0 || g.imported[m]) { ch = '▒'; c = 'part'; }
       a += `<span class="cell ${c}${on}" data-g="${gi}" data-m="${m}">${ch}</span>`;
       b += `<span class="cell net${on}" data-g="${gi}" data-m="${m}">${has ? '·' : ' '}</span>`;
       if (m % 12 === 11) { a += ' '; b += ' '; }
     }
-    s += a + `<span class="dim">${(size(sum(g.bytes)) + ' / ' + size(g.need)).padStart(17)} · ${cover(g).toFixed(1).padStart(5)} %</span>\n` + b + '\n' + rule;
+    s += a + `<span class="dim">${size(sum(g.bytes)).padStart(9)} used ${cover(g).toFixed(1).padStart(5)} %</span>\n` +
+      b + `<span class="dim">${('~' + size(g.need)).padStart(9)} needed</span>\n` + rule;
   });
-  s += `<span class="dim">L local:</span> <span class="full">█ complete</span> <span class="part">▒ partly (some lanes, or names from your searches)</span> <span class="dim">· nothing yet   blank: no articles known (map the group's months)
+  s += `<span class="dim">L local:</span> <span class="full">█ complete</span> <span class="part">▒ partly (some days, or names from your searches)</span> <span class="dim">· nothing yet</span> <span class="rough">·</span> <span class="dim">articles guessed (map the months)   blank: no articles known
 N network: · nothing known yet (no network yet)   later ░ 1 peer ▒ 2–3 ▓ 4+</span>`;
   const map = $('map');
   map.innerHTML = s;
@@ -80,6 +81,7 @@ N network: · nothing known yet (no network yet)   later ░ 1 peer ▒ 2–3 �
     const t = e.target.closest('[data-g]');
     if (!t) return;
     const gi = +t.dataset.g;
+    selDay = 0;
     sel = t.dataset.m !== undefined ? {g: gi, months: [+t.dataset.m], month: +t.dataset.m} : {g: gi, months: [...Array(V.months).keys()], month: null};
     render();
   };
@@ -104,14 +106,29 @@ Click a month for month and year actions.`;
   } else {
     const m = sel.month, mo = ym(m), y = mo.slice(0, 4);
     const yearMonths = [...Array(V.months).keys()].filter(i => ym(i).startsWith(y));
-    const state = g.lanes[m] === V.lanes ? 'complete' : g.lanes[m] > 0 ? `${g.lanes[m]} of ${V.lanes} lanes read` + (g.imported[m] ? ', and names from your searches' : '') : g.imported[m] ? 'names from your searches only' : 'nothing yet';
-    d.innerHTML = `<b>${esc(g.name)}</b>   ${mo}   ~${num(g.articles[m])} articles${g.rough[m] ? ' (rough: map the months for exact counts)' : ''}
+    const dn = daysIn(m), read = g.days[m], today = new Date().toISOString().slice(0, 10);
+    if (selDay > dn) selDay = 0;
+    let strip = '';
+    for (let d = 1; d <= dn; d++) {
+      const on = d === selDay ? ' on' : '', r = read & (1 << (d - 1));
+      strip += `<span class="cell ${r ? 'full' : 'dim'}${on}" data-day="${d}" title="${mo}-${String(d).padStart(2, '0')}">${r ? '█' : '·'}</span>`;
+      if (d % 7 === 0) strip += ' ';
+    }
+    const state = bits(read) === dn ? 'complete' : bits(read) > 0 ? `${bits(read)} of ${dn} days read` + (g.imported[m] ? ', and names from your searches' : '') : g.imported[m] ? 'names from your searches only' : 'nothing yet';
+    const dayStr = selDay ? `${mo}-${String(selDay).padStart(2, '0')}` : '';
+    const dayBtn = !selDay ? '<span class="dim">(click a day to load just that day)</span>'
+      : read & (1 << (selDay - 1)) ? `<span class="dim">${dayStr} is read</span>`
+      : dayStr >= today ? `<span class="dim">${dayStr} is not over yet (UTC)</span>`
+      : act(`load ${dayStr}`, {kind: 'crawl', group: g.name, span: dayStr}, g.articles[m] / dn);
+    d.innerHTML = `<b>${esc(g.name)}</b>   ${mo}   ~${num(g.articles[m])} articles${g.rough[m] ? ' (guessed: map the months for real counts)' : ''}
 local: ${state} · ${g.records[m]} names · ${size(g.bytes[m])}
+days (UTC): ${strip}
 
-from your news server:  ${act('load month 1/50', {kind: 'crawl', group: g.name, month: mo, mode: 'sample'}, cost(g, [m], true))}  ${act('load month full', {kind: 'crawl', group: g.name, month: mo, mode: 'full'}, cost(g, [m], false))}
-                        ${act(`load ${y} 1/50`, {kind: 'crawl', group: g.name, month: y, mode: 'sample'}, cost(g, yearMonths, true))}  ${act(`load ${y} full`, {kind: 'crawl', group: g.name, month: y, mode: 'full'}, cost(g, yearMonths, false))}
+from your news server:  ${dayBtn}
+                        ${act(`load ${mo}`, {kind: 'crawl', group: g.name, span: mo}, cost(g, [m]))}  ${act(`load ${y}`, {kind: 'crawl', group: g.name, span: y}, cost(g, yearMonths))}
 from the network:       ${net}`;
   }
+  d.querySelectorAll('[data-day]').forEach(e => e.onclick = () => { selDay = +e.dataset.day; detail(); });
   d.querySelectorAll('button[data-job]').forEach(b => b.onclick = async () => { if (await post('api/jobs', JSON.parse(b.dataset.job))) pollJobs(); });
 }
 function bar(f, w = 24) { const n = Math.round(Math.max(0, Math.min(1, f)) * w); return '▕' + '█'.repeat(n) + '░'.repeat(w - n) + '▏'; }
@@ -121,7 +138,7 @@ function renderJobs() {
   const active = J.filter(j => j.state === 'queued' || j.state === 'running').length;
   let s = `<b>Pipeline</b>  ${active} waiting or running  ${active ? '<button data-cancel="0">cancel all</button>' : ''}\n`;
   for (const j of J.slice(-30).reverse()) {
-    const what = j.kind === 'map' ? `map months  ${j.group}` : `${j.mode === 'full' ? 'full' : '1/50'} ${j.month}  ${j.group}${j.lane >= 0 ? `  lane ${j.lane}` : ''}`;
+    const what = j.kind === 'map' ? `map months  ${j.group}` : `read ${j.day ? `${j.month}-${String(j.day).padStart(2, '0')}` : j.month}  ${j.group}`;
     let line = esc(what.padEnd(48));
     if (j.state === 'running') {
       const secs = (Date.now() - Date.parse(j.started)) / 1000, rate = j.read / Math.max(1, secs);
@@ -145,8 +162,9 @@ async function pollJobs() {
   J = await (await fetch('api/jobs')).json();
   renderJobs();
   const done = J.filter(j => j.state !== 'queued' && j.state !== 'running').length;
-  if (done !== lastDone) { lastDone = done; await load(); }
-  if (J.some(j => j.state === 'queued' || j.state === 'running')) timer = setTimeout(pollJobs, 1000);
+  const mapping = J.some(j => j.kind === 'map' && j.state === 'running');
+  if (done !== lastDone || mapping) { lastDone = done; await load(); }
+  if (J.some(j => j.state === 'queued' || j.state === 'running')) timer = setTimeout(pollJobs, mapping ? 2000 : 1000);
 }
 async function load() {
   V = await (await fetch('api/view')).json();

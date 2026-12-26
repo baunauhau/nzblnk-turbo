@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/baunauhau/nzblnk-turbo/internal/index"
+	"github.com/baunauhau/nzblnk-turbo/internal/search"
 )
 
 //go:embed view.html
@@ -29,7 +30,7 @@ type ViewGroup struct {
 	Name     string    `json:"name"`
 	Articles []float64 `json:"articles"` // estimated articles per month (0 = unknown or none)
 	Rough    []bool    `json:"rough"`    // the estimate interpolates over more than a month
-	Lanes    []int     `json:"lanes"`    // lanes read (0..Lanes)
+	Days     []uint64  `json:"days"`     // days read: bit d-1 = day d (UTC)
 	Imported []bool    `json:"imported"` // names from the local header index (extent unknown)
 	Records  []int     `json:"records"`
 	Bytes    []int64   `json:"bytes"`
@@ -42,7 +43,6 @@ type ViewGroup struct {
 type View struct {
 	First       string      `json:"first"`
 	Months      int         `json:"months"`
-	Lanes       int         `json:"lanes"`
 	Groups      []ViewGroup `json:"groups"`
 	Connections int         `json:"connections"` // for the estimates
 	Rate        int         `json:"rate"`        // overview lines per second and connection (measured on old ranges, 20k at a time)
@@ -61,16 +61,17 @@ func monthIndex(first, m time.Time) int {
 }
 
 // BuildView sums up the store and the date points of the cache for the page.
-func BuildView(st *Store, cacheDir string, connections int, now time.Time) (View, error) {
+// live adds date points not in the cache yet (a running map).
+func BuildView(st *Store, cacheDir string, connections int, now time.Time, live map[string][]search.DatePoint) (View, error) {
 	first, _ := MonthStart(FirstMonth)
 	cur, _ := MonthStart(MonthOf(now))
 	n := monthIndex(first, cur) + 1
-	v := View{First: FirstMonth, Months: n, Lanes: Lanes, Connections: connections, Rate: 1700}
+	v := View{First: FirstMonth, Months: n, Connections: connections, Rate: 1700}
 	groups := map[string]*ViewGroup{}
 	get := func(name string) *ViewGroup {
 		g := groups[name]
 		if g == nil {
-			g = &ViewGroup{Name: name, Articles: make([]float64, n), Rough: make([]bool, n), Lanes: make([]int, n),
+			g = &ViewGroup{Name: name, Articles: make([]float64, n), Rough: make([]bool, n), Days: make([]uint64, n),
 				Imported: make([]bool, n), Records: make([]int, n), Bytes: make([]int64, n)}
 			groups[name] = g
 		}
@@ -90,6 +91,11 @@ func BuildView(st *Store, cacheDir string, connections int, now time.Time) (View
 				best[name] = pts
 			}
 		}
+	}
+	for name, extra := range live {
+		pts := append(append(datePoints(nil), best[name]...), extra...)
+		sort.Slice(pts, func(i, j int) bool { return pts[i].Date.Before(pts[j].Date) })
+		best[name] = pts
 	}
 	for name, pts := range best {
 		g := get(name)
@@ -125,7 +131,7 @@ func BuildView(st *Store, cacheDir string, connections int, now time.Time) (View
 			continue
 		}
 		g := get(t.Group)
-		g.Lanes[i] = LaneCount(t.Lanes)
+		g.Days[i] = t.Days
 		g.Imported[i] = t.Imported
 		g.Records[i] += t.Records
 		g.Bytes[i] += t.Bytes
@@ -205,10 +211,11 @@ func Handler(st *Store, cacheDir string, cr *Crawler) http.Handler {
 	})
 	mux.HandleFunc("GET /api/view", func(w http.ResponseWriter, r *http.Request) {
 		conns, maxConns := 10, 0
+		var live map[string][]search.DatePoint
 		if cr != nil {
-			conns, maxConns = cr.Connections(), cr.MaxConns
+			conns, maxConns, live = cr.Connections(), cr.MaxConns, cr.MapPoints()
 		}
-		v, err := BuildView(st, cacheDir, conns, time.Now())
+		v, err := BuildView(st, cacheDir, conns, time.Now(), live)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return

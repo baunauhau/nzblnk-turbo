@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"html"
-	"math/rand/v2"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,12 +21,10 @@ import (
 // CrawlSource marks shards read from a news server.
 const CrawlSource = "crawl"
 
-// Job kinds and modes.
+// Job kinds.
 const (
 	KindMap   = "map"   // look up where every month of a group starts (date points)
-	KindCrawl = "crawl" // read a month (Mode full or sample = one lane)
-	ModeFull  = "full"
-	ModeLane  = "sample"
+	KindCrawl = "crawl" // read the days of a month not read yet (or one day)
 )
 
 // Job states.
@@ -39,12 +36,12 @@ const (
 	StateFailed    = "failed"
 )
 
-// JobSpec is what the page asks for: a month, or a whole year (Month = YYYY).
+// JobSpec is what the page asks for: Span is a year (YYYY), a month (YYYY-MM) or a day
+// (YYYY-MM-DD, UTC) to read; a map needs none.
 type JobSpec struct {
 	Kind  string `json:"kind"`
 	Group string `json:"group"`
-	Month string `json:"month"`
-	Mode  string `json:"mode"`
+	Span  string `json:"span"`
 }
 
 // Job is one step of the pipeline, as the page shows it.
@@ -53,8 +50,7 @@ type Job struct {
 	Kind    string    `json:"kind"`
 	Group   string    `json:"group"`
 	Month   string    `json:"month,omitempty"`
-	Mode    string    `json:"mode,omitempty"`
-	Lane    int       `json:"lane"`
+	Day     int       `json:"day,omitempty"` // 0 = the days of the month not read yet
 	State   string    `json:"state"`
 	Read    int64     `json:"read"`  // articles read
 	Total   int64     `json:"total"` // articles to read (0 = not known yet)
@@ -84,6 +80,7 @@ type Crawler struct {
 	wake    chan struct{}
 	conns   atomic.Int32 // connections for the next job
 	live    map[int]*progress
+	points  map[string][]search.DatePoint // dates found by a running map, for the view
 }
 
 type progress struct{ read, total, names atomic.Int64 }
@@ -91,7 +88,7 @@ type progress struct{ read, total, names atomic.Int64 }
 // NewCrawler returns a crawler; Run must be started for jobs to run.
 func NewCrawler(st *Store, cfg nntp.Config, host string, maxConns int, dates func(string) search.DateCache) *Crawler {
 	c := &Crawler{Store: st, NNTP: cfg, Host: host, MaxConns: maxConns, Dates: dates, wake: make(chan struct{}, 1),
-		live: map[int]*progress{}}
+		live: map[int]*progress{}, points: map[string][]search.DatePoint{}}
 	c.conns.Store(int32(min(10, maxConns)))
 	return c
 }
@@ -113,31 +110,40 @@ func (c *Crawler) now() time.Time {
 	return time.Now()
 }
 
-// Add queues the jobs for a spec: a year becomes its months (up to the current one).
+// Add queues the jobs for a spec: a year becomes its months (up to the current one); only
+// days over (UTC) are read.
 func (c *Crawler) Add(s JobSpec) ([]Job, error) {
 	s.Group = strings.ToLower(strings.TrimSpace(s.Group))
 	if !safeGroup.MatchString(s.Group) {
 		return nil, errors.New("not a group name")
 	}
-	var months []string
+	var crawl []Job
 	switch s.Kind {
 	case KindMap:
 	case KindCrawl:
-		if s.Mode != ModeFull && s.Mode != ModeLane {
-			return nil, errors.New("mode must be full or sample")
-		}
-		if len(s.Month) == 4 {
-			cur := MonthOf(c.now())
+		cur := MonthOf(c.now())
+		switch len(s.Span) {
+		case 4:
 			for m := 1; m <= 12; m++ {
-				if mm := fmt.Sprintf("%s-%02d", s.Month, m); mm <= cur {
-					months = append(months, mm)
+				if mm := fmt.Sprintf("%s-%02d", s.Span, m); mm <= cur && Days(mm) > 0 {
+					crawl = append(crawl, Job{Month: mm})
 				}
 			}
-		} else if _, err := MonthStart(s.Month); err == nil {
-			months = []string{s.Month}
+		case 7:
+			if Days(s.Span) > 0 && s.Span <= cur {
+				crawl = []Job{{Month: s.Span}}
+			}
+		case 10:
+			if d, err := time.Parse(time.DateOnly, s.Span); err == nil {
+				if !d.AddDate(0, 0, 1).After(c.now()) {
+					crawl = []Job{{Month: MonthOf(d), Day: d.Day()}}
+				} else {
+					return nil, errors.New("this day is not over yet (UTC)")
+				}
+			}
 		}
-		if len(months) == 0 {
-			return nil, errors.New("no such month")
+		if len(crawl) == 0 {
+			return nil, errors.New("no such day, month or year")
 		}
 	default:
 		return nil, errors.New("unknown kind")
@@ -154,8 +160,8 @@ func (c *Crawler) Add(s JobSpec) ([]Job, error) {
 	if s.Kind == KindMap {
 		add(&Job{Kind: KindMap, Group: s.Group})
 	}
-	for _, m := range months {
-		add(&Job{Kind: KindCrawl, Group: s.Group, Month: m, Mode: s.Mode, Lane: -1})
+	for _, cj := range crawl {
+		add(&Job{Kind: KindCrawl, Group: s.Group, Month: cj.Month, Day: cj.Day})
 	}
 	if len(c.jobs) > 200 { // forget old finished jobs
 		var keep []*Job
@@ -290,8 +296,15 @@ func (c *Crawler) mapGroup(ctx context.Context, pl *pool.Pool, dc search.DateCac
 		targets = append(targets, t)
 	}
 	p.total.Store(int64(len(targets)))
+	defer func() {
+		c.mu.Lock()
+		delete(c.points, j.Group)
+		c.mu.Unlock()
+	}()
+	// a month's start to within 12 hours is enough for its article count (a read of
+	// days looks up the days more closely)
 	if _, err := search.Dates(ctx, pl, search.DateOptions{Group: j.Group, First: info.First, Last: info.Last,
-		Workers: conns, Tolerance: time.Hour, Cache: dc, Watch: &mapWatch{p: p, targets: targets}}, targets); err != nil {
+		Workers: conns, Tolerance: 12 * time.Hour, Cache: dc, Watch: &mapWatch{c: c, p: p, targets: targets}}, targets); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("%d months mapped, %s articles in the group", len(targets), short(info.Last-info.First+1)), nil
@@ -307,62 +320,69 @@ func short(n int) string {
 	return fmt.Sprint(n)
 }
 
-// crawl reads a month (or one lane of it) and stores a shard of the names seen twice.
+// crawl reads the days of a month not read yet (or one day) and stores a shard of the
+// names seen twice. Days are found by their date: each run of days is read in one piece.
 func (c *Crawler) crawl(ctx context.Context, pl *pool.Pool, dc search.DateCache, j *Job, p *progress, info nntp.GroupInfo, conns int) (string, error) {
 	start, _ := MonthStart(j.Month)
 	end := start.AddDate(0, 1, 0)
-	have, cells := Lanes0(c.Store, j.Group, j.Month)
-	if have == AllLanes {
-		return "already complete", nil
+	have := DaysRead(c.Store, j.Group, j.Month)
+	now := c.now()
+	day := func(d int) time.Time { return start.AddDate(0, 0, d-1) } // start of day d
+	var want []int
+	for d := 1; d <= Days(j.Month); d++ {
+		if (j.Day == 0 || d == j.Day) && have&(1<<(d-1)) == 0 && !day(d+1).After(now) {
+			want = append(want, d)
+		}
+	}
+	if len(want) == 0 {
+		if j.Day != 0 || DayCount(have) == Days(j.Month) {
+			return "already read", nil
+		}
+		return "no day over yet that is not read", nil
+	}
+	var targets []time.Time
+	for _, d := range want {
+		if len(targets) == 0 || !targets[len(targets)-1].Equal(day(d)) {
+			targets = append(targets, day(d))
+		}
+		targets = append(targets, day(d+1))
 	}
 	res, err := search.Dates(ctx, pl, search.DateOptions{Group: j.Group, First: info.First, Last: info.Last,
-		Workers: conns, Tolerance: 10 * time.Minute, Cache: dc}, []time.Time{start, end})
+		Workers: conns, Tolerance: 10 * time.Minute, MinSpan: 1000, Cache: dc}, targets)
 	if err != nil {
 		return "", err
 	}
-	a0, a1 := res[0].Low.Article, res[1].High.Article-1
-	if res[0].Low.Date.IsZero() {
-		a0 = info.First
+	at := map[time.Time]search.Bracket{}
+	for _, b := range res {
+		at[b.Target] = b
 	}
-	if res[1].High.Date.IsZero() {
-		a1 = info.Last
-	}
-	if a1 < a0 {
-		return "no articles in this month", nil
-	}
-	// a lane is a contiguous fiftieth of the month: servers answer a command for few
-	// articles of old months as slowly as one for 20,000, so scattered cells are slow
-	if cells == 0 {
-		cells = Lanes
-	}
-	part := func(k int) nntp.Range {
-		size := float64(a1-a0+1) / float64(cells)
-		return nntp.Range{First: a0 + int(float64(k)*size), Last: a0 + int(float64(k+1)*size) - 1}
-	}
-	todo := []nntp.Range{{First: a0, Last: a1}}
-	lanes := AllLanes
-	if j.Mode == ModeLane {
-		var free []int
-		for k := 0; k < Lanes; k++ {
-			if have&(1<<k) == 0 {
-				free = append(free, k)
-			}
+	from := func(t time.Time) int { // the first article of the day starting at t (a little before)
+		if b := at[t]; !b.Low.Date.IsZero() {
+			return b.Low.Article
 		}
-		lane := free[rand.IntN(len(free))]
-		c.mu.Lock()
-		j.Lane = lane
-		c.mu.Unlock()
-		lanes = 1 << lane
-		todo = nil
-		for k := lane; k < cells; k += Lanes {
-			todo = append(todo, part(k))
+		return info.First
+	}
+	upto := func(t time.Time) int { // the last article before t (a little after)
+		if b := at[t]; !b.High.Date.IsZero() {
+			return b.High.Article
 		}
+		return info.Last
 	}
 	var ranges []nntp.Range // in pieces of 20,000 for the workers
-	for _, r := range todo {
-		for a := r.First; a <= r.Last; a += 20_000 {
-			ranges = append(ranges, nntp.Range{First: a, Last: min(a+19_999, r.Last)})
+	var mask uint64
+	for i := 0; i < len(want); {
+		k := i
+		for k+1 < len(want) && want[k+1] == want[k]+1 {
+			k++
 		}
+		a0, a1 := from(day(want[i])), upto(day(want[k]+1))
+		for a := a0; a <= a1; a += 20_000 {
+			ranges = append(ranges, nntp.Range{First: a, Last: min(a+19_999, a1)})
+		}
+		for _, d := range want[i : k+1] {
+			mask |= 1 << (d - 1)
+		}
+		i = k + 1
 	}
 	var total int64
 	for _, r := range ranges {
@@ -405,15 +425,12 @@ func (c *Crawler) crawl(ctx context.Context, pl *pool.Pool, dc search.DateCache,
 		return "", err
 	}
 	recs := names.records(start, end)
-	if _, err := c.Store.Put(Shard{Header: Header{Group: j.Group, Month: j.Month, HashBits: MaxHashBits, Lanes: lanes,
-		Cells: cells, Articles: p.read.Load(), Source: CrawlSource}, Records: recs}); err != nil {
+	if _, err := c.Store.Put(Shard{Header: Header{Group: j.Group, Month: j.Month, HashBits: MaxHashBits, Days: mask,
+		Articles: p.read.Load(), Source: CrawlSource}, Records: recs}); err != nil {
 		return "", err
 	}
 	p.names.Store(int64(len(recs)))
-	what := "all lanes"
-	if j.Mode == ModeLane {
-		what = fmt.Sprintf("lane %d of %d", bitIndex(lanes), Lanes)
-	}
+	what := dayList(mask)
 	return fmt.Sprintf("%s: %d names from %s articles", what, len(recs), short(int(p.read.Load()))), nil
 }
 
@@ -525,36 +542,49 @@ func (x *names) records(start, end time.Time) []Record {
 	return out
 }
 
-// Lanes0 returns the lanes of a tile read so far and the cell count its shards use.
-func Lanes0(st *Store, group, month string) (lanes uint64, cells int) {
+// DaysRead returns the days of a month read so far.
+func DaysRead(st *Store, group, month string) (days uint64) {
 	sfs, err := st.shards(group)
 	if err != nil {
-		return 0, 0
+		return 0
 	}
 	for _, sf := range sfs {
 		if sf.header.Month == month {
-			lanes |= sf.header.Lanes
-			if cells == 0 {
-				cells = sf.header.Cells
-			}
+			days |= sf.header.Days
 		}
 	}
-	return lanes, cells
+	return days
 }
 
-func bitIndex(l uint64) int {
-	for i := 0; i < 64; i++ {
-		if l&(1<<i) != 0 {
-			return i
+// dayList writes a day mask as "days 1-5, 9".
+func dayList(mask uint64) string {
+	var parts []string
+	for d := 1; d <= 31; d++ {
+		if mask&(1<<(d-1)) == 0 {
+			continue
 		}
+		e := d
+		for e+1 <= 31 && mask&(1<<e) != 0 {
+			e++
+		}
+		if e > d {
+			parts = append(parts, fmt.Sprintf("%d-%d", d, e))
+		} else {
+			parts = append(parts, fmt.Sprint(d))
+		}
+		d = e
 	}
-	return -1
+	if len(parts) == 1 && !strings.Contains(parts[0], "-") {
+		return "day " + parts[0]
+	}
+	return "days " + strings.Join(parts, ", ")
 }
 
 // mapWatch counts the months whose start is known to within the tolerance (read = months
 // placed, from the answers so far: a month is placed once probes on both sides of its
 // start are less than an hour apart).
 type mapWatch struct {
+	c       *Crawler
 	p       *progress
 	targets []time.Time
 	mu      sync.Mutex
@@ -568,9 +598,13 @@ func (w *mapWatch) DateAnswer(group string, n int, date time.Time) {
 	if date.IsZero() {
 		return
 	}
+	pt := search.DatePoint{Article: n, Date: date}
+	w.c.mu.Lock()
+	w.c.points[group] = append(w.c.points[group], pt)
+	w.c.mu.Unlock()
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.pts = append(w.pts, search.DatePoint{Article: n, Date: date})
+	w.pts = append(w.pts, pt)
 	placed := 0
 	for _, t := range w.targets {
 		var lo, hi time.Time
@@ -582,7 +616,7 @@ func (w *mapWatch) DateAnswer(group string, n int, date time.Time) {
 				hi = pt.Date
 			}
 		}
-		if !lo.IsZero() && !hi.IsZero() && hi.Sub(lo) <= 2*time.Hour {
+		if !lo.IsZero() && !hi.IsZero() && hi.Sub(lo) <= 24*time.Hour {
 			placed++
 		}
 	}
@@ -600,3 +634,14 @@ func (w *mapWatch) ScanHit(group string, n int)                                 
 func (w *mapWatch) ScanPost(group string, files []match.FileProgress, total int) {}
 func (w *mapWatch) ScanNote(group, note string)                                  {}
 func (w *mapWatch) ScanDone(group string, err error)                             {}
+
+// MapPoints returns the dates a running map has found so far, per group.
+func (c *Crawler) MapPoints() map[string][]search.DatePoint {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := map[string][]search.DatePoint{}
+	for g, pts := range c.points {
+		out[g] = append([]search.DatePoint(nil), pts...)
+	}
+	return out
+}

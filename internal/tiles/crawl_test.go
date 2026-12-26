@@ -58,39 +58,40 @@ func TestCrawl(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go cr.Run(ctx)
-	if _, err := cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Month: "2016-08", Mode: ModeLane}); err != nil {
+	// the day of the post (article 50,000 is 1,000,000 s after the start: 12 August 13:46)
+	if _, err := cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016-08-12"}); err != nil {
 		t.Fatal(err)
 	}
-	jobs := waitJobs(t, cr)
-	j := jobs[0]
-	if j.State != StateDone || j.Lane < 0 || j.Read < 1_000 || j.Read > 4_000 || j.Total != j.Read {
-		t.Fatalf("lane: %+v", j)
+	j := waitJobs(t, cr)[0]
+	if j.State != StateDone || j.Read < 4_320 || j.Read > 7_000 || j.Total != j.Read || j.Names == 0 {
+		t.Fatalf("day: %+v", j)
 	}
-	lanes, cells := Lanes0(st, "alt.binaries.test", "2016-08")
-	if lanes != 1<<j.Lane || cells != Lanes {
-		t.Fatalf("lanes %b cells %d", lanes, cells)
-	}
-	// the whole month: the post is found, dated by its first article
-	cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Month: "2016-08", Mode: ModeFull})
-	jobs = waitJobs(t, cr)
-	if j := jobs[1]; j.State != StateDone || j.Read < 99_000 || j.Names == 0 {
-		t.Fatalf("full: %+v", j)
+	if d := DaysRead(st, "alt.binaries.test", "2016-08"); d != 1<<11 {
+		t.Fatalf("days %b", d)
 	}
 	hits, _ := st.Lookup("Garden.Photos.2016")
 	want := time.Date(2016, 8, 1, 0, 0, 0, 0, time.UTC).Add(50_000 * 20 * time.Second).Truncate(time.Minute)
-	if len(hits) == 0 || !hits[0].Time.Equal(want) || hits[0].HashBits != 64 {
+	if len(hits) != 1 || !hits[0].Time.Equal(want) || hits[0].HashBits != 64 {
 		t.Fatalf("%+v want %s", hits, want)
 	}
 	if c := Candidates(hits); len(c) != 1 || c[0].Weak {
 		t.Fatalf("%+v", c)
 	}
+	// the rest of the month: the other days only
+	cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016-08"})
+	jobs := waitJobs(t, cr)
+	if j := jobs[1]; j.State != StateDone || j.Read < 95_000 || j.Read > 97_000 || j.Note == "" {
+		t.Fatalf("month: %+v", j)
+	}
+	if d := DaysRead(st, "alt.binaries.test", "2016-08"); d != AllDays("2016-08") {
+		t.Fatalf("days %b", d)
+	}
 	// single subjects are not kept
 	if n := len(jobsNames(st)); n > 10 {
 		t.Fatalf("%d names kept", n)
 	}
-	// complete: nothing more to read
-	cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Month: "2016-08", Mode: ModeLane})
-	if j := waitJobs(t, cr)[2]; j.State != StateDone || j.Note != "already complete" {
+	cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016-08"})
+	if j := waitJobs(t, cr)[2]; j.State != StateDone || j.Note != "already read" {
 		t.Fatalf("%+v", j)
 	}
 }
@@ -99,16 +100,14 @@ func jobsNames(st *Store) []Record {
 	sfs, _ := st.shards("alt.binaries.test")
 	var out []Record
 	for _, sf := range sfs {
-		if sf.header.Lanes == AllLanes {
-			out = append(out, make([]Record, sf.n)...)
-		}
+		out = append(out, make([]Record, sf.n)...)
 	}
 	return out
 }
 
 func TestCrawlYearMapCancel(t *testing.T) {
 	cr, _ := crawlServer(t)
-	jobs, err := cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Month: "2016", Mode: ModeLane})
+	jobs, err := cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016"})
 	if err != nil || len(jobs) != 9 || jobs[0].Month != "2016-01" || jobs[8].Month != "2016-09" {
 		t.Fatalf("%v %+v", err, jobs)
 	}
@@ -118,8 +117,9 @@ func TestCrawlYearMapCancel(t *testing.T) {
 			t.Fatalf("%+v", j)
 		}
 	}
-	for _, bad := range []JobSpec{{Kind: "x", Group: "a.b"}, {Kind: KindCrawl, Group: "../a", Month: "2016-08", Mode: ModeFull},
-		{Kind: KindCrawl, Group: "a.b", Month: "2016-13", Mode: ModeFull}, {Kind: KindCrawl, Group: "a.b", Month: "2016-08"}} {
+	for _, bad := range []JobSpec{{Kind: "x", Group: "a.b"}, {Kind: KindCrawl, Group: "../a", Span: "2016-08"},
+		{Kind: KindCrawl, Group: "a.b", Span: "2016-13"}, {Kind: KindCrawl, Group: "a.b", Span: "2016-09-15"},
+		{Kind: KindCrawl, Group: "a.b", Span: "2016-10"}, {Kind: KindCrawl, Group: "a.b"}} {
 		if _, err := cr.Add(bad); err == nil {
 			t.Errorf("accepted %+v", bad)
 		}
@@ -136,7 +136,7 @@ func TestCrawlYearMapCancel(t *testing.T) {
 		t.Fatalf("%d date points", len(pts))
 	}
 	// a running job is cancelled
-	cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Month: "2016-08", Mode: ModeFull})
+	cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016-08"})
 	for cr.Jobs()[len(cr.Jobs())-1].State == StateQueued {
 		time.Sleep(time.Millisecond)
 	}

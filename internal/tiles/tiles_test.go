@@ -15,8 +15,8 @@ import (
 
 func TestEncodeDecode(t *testing.T) {
 	h := index.NameHashes("Garden.Photos.2016")[0]
-	s := Shard{Header: Header{Group: "alt.binaries.test", Month: "2016-08", HashBits: MaxHashBits, Lanes: 1 << 7,
-		Cells: 4000, Source: "crawl"},
+	s := Shard{Header: Header{Group: "alt.binaries.test", Month: "2016-08", HashBits: MaxHashBits, Days: 1 << 7,
+		Source: "crawl"},
 		Records: []Record{{Hash: h, Minute: 300}, {Hash: 1 << 40, Minute: 2}, {Hash: h, Minute: 300}}}
 	data, err := Encode(s)
 	if err != nil {
@@ -26,7 +26,7 @@ func TestEncodeDecode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Group != s.Group || got.Lanes != s.Lanes || len(got.Records) != 2 {
+	if got.Group != s.Group || got.Days != s.Days || len(got.Records) != 2 {
 		t.Fatalf("%+v", got)
 	}
 	if m := got.Find(h); len(m) != 1 || m[0] != 300 {
@@ -41,7 +41,7 @@ func TestEncodeDecode(t *testing.T) {
 	if _, err := Encode(Shard{Header: Header{Group: "g", Month: "2016-13", HashBits: 64}}); err == nil {
 		t.Fatal("bad month accepted")
 	}
-	if LaneCount(AllLanes) != Lanes || ID(data) == ID(append(data, 0)) {
+	if DayCount(AllDays("2016-02")) != 29 || DayCount(AllDays("2015-02")) != 28 || Days("2016-08") != 31 || ID(data) == ID(append(data, 0)) {
 		t.Fatal("lanes or id")
 	}
 }
@@ -50,7 +50,7 @@ func TestStoreLookup(t *testing.T) {
 	st := NewStore(t.TempDir())
 	h := index.NameHashes("Garden.Photos.2016")[0]
 	for _, sh := range []Shard{
-		{Header: Header{Group: "alt.binaries.test", Month: "2016-08", HashBits: 64, Lanes: AllLanes, Source: "crawl"},
+		{Header: Header{Group: "alt.binaries.test", Month: "2016-08", HashBits: 64, Days: AllDays("2016-08"), Source: "crawl"},
 			Records: []Record{{Hash: h, Minute: 60 * 24 * 5}}},
 		{Header: Header{Group: "alt.binaries.other", Month: "2017-01", HashBits: 32, Source: ImportSource, SlackHours: 3},
 			Records: []Record{{Hash: h, Minute: 10}, {Hash: 5 << 32, Minute: 1}}},
@@ -76,7 +76,7 @@ func TestStoreLookup(t *testing.T) {
 		t.Fatalf("%v", hits)
 	}
 	ts, _ := st.Tiles()
-	if len(ts) != 2 || ts[0].Group != "alt.binaries.other" || !ts[0].Imported || ts[1].Lanes != AllLanes || ts[1].Records != 1 {
+	if len(ts) != 2 || ts[0].Group != "alt.binaries.other" || !ts[0].Imported || ts[1].Days != AllDays("2016-08") || ts[1].Records != 1 {
 		t.Fatalf("%+v", ts)
 	}
 	if n, _ := st.RemoveSource(ImportSource); n != 1 {
@@ -149,7 +149,7 @@ func TestViewAndHandler(t *testing.T) {
 	if _, err := ImportCache(cache, st); err != nil {
 		t.Fatal(err)
 	}
-	v, err := BuildView(st, cache, 10, time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC))
+	v, err := BuildView(st, cache, 10, time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -132,6 +132,30 @@ func (s *Store) shards(group string) ([]shardFile, error) {
 	return out, nil
 }
 
+// RemoveOld deletes shards of an earlier format (they cannot be read any more).
+func (s *Store) RemoveOld() (int, error) {
+	paths, err := filepath.Glob(filepath.Join(s.dir, "*", "*", "*"+ext))
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, p := range paths {
+		f, err := os.Open(p)
+		if err != nil {
+			continue
+		}
+		head := make([]byte, len(magic))
+		_, err = io.ReadFull(f, head)
+		f.Close()
+		if err == nil && strings.HasPrefix(string(head), magicAny) && string(head) != magic {
+			if os.Remove(p) == nil {
+				n++
+			}
+		}
+	}
+	return n, nil
+}
+
 // RemoveSource deletes the shards of a source (e.g. an earlier import) in all tiles.
 func (s *Store) RemoveSource(source string) (int, error) {
 	sfs, err := s.shards("")
@@ -156,7 +180,7 @@ type TileInfo struct {
 	Shards       int
 	Records      int
 	Bytes        int64
-	Lanes        uint64 // lanes read by any shard
+	Days         uint64 // days read by any shard
 	Imported     bool   // has shards of unknown extent
 	SlackHours   float64
 	// Crawled: articles read by crawls and the names they kept (for the names per article)
@@ -182,8 +206,8 @@ func (s *Store) Tiles() ([]TileInfo, error) {
 		t.Shards++
 		t.Records += sf.n
 		t.Bytes += sf.size
-		t.Lanes |= sf.header.Lanes
-		t.Imported = t.Imported || sf.header.Lanes == 0
+		t.Days |= sf.header.Days
+		t.Imported = t.Imported || sf.header.Days == 0
 		t.SlackHours = max(t.SlackHours, sf.header.SlackHours)
 		if sf.header.Source == CrawlSource && sf.header.Articles > 0 {
 			t.Crawled += sf.header.Articles

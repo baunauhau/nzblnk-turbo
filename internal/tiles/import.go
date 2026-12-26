@@ -101,6 +101,7 @@ func ImportCache(cacheDir string, st *Store) (ImportReport, error) {
 			return rep, err
 		}
 	}
+	st.RemoveOld()
 	if _, err := st.RemoveSource(ImportSource); err != nil {
 		return rep, err
 	}
