@@ -67,7 +67,7 @@ func TestCrawl(t *testing.T) {
 		t.Fatalf("lane: %+v", j)
 	}
 	lanes, cells := Lanes0(st, "alt.binaries.test", "2016-08")
-	if lanes != 1<<j.Lane || cells < 900 || cells > 1_100 {
+	if lanes != 1<<j.Lane || cells != Lanes {
 		t.Fatalf("lanes %b cells %d", lanes, cells)
 	}
 	// the whole month: the post is found, dated by its first article
@@ -134,16 +134,6 @@ func TestCrawlYearMapCancel(t *testing.T) {
 	}
 	if pts := cr.Dates("test").Points("alt.binaries.test"); len(pts) < 2 {
 		t.Fatalf("%d date points", len(pts))
-	}
-	// small ranges too slow: a contiguous fiftieth
-	cr.MinCellRate = 1e12
-	cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Month: "2016-08", Mode: ModeLane})
-	all = waitJobs(t, cr)
-	if j := all[len(all)-1]; j.State != StateDone || j.Read < 1_000 || j.Read > 4_000 {
-		t.Fatalf("%+v", j)
-	}
-	if _, cells := Lanes0(cr.Store, "alt.binaries.test", "2016-08"); cells != Lanes {
-		t.Fatalf("cells %d", cells)
 	}
 	// a running job is cancelled
 	cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Month: "2016-08", Mode: ModeFull})

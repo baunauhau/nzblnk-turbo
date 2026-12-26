@@ -22,9 +22,6 @@ import (
 // CrawlSource marks shards read from a news server.
 const CrawlSource = "crawl"
 
-// cellArticles: a cell is about this many articles.
-const cellArticles = 100
-
 // Job kinds and modes.
 const (
 	KindMap   = "map"   // look up where every month of a group starts (date points)
@@ -78,9 +75,6 @@ type Crawler struct {
 	// MaxConns: the most connections a job may use (the plan's limit for this program)
 	MaxConns int
 	Now      func() time.Time
-	// MinCellRate: articles per second and connection below which a lane is read in
-	// contiguous parts (0 = 600)
-	MinCellRate float64
 
 	mu      sync.Mutex
 	jobs    []*Job
@@ -336,15 +330,16 @@ func (c *Crawler) crawl(ctx context.Context, pl *pool.Pool, dc search.DateCache,
 	if a1 < a0 {
 		return "no articles in this month", nil
 	}
-	fine := cells == 0 && j.Mode == ModeLane
+	// a lane is a contiguous fiftieth of the month: servers answer a command for few
+	// articles of old months as slowly as one for 20,000, so scattered cells are slow
 	if cells == 0 {
-		cells = max(Lanes, (a1-a0+1)/cellArticles)
+		cells = Lanes
 	}
-	cellRange := func(k int) nntp.Range {
+	part := func(k int) nntp.Range {
 		size := float64(a1-a0+1) / float64(cells)
 		return nntp.Range{First: a0 + int(float64(k)*size), Last: a0 + int(float64(k+1)*size) - 1}
 	}
-	var ranges []nntp.Range
+	todo := []nntp.Range{{First: a0, Last: a1}}
 	lanes := AllLanes
 	if j.Mode == ModeLane {
 		var free []int
@@ -358,36 +353,15 @@ func (c *Crawler) crawl(ctx context.Context, pl *pool.Pool, dc search.DateCache,
 		j.Lane = lane
 		c.mu.Unlock()
 		lanes = 1 << lane
-		// small cells cost a command each: some servers take seconds per command on old
-		// articles; then the month is read in contiguous fiftieths instead (cells = lanes)
-		if fine && cells > Lanes {
-			var probe []nntp.Range
-			for k := lane; k < cells && len(probe) < 5; k += Lanes * 7 {
-				probe = append(probe, cellRange(k))
-			}
-			rate, err := probeRate(ctx, pl, j.Group, probe)
-			if err != nil {
-				return "", err
-			}
-			if rate < c.minCellRate() {
-				cells = Lanes
-				c.setNote(j, fmt.Sprintf("small ranges slow here (%.0f articles/s): reading a contiguous fiftieth", rate))
-			}
-		}
+		todo = nil
 		for k := lane; k < cells; k += Lanes {
-			if r := cellRange(k); r.Last >= r.First {
-				if cells == Lanes { // contiguous: in pieces for the workers
-					for a := r.First; a <= r.Last; a += 20_000 {
-						ranges = append(ranges, nntp.Range{First: a, Last: min(a+19_999, r.Last)})
-					}
-					continue
-				}
-				ranges = append(ranges, r)
-			}
+			todo = append(todo, part(k))
 		}
-	} else {
-		for a := a0; a <= a1; a += 20_000 {
-			ranges = append(ranges, nntp.Range{First: a, Last: min(a+19_999, a1)})
+	}
+	var ranges []nntp.Range // in pieces of 20,000 for the workers
+	for _, r := range todo {
+		for a := r.First; a <= r.Last; a += 20_000 {
+			ranges = append(ranges, nntp.Range{First: a, Last: min(a+19_999, r.Last)})
 		}
 	}
 	var total int64
@@ -396,11 +370,7 @@ func (c *Crawler) crawl(ctx context.Context, pl *pool.Pool, dc search.DateCache,
 	}
 	p.total.Store(total)
 	names := newNames(p)
-	// batches of ranges for the workers: a lane's cells pipelined, full chunks one by one
 	per := 1
-	if j.Mode == ModeLane && cells > Lanes {
-		per = 50
-	}
 	work := make(chan []nntp.Range)
 	go func() {
 		defer close(work)
@@ -443,9 +413,6 @@ func (c *Crawler) crawl(ctx context.Context, pl *pool.Pool, dc search.DateCache,
 	what := "all lanes"
 	if j.Mode == ModeLane {
 		what = fmt.Sprintf("lane %d of %d", bitIndex(lanes), Lanes)
-		if cells == Lanes {
-			what += " (contiguous: small ranges were slow)"
-		}
 	}
 	return fmt.Sprintf("%s: %d names from %s articles", what, len(recs), short(int(p.read.Load()))), nil
 }
@@ -582,39 +549,6 @@ func bitIndex(l uint64) int {
 		}
 	}
 	return -1
-}
-
-func (c *Crawler) minCellRate() float64 {
-	if c.MinCellRate > 0 {
-		return c.MinCellRate
-	}
-	return 600
-}
-
-func (c *Crawler) setNote(j *Job, note string) {
-	c.mu.Lock()
-	j.Note = note
-	c.mu.Unlock()
-}
-
-// probeRate reads a few cells on one connection: articles per second.
-func probeRate(ctx context.Context, pl *pool.Pool, group string, probe []nntp.Range) (float64, error) {
-	conn, err := pl.Get(ctx, group)
-	if err != nil {
-		return 0, err
-	}
-	n, t0 := 0, time.Now()
-	err = conn.OverviewPipelined(ctx, probe, func(i, num int, line []byte) error { n++; return nil })
-	if err != nil {
-		pl.Discard(conn)
-		return 0, err
-	}
-	pl.Put(conn)
-	var want int
-	for _, r := range probe {
-		want += r.Last - r.First + 1
-	}
-	return float64(max(n, want/2)) / max(time.Since(t0).Seconds(), 0.001), nil
 }
 
 // mapWatch counts the months whose start is known to within the tolerance (read = months
