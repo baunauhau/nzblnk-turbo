@@ -53,8 +53,11 @@ type ScanOptions struct {
 	Probes      []int
 	ProbeCoarse int
 	ProbeWindow int // default 100
-	KeepProbing int // default max(4, Workers/5)
-	Probe       func(value []byte) bool
+	// ProbeWindowAt, if set, gives the lines read at a probe position (0 = ProbeWindow):
+	// e.g. a little more far from the date, where probes stand further apart
+	ProbeWindowAt func(p int) int
+	KeepProbing   int // default max(4, Workers/5)
+	Probe         func(value []byte) bool
 
 	// for a live display (called under the scan's lock: keep them short): articles read
 	// (every 500 of a request, and each chunk once read completely), a probe read (hit:
@@ -338,8 +341,14 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 	runProbe := func(p int) {
 		pctx, cancel := context.WithCancel(ctx)
 		defer cancel()
+		w := opts.ProbeWindow
+		if opts.ProbeWindowAt != nil {
+			if x := opts.ProbeWindowAt(p); x > 0 {
+				w = x
+			}
+		}
 		hit := 0
-		_ = fetch(pctx, p, min(p+opts.ProbeWindow-1, opts.Last), func(n int, v []byte) {
+		_ = fetch(pctx, p, min(p+w-1, opts.Last), func(n int, v []byte) {
 			if hit == 0 && opts.Probe(v) {
 				hit = n
 				cancel()
@@ -347,7 +356,7 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 		})
 		if opts.OnProbe != nil {
 			mu.Lock()
-			opts.OnProbe(p, min(p+opts.ProbeWindow-1, opts.Last), hit)
+			opts.OnProbe(p, min(p+w-1, opts.Last), hit)
 			mu.Unlock()
 		}
 		if hit == 0 {

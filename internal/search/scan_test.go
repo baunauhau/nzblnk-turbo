@@ -373,3 +373,28 @@ func TestScanDeadRange(t *testing.T) {
 		t.Fatalf("%d requests for one dead range", n)
 	}
 }
+
+// ProbeWindowAt widens the read of a probe: the post lies 500 articles after the only
+// probe position, out of reach of the default 100 lines.
+func TestScanProbeWindowAt(t *testing.T) {
+	for _, wide := range []bool{false, true} {
+		inPost := func(n int) bool { return n >= 1_500_500 && n < 1_500_600 }
+		num := func(v []byte) int {
+			var n int
+			fmt.Sscanf(string(v), "subject %d", &n)
+			return n
+		}
+		f := &fake{delay: func(int, int) time.Duration { return time.Millisecond }}
+		o := quick(ScanOptions{First: 1, Last: 2_000_000, Center: 100_000, Workers: 4, KeepProbing: 1,
+			Probe: func(v []byte) bool { return inPost(num(v)) }, Probes: []int{1_500_000}})
+		if wide {
+			o.ProbeWindowAt = func(p int) int { return 1000 }
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		st, _ := Scan(ctx, o, f.fetch, func(n int, _ []byte) bool { return inPost(n) })
+		cancel()
+		if (st.ProbeHit != 0) != wide {
+			t.Fatalf("wide %v: probe hit %d", wide, st.ProbeHit)
+		}
+	}
+}
