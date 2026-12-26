@@ -65,7 +65,8 @@ ${V.groups.length} groups · ~${num(all)} articles · ${size(bytes)} / ~${size(n
   s += '</span>';
   for (let y = 0; y < yrs; y++) {
     const yr = String(+V.first.slice(0, 4) + y), on = sel && sel.year === yr ? ' on' : '';
-    s += `<span class="yr${on}" data-y="${yr}" title="select ${yr}">${yr}</span>${' '.repeat(9)}`;
+    // the whole column (12 months and the gap) is the year's button
+    s += `<span class="yr${on}" data-y="${yr}" title="select ${yr}">${yr.padEnd(13)}</span>`;
   }
   s += '\n';
   const rule = `<span class="rule">${'─'.repeat(W + SW + 3 + yrs * 13)}</span>\n`;
@@ -126,8 +127,18 @@ function detail() {
       return `${esc(g.name.padEnd(30))} ~${num(ms.reduce((n, i) => n + g.articles[i], 0)).padStart(7)} articles · ${read} of ${days} days read · ${size(ms.reduce((n, i) => n + g.bytes[i], 0))}  ` +
         act(`load ${y}`, {kind: 'crawl', group: g.name, span: y}, cost(g, ms));
     };
+    // every group with something left to read in the year, for one button
+    const todo = V.groups.filter(g => cost(g, ms) > 0), total = todo.reduce((n, g) => n + cost(g, ms), 0);
+    const allBtn = `<button id="allyear"${V.crawl && todo.length ? '' : ' disabled'}>${esc(`queue ${y} in all groups (${todo.length})`)}${total > 0 ? ` ~${dur(total / (V.connections * V.rate))}, ${size(total * BYTES_PER_LINE)}` : ' complete'}</button>`;
     d.innerHTML = sel.g !== null ? `<b>${y}</b>   ${row(V.groups[sel.g])}\n\nClick a month for its days, or a year above for another year.`
-      : `<b>${y}</b> in all groups (select a group first to see only its year)\n\n` + V.groups.map(row).join('\n');
+      : `<b>${y}</b> in all groups (select a group first to see only its year)   ${allBtn}\n\n` + V.groups.map(row).join('\n');
+    const ab = d.querySelector('#allyear');
+    if (ab) ab.onclick = async () => {
+      ab.disabled = true;
+      for (const g of todo) if (!await post('api/jobs', {kind: 'crawl', group: g.name, span: y})) break;
+      pollJobs();
+    };
+    d.querySelectorAll('button[data-job]').forEach(b => b.onclick = async () => { if (await post('api/jobs', JSON.parse(b.dataset.job))) pollJobs(); });
     return;
   }
   const g = V.groups[sel.g];
