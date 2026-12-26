@@ -125,9 +125,10 @@ Programm. Konfiguration, Caches und Logs bleiben. Mehr in [INSTALL.md](INSTALL.m
 ## Wie läuft eine Suche ab?
 
 1. **Link lesen:** Header (`h=`), Gruppen (`g=`), Datum (`d=`), Titel (`t=`) und Passwort
-   (`p=`). Fehlt das Datum, fragt das Programm 5 Sekunden lang danach (`DD.MM.YYYY`,
-   `YYYY-MM-DD`, `today`, `yesterday`, `3d`, `12h`). Ohne Eingabe sucht es die letzten
-   72 Stunden.
+   (`p=`). Fehlt das Datum, fragt das Programm 60 Sekunden lang danach
+   (`date_prompt_seconds`; die erste Taste hält die Uhr an): `DD.MM.YYYY`, `YYYY-MM-DD`,
+   `today`, `yesterday`, `3d`, `12h`. Ein unlesbares Datum wird erneut erfragt, das
+   übernommene angezeigt. Ohne Eingabe sucht es die letzten 72 Stunden.
 2. **Die Quellen der Reihe nach** (`[sources] order`). NZBIndex und Binsearch antworten
    in unter einer Sekunde, wenn sie den Post kennen, Easynews (mit Zugang) in wenigen
    Sekunden. Ist eine NZB vollständig, ist die
@@ -210,9 +211,9 @@ die Ausgabe nicht in ein Terminal geht, und unter Windows außerhalb von Windows
 | Meldung | Bedeutung | Was tun? |
 |---|---|---|
 | `NZBIndex: nothing found` | Die Suchmaschine kennt den Post nicht. Ganz normal. | Nichts, die Direktsuche übernimmt. |
-| `No date in the link. Approximate posting date? …` | Der Link hat kein `d=`. | Datum eingeben oder 5 Sekunden warten. |
+| `No date in the link. Approximate posting date? …` | Der Link hat kein `d=`. | Datum eingeben oder warten (`date_prompt_seconds`, 60). |
 | `No date: searching back from now` | Kein Datum eingegeben: es werden die letzten 72 Stunden gelesen. | Bei einem älteren Post: neu starten und ein Datum eingeben. |
-| `Local index: seen … in …` | Der Postname wurde schon gesehen (von einer Suche oder beim Einlesen mit `--index`): die Direktsuche liest zuerst die Stunden um diese Zeit. Bei mehreren Posts unter dem Namen den nächsten am Link-Datum. | – |
+| `Local index: seen … in …` | Der Postname wurde schon gesehen (von einer früheren Suche): die Direktsuche liest zuerst die Stunden um diese Zeit. Bei mehreren Posts unter dem Namen den nächsten am Link-Datum. | – |
 | `Local index: … none near the link's date` | Der Name ist bekannt, aber von anderen Tagen (ein Repost): gesucht wird im Fenster des Links. | – |
 | `Not where the local index saw it: reading …` | Der Post war nicht zur bekannten Zeit da: das normale Fenster des Links wird zusätzlich gelesen, ohne das schon Gelesene. | – |
 | `Search order: … next (… articles)` | Welche Gruppe als nächste gelesen wird und wie groß ihr Fenster ist. | – |
@@ -546,7 +547,7 @@ header_index = true
 
 Alte Posts findet die Direktsuche genauso schnell, wenn der Link ein Datum hat; Datums-Cache
 und lokaler Index machen die zweite Suche in derselben Gruppe noch schneller. Fehlt das
-Datum, fragt das Programm 5 Sekunden lang danach (`24.12.2019`, `2019-12-24`, `3d`); ohne
+Datum, fragt das Programm 60 Sekunden lang danach (`24.12.2019`, `2019-12-24`, `3d`); ohne
 Eingabe sucht es die letzten 72 Stunden. Ein ungefähres Datum lohnt sich fast immer: ohne
 Datum ein Jahre altes Archiv zu durchsuchen dauert sehr lange. Findet NZBIndex, Binsearch
 oder Easynews einen Teil des Posts, kennt das Programm danach dessen Datum und liest nur
@@ -633,6 +634,7 @@ Standardwert. Texte in Anführungszeichen, Zahlen und `true`/`false` ohne.
 | `debug` | `false` | jede Suche schreibt ein Debug-Log (ohne Passwörter) |
 | `choose_category` | `false` | bei jedem Link die Kategorien des Ziels zur Wahl anbieten |
 | `choose_category_seconds` | `20` | so lange wartet die Wahl, dann gilt die vorgewählte (`0` = ohne Limit) |
+| `date_prompt_seconds` | `60` | so lange wartet die Frage nach dem Datum, wenn der Link keins hat (`0` = nicht fragen); Tippen hält die Uhr an |
 
 **`[folder]`** (für `target = folder`)
 
@@ -746,6 +748,12 @@ speichert bzw. schickt die NZB nicht. Fehlen dem Server Teile, steht das im Erge
 
 **Werden die Server gleichzeitig abgefragt?** Nein, nacheinander. Jeder bekommt seine
 eigenen Verbindungen (`connections`), sodass kein Tarif überschritten wird.
+
+**Ich habe mehrere Links auf einmal angeklickt.** Jeder öffnet ein eigenes Fenster. Die
+anderen Quellen laufen in allen zugleich, die Direktsuchen auf einem Server aber der Reihe
+nach: ein Fenster meldet "Waiting: another nzblnk-turbo window searches this server (1
+ahead)" und beginnt, wenn das vorige fertig ist. So hat jede Suche alle Verbindungen, und
+der Server weist keine ab.
 
 **Warum ist der zweite Server oft in Sekunden fertig?** Hat eine Quelle davor einen Teil
 des Posts gefunden (ein anderer Server, oder NZBIndex bzw. Binsearch mit einer

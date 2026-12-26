@@ -27,6 +27,9 @@ type Direct struct {
 	Index                  search.HeaderIndex // optional
 	Now                    func() time.Time   // for tests
 	DateMinSpan            int                // for tests: see search.FindRequest
+	// Turn (optional) waits for the direct searches of other programs on the same server;
+	// release ends this one's turn
+	Turn func(ctx context.Context, progress func(string)) (release func(), err error)
 
 	// what the last search read, so a wider one (Query.Widen) reads only the rest
 	lastKey  string
@@ -50,6 +53,13 @@ func (d *Direct) TimeWindow() bool { return true }
 func (d *Direct) Search(ctx context.Context, q Query) (*nzbparser.Nzb, error) {
 	if len(q.Groups) == 0 {
 		return nil, ErrNoGroups
+	}
+	if d.Turn != nil {
+		release, err := d.Turn(ctx, q.Progress)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
 	}
 	now := time.Now()
 	if d.Now != nil {

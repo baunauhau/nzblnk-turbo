@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"bufio"
 	"fmt"
 	"io"
 	"os"
@@ -10,20 +9,23 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/term"
 )
 
 // Terminal shows a run on the console.
 type Terminal struct {
-	Out     io.Writer
-	In      io.Reader
-	Color   bool // ANSI colours
-	Live    bool // overwrite the progress line (a real terminal)
-	mu      sync.Mutex
-	open    bool // a progress line is shown
-	input   *bufio.Reader
-	pending chan string // a read still running after a question timed out
+	Out    io.Writer
+	In     io.Reader
+	Color  bool // ANSI colours
+	Live   bool // overwrite the progress line (a real terminal)
+	mu     sync.Mutex
+	open   bool        // a progress line is shown
+	keys   chan []byte // the input, read in the background
+	rest   []byte      // input not used yet
+	skipLF bool        // a \r was the end of a line: a \n right after it belongs to it
+	esc    bool        // inside an escape sequence (cursor keys)
 }
 
 // Console returns a Terminal on stdout/stdin; colours and the live line only on a terminal.
@@ -79,30 +81,92 @@ func (t *Terminal) Progress(msg string) {
 }
 
 func (t *Terminal) readLine(timeout time.Duration) (string, bool) {
-	if t.input == nil {
-		t.input = bufio.NewReader(t.In)
-	}
-	// a read left running by a question that timed out gets the next line: it answers
-	// this question rather than being lost
-	if t.pending == nil {
-		ch := make(chan string, 1)
-		go func() {
-			line, _ := t.input.ReadString('\n')
-			ch <- strings.TrimSpace(line) // end of input counts as Enter
-		}()
-		t.pending = ch
-	}
+	t.startReading()
 	var timer <-chan time.Time
 	if timeout > 0 {
-		timer = time.After(timeout)
+		tm := time.NewTimer(timeout)
+		defer tm.Stop()
+		timer = tm.C
 	}
-	select {
-	case s := <-t.pending:
-		t.pending = nil
-		return s, true
-	case <-timer:
-		return "", false
+	// on a terminal the keys come one by one: the first one stops the timer, so an answer
+	// being typed is never cut off
+	echo := false
+	if f, ok := t.In.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
+		if restore, ok := keyMode(f); ok {
+			defer restore()
+			echo = true
+		}
 	}
+	show := func(s string) {
+		if echo {
+			t.mu.Lock()
+			fmt.Fprint(t.Out, s)
+			t.mu.Unlock()
+		}
+	}
+	var line []byte
+	for {
+		for len(t.rest) > 0 {
+			c := t.rest[0]
+			t.rest = t.rest[1:]
+			if t.skipLF && c == '\n' {
+				t.skipLF = false
+				continue
+			}
+			t.skipLF = false
+			timer = nil
+			switch {
+			case t.esc: // a cursor key and the like: left out
+				t.esc = c == '[' || c == 'O' || (c >= '0' && c <= '9') || c == ';'
+			case c == 0x1b:
+				t.esc = true
+			case c == '\r' || c == '\n':
+				t.skipLF = c == '\r'
+				show("\n")
+				return strings.TrimSpace(string(line)), true
+			case c == 0x7f || c == 0x08:
+				if len(line) > 0 {
+					_, n := utf8.DecodeLastRune(line)
+					line = line[:len(line)-n]
+					show("\b \b")
+				}
+			case c >= 0x20 || c == '\t':
+				line = append(line, c)
+				show(string(c))
+			}
+		}
+		select {
+		case b, ok := <-t.keys:
+			if !ok { // end of input counts as Enter
+				return strings.TrimSpace(string(line)), true
+			}
+			t.rest = b
+		case <-timer:
+			return "", false
+		}
+	}
+}
+
+// startReading reads the input in the background, for all questions: what is typed after
+// a question timed out answers the next one rather than being lost.
+func (t *Terminal) startReading() {
+	if t.keys != nil {
+		return
+	}
+	t.keys = make(chan []byte, 16)
+	go func() {
+		b := make([]byte, 256)
+		for {
+			n, err := t.In.Read(b)
+			if n > 0 {
+				t.keys <- append([]byte(nil), b[:n]...)
+			}
+			if err != nil {
+				close(t.keys)
+				return
+			}
+		}
+	}()
 }
 
 // Choose offers options by number (or name); preset (-1 = none) is taken on Enter, after
@@ -171,7 +235,7 @@ func (t *Terminal) AskDate(timeout time.Duration) (time.Time, bool, bool) {
 	}
 	t.Info("No date in the link. Approximate posting date? (DD.MM.YYYY, YYYY-MM-DD, today, yesterday, 3d, 12h)")
 	t.mu.Lock()
-	fmt.Fprintf(t.Out, "   [Enter or %d s without input = search back from now]: ", int(timeout.Seconds()))
+	fmt.Fprintf(t.Out, "   [Enter, or %d s without typing = search back from now]: ", int(timeout.Seconds()))
 	t.mu.Unlock()
 	wait := timeout
 	for {
@@ -185,6 +249,11 @@ func (t *Terminal) AskDate(timeout time.Duration) (time.Time, bool, bool) {
 		}
 		d, exact, err := ParseHint(s, time.Now())
 		if err == nil {
+			if exact {
+				t.Info("Date: %s", d.Format("Mon 02.01.2006 15:04"))
+			} else {
+				t.Info("Date: %s", d.Format("Mon 02.01.2006"))
+			}
 			return d, exact, true
 		}
 		t.mu.Lock()

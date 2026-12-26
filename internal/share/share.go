@@ -51,6 +51,11 @@ func Search(cache string, hosts ...string) (release func()) {
 			paths = append(paths, p)
 		}
 	}
+	return keep(paths)
+}
+
+// keep renews the marks every beat until release, which removes them.
+func keep(paths []string) (release func()) {
 	stop := make(chan struct{})
 	go func() {
 		t := time.NewTicker(beat)
@@ -75,6 +80,60 @@ func Search(cache string, hosts ...string) (release func()) {
 				os.Remove(p)
 			}
 		})
+	}
+}
+
+// Turn waits until the direct searches on host that other programs started before this
+// one have ended, so that they do not split the server's connections; waiting is called
+// when it has to wait, with the number of searches ahead. Release ends this one's turn.
+// A mark that cannot be written means no waiting (best effort).
+func Turn(ctx context.Context, cache, host string, waiting func(ahead int)) (release func(), err error) {
+	if err := os.MkdirAll(dir(cache), 0o755); err != nil {
+		return func() {}, nil
+	}
+	prefix := "direct-" + hostKey(host) + "-"
+	at := time.Now().UnixNano()
+	own := filepath.Join(dir(cache), fmt.Sprintf("%s%d-%d", prefix, at, os.Getpid()))
+	if os.WriteFile(own, nil, 0o644) != nil {
+		return func() {}, nil
+	}
+	release = keep([]string{own})
+	shown := -1
+	for {
+		paths, _ := filepath.Glob(filepath.Join(dir(cache), prefix+"*"))
+		ahead := 0
+		for _, p := range paths {
+			if p == own {
+				continue
+			}
+			t, _, _ := strings.Cut(strings.TrimPrefix(filepath.Base(p), prefix), "-")
+			n, err := strconv.ParseInt(t, 10, 64)
+			if err != nil {
+				continue
+			}
+			if !isFresh(p) {
+				if fi, err := os.Stat(p); err == nil && time.Since(fi.ModTime()) > time.Hour {
+					os.Remove(p) // left by a program that was killed
+				}
+				continue
+			}
+			if n < at || (n == at && p < own) {
+				ahead++
+			}
+		}
+		if ahead == 0 {
+			return release, nil
+		}
+		if ahead != shown && waiting != nil {
+			waiting(ahead)
+			shown = ahead
+		}
+		select {
+		case <-ctx.Done():
+			release()
+			return func() {}, ctx.Err()
+		case <-time.After(300 * time.Millisecond):
+		}
 	}
 }
 

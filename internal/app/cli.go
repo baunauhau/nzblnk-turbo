@@ -153,9 +153,6 @@ const usage = `nzblnk-turbo %s - finds the NZB for an NZBLNK link
   --open-config          open the configuration in an editor (written first if there is none)
   --open-logs            open the folder of the debug logs
   --paths                show where the program, its configuration, caches and logs are
-  --index                take the names your searches saw into the local index and show it
-                         in the browser (on this machine only; Ctrl+C ends; first steps)
-  --index-port <n>       the port for --index (default: any free one)
   --import-config <file> convert an nzb-monkey-go configuration file
   --config <file>        use this configuration file
   -c, --category <name>  the category for the target in this run (instead of [categories])
@@ -375,7 +372,7 @@ func Main(ctx context.Context, env Env, args []string) int {
 		}
 	}
 	a := &App{Target: buildTarget(cfg), UI: u, Log: log, Version: env.Version, DryRun: dryRun,
-		DateTimeout: 5 * time.Second, WidenTimeout: 5 * time.Second,
+		DateTimeout: time.Duration(cfg.General.DateSeconds) * time.Second, WidenTimeout: 5 * time.Second,
 		Limits: Limits{MaxMissingFiles: cfg.Check.MaxMissingFiles, MaxMissingSegmentsPercent: cfg.Check.MaxMissingSegmentsPercent},
 		Merge:  cfg.Check.Merge}
 	if live != nil {
@@ -426,6 +423,18 @@ func Main(ctx context.Context, env Env, args []string) int {
 				Hours: d.Hours, Forward: d.ForwardHours, NoDate: 72}
 			if s == "directsearch" {
 				de.Label = ""
+			}
+			host := d.Host
+			de.Turn = func(ctx context.Context, progress func(string)) (func(), error) {
+				return share.Turn(ctx, env.Dirs.Cache, host, func(ahead int) {
+					log.Info("waiting for the direct search of another window", "host", host, "ahead", ahead)
+					msg := "Waiting: another nzblnk-turbo window searches this server (%d ahead); this one follows"
+					if progress != nil {
+						progress(fmt.Sprintf(msg, ahead))
+					} else {
+						u.Info(msg, ahead)
+					}
+				})
 			}
 			// caches per host: two accounts on one server share them
 			cache := filepath.Join(env.Dirs.Cache)

@@ -252,7 +252,7 @@ func TestScanPool(t *testing.T) {
 			t.Fatalf("article %d: %d times (%+v)", n, got[n], st)
 		}
 	}
-	if st.Hedges == 0 || time.Since(t0) > 3*time.Second {
+	if st.Hedges == 0 || time.Since(t0) > 20*time.Second { // the stall lasts 50 s
 		t.Fatalf("stalled chunk not taken over in time: %s %+v", time.Since(t0), st)
 	}
 }

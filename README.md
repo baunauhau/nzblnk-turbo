@@ -110,10 +110,10 @@ stated with its case, and otherwise estimates for a typical search.
    end itself, checks every answer, and requests a cut answer again.
    *Without it, searches hang or lose lines.*
 7. **Remembering.** A date cache keeps, per group and day, where the articles start; the
-   next search skips the date lookup. A header index remembers where post names were
-   seen, so a repost or a post with a wrong date in the link is found at once. *The
-   ~107 MB post: 6.2 s → 1.3 s.* Both grow by themselves during normal searches and stay
-   small: under 1 MB after weeks of daily use (the limit can be set).
+   next search skips the date lookup. A local index remembers when and in which group
+   post names were seen (10 bytes a name), so a repost or a post with a wrong date in the
+   link is found at once. *The ~107 MB post: 6.2 s → 1.3 s.* Both grow by themselves
+   during normal searches and stay small: a few MB after weeks of daily use.
 8. **Asking before searching wider, and reading only what is new.** If the window held no
    complete post, the program offers once to search a window twice as large (yes after 5
    seconds) and then reads only the new edges. *Measured: 361,000 instead of 1.14 M
@@ -142,7 +142,9 @@ retried soon and not reported.
 | `internal/nzb` | NZB assembly and completeness check |
 | `internal/targets` | folder, SABnzbd, NZBGet |
 | `internal/search` | direct search: planning, date lookup, scanner, overviews |
-| `internal/index` | date cache and header index |
+| `internal/index` | date cache (and the old header index, converted once) |
+| `internal/tiles` | the local index: names by group and minute |
+| `internal/share` | several nzblnk-turbo programs on one server: turns and connections |
 | `internal/pool`, `internal/nntp` | connection pool and NNTP client |
 | `internal/config`, `internal/link`, `internal/platform` | configuration, link parsing, OS specifics |
 | `internal/testkit` | fake NNTP server for tests |

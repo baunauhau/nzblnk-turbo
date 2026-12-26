@@ -60,3 +60,44 @@ func TestReadingWait(t *testing.T) {
 		t.Fatal(n)
 	}
 }
+
+// A second direct search on the same host waits for the first one; another host does not.
+func TestTurn(t *testing.T) {
+	cache := t.TempDir()
+	ctx := context.Background()
+	first, err := Turn(ctx, cache, "news.example.com", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _ := Turn(ctx, cache, "news.other.example", func(int) { t.Error("other host waited") })
+	other()
+	waited := make(chan int, 4)
+	got := make(chan func(), 1)
+	go func() {
+		r, _ := Turn(ctx, cache, "news.example.com", func(n int) { waited <- n })
+		got <- r
+	}()
+	if n := <-waited; n != 1 {
+		t.Fatalf("%d ahead", n)
+	}
+	select {
+	case <-got:
+		t.Fatal("did not wait")
+	case <-time.After(500 * time.Millisecond):
+	}
+	first()
+	select {
+	case r := <-got:
+		r()
+	case <-time.After(3 * time.Second):
+		t.Fatal("still waiting after the first ended")
+	}
+	// waiting ends with the context
+	first, _ = Turn(ctx, cache, "news.example.com", nil)
+	defer first()
+	c, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer cancel()
+	if _, err := Turn(c, cache, "news.example.com", nil); err == nil {
+		t.Fatal("no error after the context ended")
+	}
+}

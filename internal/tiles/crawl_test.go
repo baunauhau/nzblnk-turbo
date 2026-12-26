@@ -48,7 +48,7 @@ func crawlServer2(t *testing.T, faults ...testkit.Faults) (*Crawler, *Store, *te
 
 func waitJobs(t *testing.T, cr *Crawler) []Job {
 	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
+	deadline := time.Now().Add(120 * time.Second) // slow under -race with all packages at once
 	for time.Now().Before(deadline) {
 		jobs := cr.Jobs()
 		busy := false

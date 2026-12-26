@@ -27,6 +27,8 @@ debug = %s
 choose_category = %s
 # Seconds before the preselected category is taken without an answer (0 = wait)
 choose_category_seconds = %d
+# Seconds to wait for a date when a link has none (0 = do not ask); typing stops the clock
+date_prompt_seconds = %d
 
 [folder]
 path = %s
@@ -103,11 +105,11 @@ connections = %d
 hours = %d
 forward_hours = %d
 # Remember article numbers per day, and where and when post names were seen (the local
-# index, also shown by nzblnk-turbo --index): faster next time
+# index): faster next time
 date_cache = %s
 header_index = %s
 %s`, q(c.General.Target), c.General.SuccessWait, c.General.ErrorWait, b(c.General.Debug),
-		b(c.General.ChooseCategory), c.General.ChooseSeconds,
+		b(c.General.ChooseCategory), c.General.ChooseSeconds, c.General.DateSeconds,
 		q(c.Folder.Path), b(c.Folder.CategoryFolder), b(c.Folder.PasswordInName),
 		q(c.SABnzbd.Host), c.SABnzbd.Port, b(c.SABnzbd.SSL), b(c.SABnzbd.SkipCheck), q(c.SABnzbd.APIKey),
 		q(c.SABnzbd.BasicAuthUser), q(c.SABnzbd.BasicAuthPass), q(c.SABnzbd.BasePath), q(c.SABnzbd.Category), b(c.SABnzbd.AddPaused),
