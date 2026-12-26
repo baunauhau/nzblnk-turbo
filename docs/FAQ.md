@@ -33,8 +33,7 @@ Ergebnis: 8- bis 43-mal schneller als nzb-monkey-go, mit gefüllten Caches 29- b
 (Messungen in der [README](../README.md#how-fast)).
 
 Bewusst weggelassen: die Ziele Synology Download Station und „Programm ausführen“ (es
-gibt Ordner, SABnzbd und NZBGet), die Quelle NZBKing, und die Auswahl
-einer Kategorie von Hand. Wer das braucht, nimmt den
+gibt Ordner, SABnzbd und NZBGet) und die Quelle NZBKing. Wer das braucht, nimmt den
 [Fork von nzb-monkey-go](https://github.com/baunauhau/nzb-monkey-go) mit derselben
 schnellen Suche.
 
@@ -327,9 +326,17 @@ und was das Programm bei Easynews anders macht als nzb-monkey-go:
 
 ```ini
 [categories]
-TV = "s\d+e\d+|s\d+ complete|staffel"
-Movies = "1080p|2160p|720p|bluray"
+TV = "s\d{1,2}e\d{1,3}|\bs\d{2}\b|season|staffel"
+Movies = "\b(19|20)\d{2}\b.*\b(480p|720p|1080p|2160p|uhd|bluray|web-?dl|webrip|dvdrip|remux)\b"
+Music = "\b(flac|mp3|aac|320kbps|discography|diskografie|album|vinyl)\b"
+Books = "\b(epub|mobi|azw3|ebook|audiobook|hörbuch|hoerbuch)\b"
+Software = "\b(x64|x86|win(dows)?|macos|linux|iso|portable)\b"
 ```
+
+Eine neue Konfiguration enthält genau diese Vorschläge, auskommentiert (`#` davor): `#`
+entfernen und die Namen so schreiben, wie SABnzbd bzw. NZBGet sie schreiben. Wer von einer
+älteren Version kommt, kopiert sie von hier. Serien stehen vor Filmen, weil beide `1080p`
+und Ähnliches tragen.
 
 Die Kategorie geht mit der NZB an SABnzbd oder NZBGet (dort entscheidet sie über Ordner
 und Nachbearbeitung); das Ordner-Ziel legt die NZB mit `category_folder = true` unter
@@ -337,8 +344,19 @@ und Nachbearbeitung); das Ordner-Ziel legt die NZB mit `category_folder = true` 
 gegen den Titel des Links, Groß- und Kleinschreibung egal; das erste passende gewinnt, der
 Name wird so geschrieben, wie das Ziel ihn kennt. Passt keins, gilt `category` aus
 `[sabnzbd]` bzw. `[nzbget]`. Für einen einzelnen Aufruf: `--category Movies`. Das Fenster
-nennt die gewählte Kategorie und warum. Aus nzb-monkey-go übernommen: `[CATEGORIZER]`,
-wenn dort `categorize = auto` stand (Auswahl von Hand, `manual`, gibt es nicht).
+nennt die gewählte Kategorie und warum.
+
+**Kategorie von Hand wählen:** mit `choose_category = true` unter `[general]` zeigt das
+Fenster bei jedem Link die Kategorien, die in SABnzbd bzw. NZBGet angelegt sind (beim
+Ordner-Ziel: seine Unterordner und die Namen aus `[categories]`). Die Kategorie aus
+`[categories]` ist vorgewählt (`<-`). Man tippt die Nummer oder den Namen, `0` heißt keine
+(dann gilt die Kategorie des Ziels). Enter oder keine Eingabe innerhalb von
+`choose_category_seconds` (Standard 20, `0` = ohne Zeitlimit) nimmt die vorgewählte, die
+Suche hängt also nie. `--category` überspringt die Frage. Ist das Ziel nicht erreichbar,
+meldet das Programm das und nimmt die automatische Kategorie.
+
+Aus nzb-monkey-go übernommen: `[CATEGORIZER]` und `categorize = auto` bzw. `manual`
+(`manual` wird zu `choose_category = true`, ohne Zeitlimit wie dort).
 
 ### NZBGet als Ziel
 

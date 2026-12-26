@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -175,4 +176,60 @@ func TestNZBGet(t *testing.T) {
 	if _, err := n.Send(context.Background(), nil, Meta{Title: "t"}); err == nil || !strings.Contains(err.Error(), "check username") {
 		t.Fatalf("%v", err)
 	}
+}
+
+func TestCategoryLists(t *testing.T) {
+	sab := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("mode") != "get_cats" || r.URL.Query().Get("apikey") != "k" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		fmt.Fprint(w, `{"categories":["*","movies","tv"]}`)
+	}))
+	defer sab.Close()
+	host, port := hostPort(t, sab.URL)
+	if got, err := (SABnzbd{Host: host, Port: port, APIKey: "k"}).Categories(context.Background()); err != nil ||
+		strings.Join(got, ",") != "movies,tv" {
+		t.Fatalf("SABnzbd %v %v", got, err)
+	}
+	if _, err := (SABnzbd{Host: host, Port: port, APIKey: "bad"}).Categories(context.Background()); err == nil || strings.Contains(err.Error(), "bad") {
+		t.Fatalf("SABnzbd error %v (must not show the key)", err)
+	}
+	get := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if u, p, _ := r.BasicAuth(); u != "u" || p != "p" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		fmt.Fprint(w, `{"result":[{"Name":"Category10.Name","Value":"Later"},{"Name":"Category2.Name","Value":"Series"},
+			{"Name":"Category1.Name","Value":"Movies"},{"Name":"Category1.DestDir","Value":"/x"},{"Name":"Category3.Name","Value":""}]}`)
+	}))
+	defer get.Close()
+	host, port = hostPort(t, get.URL)
+	if got, err := (NZBGet{Host: host, Port: port, User: "u", Pass: "p"}).Categories(context.Background()); err != nil ||
+		strings.Join(got, ",") != "Movies,Series,Later" {
+		t.Fatalf("NZBGet %v %v", got, err)
+	}
+	if _, err := (NZBGet{Host: host, Port: port, User: "u", Pass: "x"}).Categories(context.Background()); err == nil ||
+		!strings.Contains(err.Error(), "check username and password in [nzbget]") {
+		t.Fatalf("NZBGet login %v", err)
+	}
+	dir := t.TempDir()
+	os.Mkdir(filepath.Join(dir, "TV"), 0o755)
+	os.Mkdir(filepath.Join(dir, ".hidden"), 0o755)
+	os.WriteFile(filepath.Join(dir, "a.nzb"), nil, 0o644)
+	if got, err := (Folder{Path: dir, CategoryFolder: true}).Categories(context.Background()); err != nil || strings.Join(got, ",") != "TV" {
+		t.Fatalf("folder %v %v", got, err)
+	}
+	if _, err := (Folder{Path: dir}).Categories(context.Background()); err == nil {
+		t.Fatal("folder without category_folder")
+	}
+}
+
+func hostPort(t *testing.T, u string) (string, int) {
+	host, port, _ := strings.Cut(strings.TrimPrefix(u, "http://"), ":")
+	n, err := strconv.Atoi(port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return host, n
 }

@@ -23,6 +23,7 @@ type Term interface {
 	Progress(msg string)
 	AskDate(timeout time.Duration) (date time.Time, exact, ok bool)
 	Confirm(question string, timeout time.Duration) bool
+	Choose(question string, options []string, none string, preset int, timeout time.Duration) int
 }
 
 // Live shows a search on a board: the board on top, below it the messages the plain
@@ -201,6 +202,17 @@ func (l *Live) AskDate(timeout time.Duration) (time.Time, bool, bool) {
 		l.Board.Logf("   No date entered")
 	}
 	return d, exact, ok
+}
+
+// Choose asks on the plain terminal, the board paused while it is up.
+func (l *Live) Choose(q string, options []string, none string, preset int, timeout time.Duration) int {
+	if !l.on() {
+		return l.Term.Choose(q, options, none, preset, timeout)
+	}
+	l.Screen.Pause()
+	i := l.Term.Choose(q, options, none, preset, timeout)
+	l.Screen.Resume()
+	return i
 }
 
 func (l *Live) Confirm(q string, timeout time.Duration) bool {

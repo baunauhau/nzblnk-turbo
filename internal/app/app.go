@@ -25,6 +25,8 @@ type UI interface {
 	AskDate(timeout time.Duration) (date time.Time, exact, ok bool)
 	// Confirm asks a yes/no question; Enter or no answer within timeout means yes
 	Confirm(question string, timeout time.Duration) bool
+	// Choose offers options; preset (-1 = none) without an answer; returns an index or -1
+	Choose(question string, options []string, none string, preset int, timeout time.Duration) int
 }
 
 // Board draws the sources as they run, and a direct search in detail (optional).

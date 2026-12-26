@@ -16,13 +16,14 @@ import (
 
 // Terminal shows a run on the console.
 type Terminal struct {
-	Out   io.Writer
-	In    io.Reader
-	Color bool // ANSI colours
-	Live  bool // overwrite the progress line (a real terminal)
-	mu    sync.Mutex
-	open  bool // a progress line is shown
-	input *bufio.Reader
+	Out     io.Writer
+	In      io.Reader
+	Color   bool // ANSI colours
+	Live    bool // overwrite the progress line (a real terminal)
+	mu      sync.Mutex
+	open    bool // a progress line is shown
+	input   *bufio.Reader
+	pending chan string // a read still running after a question timed out
 }
 
 // Console returns a Terminal on stdout/stdin; colours and the live line only on a terminal.
@@ -81,19 +82,85 @@ func (t *Terminal) readLine(timeout time.Duration) (string, bool) {
 	if t.input == nil {
 		t.input = bufio.NewReader(t.In)
 	}
-	ch := make(chan string, 1)
-	go func() {
-		line, _ := t.input.ReadString('\n')
-		ch <- strings.TrimSpace(line) // end of input counts as Enter
-	}()
-	if timeout <= 0 {
-		return <-ch, true
+	// a read left running by a question that timed out gets the next line: it answers
+	// this question rather than being lost
+	if t.pending == nil {
+		ch := make(chan string, 1)
+		go func() {
+			line, _ := t.input.ReadString('\n')
+			ch <- strings.TrimSpace(line) // end of input counts as Enter
+		}()
+		t.pending = ch
+	}
+	var timer <-chan time.Time
+	if timeout > 0 {
+		timer = time.After(timeout)
 	}
 	select {
-	case s := <-ch:
+	case s := <-t.pending:
+		t.pending = nil
 		return s, true
-	case <-time.After(timeout):
+	case <-timer:
 		return "", false
+	}
+}
+
+// Choose offers options by number (or name); preset (-1 = none) is taken on Enter, after
+// timeout without input (0 = wait) and in a run without a terminal. It returns the index
+// in options, or -1 for none.
+func (t *Terminal) Choose(question string, options []string, none string, preset int, timeout time.Duration) int {
+	name := func(i int) string {
+		if i < 0 {
+			return none
+		}
+		return options[i]
+	}
+	if !t.Live || len(options) == 0 {
+		return preset
+	}
+	t.mu.Lock()
+	t.clearLine()
+	fmt.Fprintf(t.Out, "   %s\n", question)
+	for i, o := range options {
+		mark := ""
+		if i == preset {
+			mark = "  <-"
+		}
+		fmt.Fprintf(t.Out, "     %2d  %s%s\n", i+1, o, mark)
+	}
+	mark := ""
+	if preset < 0 {
+		mark = "  <-"
+	}
+	fmt.Fprintf(t.Out, "      0  %s%s\n", none, mark)
+	if timeout > 0 {
+		fmt.Fprintf(t.Out, "   Number [Enter or %d s = %s]: ", int(timeout.Seconds()), name(preset))
+	} else {
+		fmt.Fprintf(t.Out, "   Number [Enter = %s]: ", name(preset))
+	}
+	t.mu.Unlock()
+	wait := timeout
+	for {
+		s, ok := t.readLine(wait)
+		if !ok {
+			fmt.Fprintln(t.Out, name(preset))
+			return preset
+		}
+		if s == "" {
+			return preset
+		}
+		if n, err := strconv.Atoi(s); err == nil && n >= 0 && n <= len(options) {
+			return n - 1
+		}
+		for i, o := range options {
+			if strings.EqualFold(o, s) {
+				return i
+			}
+		}
+		t.mu.Lock()
+		fmt.Fprintf(t.Out, "   %q is not on the list - a number from 0 to %d: ", s, len(options))
+		t.mu.Unlock()
+		wait = 0 // no timeout once the user started typing
 	}
 }
 

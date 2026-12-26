@@ -2,6 +2,7 @@ package ui
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -109,5 +110,35 @@ func TestConfirm(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "[Y/n, Enter or 1 s = yes]") {
 		t.Fatalf("%q", out.String())
+	}
+}
+
+func TestChoose(t *testing.T) {
+	opts := []string{"TV", "Movies", "Music"}
+	for in, want := range map[string]int{"\n": 1, "1\n": 0, "3\n": 2, "0\n": -1, "movies\n": 1, "9\nx\n2\n": 1, "": 1} {
+		var out bytes.Buffer
+		u := &Terminal{Out: &out, In: strings.NewReader(in), Live: true}
+		if got := u.Choose("Category?", opts, "none", 1, time.Second); got != want {
+			t.Errorf("%q: %d, want %d\n%s", in, got, want, out.String())
+		}
+	}
+	var out bytes.Buffer
+	if (&Terminal{Out: &out}).Choose("Category?", opts, "none", 2, time.Second) != 2 {
+		t.Fatal("no terminal: preset")
+	}
+	r, w := io.Pipe()
+	defer w.Close()
+	u := &Terminal{Out: &out, In: r, Live: true}
+	if u.Choose("Category?", opts, "none (SABnzbd takes tv)", -1, 50*time.Millisecond) != -1 {
+		t.Fatal("timeout: preset")
+	}
+	if s := out.String(); !strings.Contains(s, "   2  Movies") || !strings.Contains(s, "0  none (SABnzbd takes tv)  <-") ||
+		!strings.Contains(s, " s = none (SABnzbd takes tv)]: ") {
+		t.Fatalf("%s", s)
+	}
+	// the read left by the timed-out question answers the next one, the line is not lost
+	go fmt.Fprintln(w, "yesterday")
+	if _, _, ok := u.AskDate(time.Second); !ok {
+		t.Fatal("the line typed after a timeout was lost")
 	}
 }

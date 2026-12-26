@@ -77,12 +77,24 @@ type fakeUI struct {
 	asked     int
 	yes       bool // answer to Confirm
 	confirmed int
+	choice    int // answer to Choose: 0 = the preset, else index+2 (1 = none)
+	chosen    int
 }
 
 func (u *fakeUI) Confirm(q string, _ time.Duration) bool {
 	u.confirmed++
 	u.lines = append(u.lines, "ASK "+q)
 	return u.yes
+}
+
+// Choose answers choice, or the preset when choice is 0.
+func (u *fakeUI) Choose(q string, options []string, none string, preset int, _ time.Duration) int {
+	u.chosen++
+	u.lines = append(u.lines, fmt.Sprintf("CHOOSE %s %v none=%s preset=%d", q, options, none, preset))
+	if u.choice == 0 {
+		return preset
+	}
+	return u.choice - 2
 }
 
 func (u *fakeUI) Step(f string, a ...any) { u.lines = append(u.lines, "STEP "+fmt.Sprintf(f, a...)) }

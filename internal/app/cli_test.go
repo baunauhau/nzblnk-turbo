@@ -753,4 +753,35 @@ forward_hours = 12
 			t.Fatalf("%v: %v\n%s", tc.args, files, u.text())
 		}
 	}
+	// choose_category: the sub-folders and [categories] are offered, Films preselected
+	conf := filepath.Join(env.Dirs.Config, "nzblnk-turbo.conf")
+	text, _ := os.ReadFile(conf)
+	os.WriteFile(conf, []byte(strings.Replace(string(text), "[general]\n", "[general]\nchoose_category = true\n", 1)), 0o600)
+	for _, tc := range []struct {
+		choice int
+		dir    string
+	}{{0, "Films"}, {3, "Other"}, {1, ""}} { // the preset; the second offered (sub-folders, then [categories]); none
+		u.lines, u.choice = nil, tc.choice
+		if code := Main(context.Background(), env, []string{link}); code != 0 {
+			t.Fatalf("choice %d: exit %d\n%s", tc.choice, code, u.text())
+		}
+		if !strings.Contains(u.text(), "CHOOSE Category? [Films Other Series] none=none (straight into the folder) preset=0") {
+			t.Fatalf("offer:\n%s", u.text())
+		}
+		want := "Category: none (chosen)"
+		if tc.dir != "" {
+			want = "Category: " + tc.dir + " (chosen)"
+		}
+		if !strings.Contains(u.text(), want) {
+			t.Fatalf("choice %d:\n%s", tc.choice, u.text())
+		}
+	}
+	if files, _ := filepath.Glob(filepath.Join(out, "*.nzb")); len(files) != 1 {
+		t.Fatalf("none: %v", files)
+	}
+	// --category skips the question
+	u.lines = nil
+	if Main(context.Background(), env, []string{"-c", "Other", link}) != 0 || strings.Contains(u.text(), "CHOOSE") {
+		t.Fatalf("-c:\n%s", u.text())
+	}
 }

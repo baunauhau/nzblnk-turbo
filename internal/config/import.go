@@ -40,6 +40,12 @@ func Import(path string) (c Config, notes []string, err error) {
 	r.bool("general", "debug", &c.General.Debug)
 	// [CATEGORIZER] name = regex; nzb-monkey-go used it with categorize = auto
 	switch v := strings.ToLower(in["general"]["categorize"]); v {
+	case "manual":
+		c.General.ChooseCategory = true
+		c.General.ChooseSeconds = 0 // nzb-monkey-go waited for the answer
+		for _, k := range keys["categorizer"] {
+			c.Categories = append(c.Categories, Category{Name: k, Pattern: in["categorizer"][strings.ToLower(k)]})
+		}
 	case "auto":
 		for _, k := range keys["categorizer"] {
 			c.Categories = append(c.Categories, Category{Name: k, Pattern: in["categorizer"][strings.ToLower(k)]})

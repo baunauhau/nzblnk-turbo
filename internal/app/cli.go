@@ -409,7 +409,7 @@ func Main(ctx context.Context, env Env, args []string) int {
 			a.Engines = append(a.Engines, de)
 		}
 	}
-	a.Category = chooseCategory(u, cfg, l, category)
+	a.Category = chooseCategory(ctx, u, cfg, a.Target, l, category)
 	t0 := time.Now()
 	res, err := a.Run(ctx, l)
 	for _, sv := range servers {
@@ -677,8 +677,9 @@ func fromZip(dir string) bool {
 }
 
 // chooseCategory: --category, else the first pattern of [categories] that matches the
-// title of the link (or its header), else none (the target's own category applies).
-func chooseCategory(u UI, cfg config.Config, l link.Link, given string) string {
+// title of the link (or its header), else none (the target's own category applies). With
+// choose_category the categories of the target are offered, that one preselected.
+func chooseCategory(ctx context.Context, u UI, cfg config.Config, t targets.Target, l link.Link, given string) string {
 	if given != "" {
 		u.Info("Category: %s (--category)", given)
 		return given
@@ -687,11 +688,83 @@ func chooseCategory(u UI, cfg config.Config, l link.Link, given string) string {
 	if title == "" {
 		title = l.Header
 	}
-	if c := cfg.CategoryFor(title); c.Name != "" {
-		u.Info("Category: %s (the title matches %q)", c.Name, c.Pattern)
-		return c.Name
+	auto := cfg.CategoryFor(title)
+	if cfg.General.ChooseCategory {
+		if name, ok := askCategory(ctx, u, cfg, t, auto.Name); ok {
+			return name
+		}
+	}
+	if auto.Name != "" {
+		u.Info("Category: %s (the title matches %q)", auto.Name, auto.Pattern)
+	}
+	return auto.Name
+}
+
+// askCategory offers the categories of the target; ok false when there is nothing to offer
+// (the automatic choice applies then).
+func askCategory(ctx context.Context, u UI, cfg config.Config, t targets.Target, auto string) (string, bool) {
+	lister, ok := t.(targets.Lister)
+	if !ok {
+		return "", false
+	}
+	lctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	list, err := lister.Categories(lctx)
+	if err != nil {
+		u.Warn("Categories of %s: %v", t.Name(), err)
+		return "", false
+	}
+	if _, isFolder := t.(targets.Folder); isFolder { // also those of [categories] not made yet
+		for _, c := range cfg.Categories {
+			if !containsFold(list, c.Name) {
+				list = append(list, c.Name)
+			}
+		}
+	}
+	if len(list) == 0 {
+		u.Warn("%s has no categories to choose from", t.Name())
+		return "", false
+	}
+	preset := -1
+	for i, c := range list {
+		if strings.EqualFold(c, auto) {
+			preset = i
+		}
+	}
+	none := "none"
+	switch own := targetCategory(cfg); {
+	case own != "":
+		none = fmt.Sprintf("none (%s takes %s)", t.Name(), own)
+	case cfg.General.Target == "folder":
+		none = "none (straight into the folder)"
+	}
+	i := u.Choose("Category?", list, none, preset, time.Duration(cfg.General.ChooseSeconds)*time.Second)
+	if i < 0 {
+		u.Info("Category: none (chosen)")
+		return "", true
+	}
+	u.Info("Category: %s (chosen)", list[i])
+	return list[i], true
+}
+
+// targetCategory is the category of [sabnzbd] or [nzbget].
+func targetCategory(cfg config.Config) string {
+	switch cfg.General.Target {
+	case "sabnzbd":
+		return cfg.SABnzbd.Category
+	case "nzbget":
+		return cfg.NZBGet.Category
 	}
 	return ""
+}
+
+func containsFold(list []string, s string) bool {
+	for _, x := range list {
+		if strings.EqualFold(x, s) {
+			return true
+		}
+	}
+	return false
 }
 
 // openConfig opens the configuration in an editor, after writing it if there is none.

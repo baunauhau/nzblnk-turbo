@@ -35,6 +35,11 @@ type General struct {
 	SuccessWait int    // seconds the window stays open after success
 	ErrorWait   int    // ... after an error
 	Debug       bool   // write a debug log for every run
+	// ChooseCategory: offer the categories of the target for a choice by hand
+	ChooseCategory bool
+	// ChooseSeconds: how long the choice waits before the preselected category is taken
+	// (0 = wait without a limit)
+	ChooseSeconds int
 }
 
 // Folder is the folder target.
@@ -152,7 +157,7 @@ func IsServer(source string) bool {
 // Default returns the configuration used for keys a file does not set.
 func Default() Config {
 	return Config{
-		General: General{Target: "folder", SuccessWait: 3, ErrorWait: 10},
+		General: General{Target: "folder", SuccessWait: 3, ErrorWait: 10, ChooseSeconds: 20},
 		Folder:  Folder{Path: filepath.Join(home(), "Downloads", "nzb"), PasswordInName: true},
 		SABnzbd: SABnzbd{Host: "localhost", Port: 8080},
 		NZBGet:  NZBGet{Host: "localhost", Port: 6789},
@@ -196,6 +201,8 @@ func Load(path string) (Config, error) {
 	r.str("general", "target", &c.General.Target)
 	r.int("general", "success_wait", &c.General.SuccessWait)
 	r.int("general", "error_wait", &c.General.ErrorWait)
+	r.bool("general", "choose_category", &c.General.ChooseCategory)
+	r.int("general", "choose_category_seconds", &c.General.ChooseSeconds)
 	r.bool("general", "debug", &c.General.Debug)
 	r.str("folder", "path", &c.Folder.Path)
 	r.bool("folder", "category_folder", &c.Folder.CategoryFolder)
@@ -364,6 +371,9 @@ func (c Config) Validate() error {
 		if d.Hours < 1 || d.ForwardHours < 0 {
 			bad("[%s] hours must be at least 1, forward_hours at least 0", d.Source)
 		}
+	}
+	if c.General.ChooseSeconds < 0 {
+		bad("[general] choose_category_seconds must not be negative")
 	}
 	if c.Check.MaxMissingSegmentsPercent < 0 || c.Check.MaxMissingFiles < 0 {
 		bad("[check] limits must not be negative")

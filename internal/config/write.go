@@ -22,6 +22,11 @@ success_wait = %d
 error_wait = %d
 # Write a debug log for every run (no passwords in it)
 debug = %s
+# Ask for the category on every link: the categories of SABnzbd or NZBGet (of the folder
+# target: its sub-folders), the one of [categories] preselected
+choose_category = %s
+# Seconds before the preselected category is taken without an answer (0 = wait)
+choose_category_seconds = %d
 
 [folder]
 path = %s
@@ -99,6 +104,7 @@ date_cache = %s
 header_index = %s
 header_index_max_mb = %d
 %s`, q(c.General.Target), c.General.SuccessWait, c.General.ErrorWait, b(c.General.Debug),
+		b(c.General.ChooseCategory), c.General.ChooseSeconds,
 		q(c.Folder.Path), b(c.Folder.CategoryFolder), b(c.Folder.PasswordInName),
 		q(c.SABnzbd.Host), c.SABnzbd.Port, b(c.SABnzbd.SSL), b(c.SABnzbd.SkipCheck), q(c.SABnzbd.APIKey),
 		q(c.SABnzbd.BasicAuthUser), q(c.SABnzbd.BasicAuthPass), q(c.SABnzbd.BasePath), q(c.SABnzbd.Category), b(c.SABnzbd.AddPaused),
@@ -117,7 +123,7 @@ header_index_max_mb = %d
 // categoriesText: the categories, or commented examples when there are none.
 func (c Config) categoriesText() string {
 	if len(c.Categories) == 0 {
-		return "# tv = \"s\\d+e\\d+|s\\d+ complete|staffel\"\n# movies = \"1080p|2160p|720p|bluray\"\n"
+		return categorySuggestions
 	}
 	var b strings.Builder
 	for _, cat := range c.Categories {
@@ -170,3 +176,14 @@ func (c Config) Write(path string) error {
 	}
 	return f.Close()
 }
+
+// categorySuggestions: the [categories] of a new configuration, all off. Series come before
+// films, as both carry 1080p and the like.
+const categorySuggestions = `# Suggestions, off: remove the # in front of those you want, and write the names as
+# SABnzbd or NZBGet spell them (Settings, Categories).
+# TV = "s\d{1,2}e\d{1,3}|\bs\d{2}\b|season|staffel"
+# Movies = "\b(19|20)\d{2}\b.*\b(480p|720p|1080p|2160p|uhd|bluray|web-?dl|webrip|dvdrip|remux)\b"
+# Music = "\b(flac|mp3|aac|320kbps|discography|diskografie|album|vinyl)\b"
+# Books = "\b(epub|mobi|azw3|ebook|audiobook|hörbuch|hoerbuch)\b"
+# Software = "\b(x64|x86|win(dows)?|macos|linux|iso|portable)\b"
+`

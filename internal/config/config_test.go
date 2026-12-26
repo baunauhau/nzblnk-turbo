@@ -344,7 +344,7 @@ func TestCategories(t *testing.T) {
 	tmpl := Default()
 	tmpl.DirectSearch.Host = "news.example.com"
 	if d, err := Load(write(t, tmpl.Text())); err != nil || len(d.Categories) != 0 ||
-		!strings.Contains(Default().Text(), "# tv = ") {
+		!strings.Contains(Default().Text(), "# TV = ") {
 		t.Fatalf("%+v %v", d.Categories, err)
 	}
 }
@@ -356,8 +356,23 @@ func TestImportCategories(t *testing.T) {
 		t.Fatalf("%+v %v %v", c.Categories, notes, err)
 	}
 	c, notes, _ = Import(write(t, strings.Replace(old, "auto", "manual", 1)))
-	if len(c.Categories) != 0 || !strings.Contains(strings.Join(notes, " "), "manual") {
-		t.Fatalf("%+v %v", c.Categories, notes)
+	if len(c.Categories) != 2 || !c.General.ChooseCategory || c.General.ChooseSeconds != 0 {
+		t.Fatalf("manual: %+v %+v %v", c.General, c.Categories, notes)
+	}
+	if Default().General.ChooseCategory || Default().General.ChooseSeconds != 20 {
+		t.Fatalf("default %+v", Default().General)
+	}
+	c.General.ChooseSeconds = 7
+	p := filepath.Join(t.TempDir(), "c.conf")
+	if err := c.Write(p); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Load(p); err != nil || got.General != c.General {
+		t.Fatalf("%+v %v", got.General, err)
+	}
+	if _, err := Load(write(t, "[sources]\norder = nzbindex\n[general]\nchoose_category_seconds = -1\n")); err == nil ||
+		!strings.Contains(err.Error(), "choose_category_seconds") {
+		t.Fatalf("negative: %v", err)
 	}
 	if c, _, _ := Import(write(t, strings.Replace(old, "auto", "off", 1))); len(c.Categories) != 0 {
 		t.Fatalf("off: %+v", c.Categories)
@@ -382,5 +397,44 @@ func TestImportEasynews(t *testing.T) {
 	}
 	if got, err := Load(p); err != nil || got.Easynews != c.Easynews {
 		t.Fatalf("%+v %v", got.Easynews, err)
+	}
+}
+
+// TestCategorySuggestions: the suggestions of a new configuration are off, and once their
+// # is removed they sort typical titles.
+func TestCategorySuggestions(t *testing.T) {
+	d := Default()
+	d.DirectSearch.Host = "news.example.com"
+	text := d.Text()
+	if c, err := Load(write(t, text)); err != nil || len(c.Categories) != 0 {
+		t.Fatalf("off: %+v %v", c.Categories, err)
+	}
+	var on []string
+	for _, l := range strings.Split(text, "\n") {
+		if strings.HasPrefix(l, "# ") && strings.Contains(l, ` = "`) && strings.Contains(categorySuggestions, l) {
+			l = strings.TrimPrefix(l, "# ")
+		}
+		on = append(on, l)
+	}
+	c, err := Load(write(t, strings.Join(on, "\n")))
+	if err != nil || len(c.Categories) != 5 {
+		t.Fatalf("on: %+v %v", c.Categories, err)
+	}
+	for title, want := range map[string]string{
+		"Some.Show.S01E02.German.1080p.WEB.h264": "TV",
+		"Some.Show.S02.German.DL.1080p.BluRay":   "TV",
+		"Eine Serie - Staffel 3":                 "TV",
+		"A.Film.2026.German.DL.2160p.UHD.BluRay": "Movies",
+		"Another.Movie.1999.720p.WEB-DL":         "Movies",
+		"Artist-Some_Album-2026-FLAC":            "Music",
+		"Author - Title (2026) EPUB":             "Books",
+		"Ein Hörbuch - Teil 1":                   "Books",
+		"SomeTool.v3.2.x64.Portable":             "Software",
+		"Garden.Photos.2026":                     "",
+		"Finance.Report.2026.1080.Lines":         "",
+	} {
+		if got := c.CategoryFor(title).Name; got != want {
+			t.Errorf("%s: %q, want %q", title, got, want)
+		}
 	}
 }
