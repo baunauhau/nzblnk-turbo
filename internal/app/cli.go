@@ -106,6 +106,9 @@ const usage = `nzblnk-turbo %s - finds the NZB for an NZBLNK link
                          handling nzblnk links); the program stays
   --import-config <file> convert an nzb-monkey-go configuration file
   --config <file>        use this configuration file
+  --sources <list>       search only these sources, in this order, for this run (for
+                         example --sources directsearch.block to try a further server)
+  --dry-run              search, but do not save or send the NZB
   --debug                write a log of this run to send with a bug report (no passwords
                          in it; debug = true in the configuration does this for every run)
   --version
@@ -123,10 +126,13 @@ func Main(ctx context.Context, env Env, args []string) int {
 	fs.SetOutput(io.Discard)
 	var (
 		cfgPath, importPath, header, title, pass, date string
+		sources                                        string
 		groups                                         multi
 		debug, register, unregister, version           bool
-		install, uninstall                             bool
+		install, uninstall, dryRun                     bool
 	)
+	fs.StringVar(&sources, "sources", "", "")
+	fs.BoolVar(&dryRun, "dry-run", false, "")
 	fs.StringVar(&cfgPath, "config", "", "")
 	fs.StringVar(&importPath, "import-config", "", "")
 	fs.StringVar(&header, "s", "", "")
@@ -192,6 +198,9 @@ func Main(ctx context.Context, env Env, args []string) int {
 		return firstRun(env, cfgPath)
 	}
 	cfg, err := config.Load(cfgPath)
+	if err == nil && sources != "" {
+		err = cfg.SetSources(sources)
+	}
 	if err != nil {
 		u.Error("Configuration: %v", err)
 		return env.done(1, 10)
@@ -256,7 +265,7 @@ func Main(ctx context.Context, env Env, args []string) int {
 		u.Warn("Configuration: %s", w)
 	}
 
-	a := &App{Target: buildTarget(cfg), UI: u, Log: log, Version: env.Version,
+	a := &App{Target: buildTarget(cfg), UI: u, Log: log, Version: env.Version, DryRun: dryRun,
 		DateTimeout: 5 * time.Second, WidenTimeout: 5 * time.Second,
 		Limits: Limits{MaxMissingFiles: cfg.Check.MaxMissingFiles, MaxMissingSegmentsPercent: cfg.Check.MaxMissingSegmentsPercent}}
 	type server struct {

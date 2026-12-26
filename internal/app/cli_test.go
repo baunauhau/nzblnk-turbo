@@ -410,4 +410,24 @@ connections = 4
 			t.Fatalf("%q missing in the log:\n%s", want, lb)
 		}
 	}
+
+	// --sources tries one server alone, --dry-run keeps the NZB back
+	os.RemoveAll(out)
+	first := s1.Count("AUTHINFO")
+	u.lines = nil
+	if code := Main(context.Background(), env, []string{"--sources", "directsearch.second", "--dry-run",
+		"-s", "Two Post", "-g", "a.b.test", "-d", date}); code != 0 {
+		t.Fatalf("exit %d\n%s", code, u.text())
+	}
+	if s1.Count("AUTHINFO") != first || strings.Contains(u.text(), "Searching Direct search ...") ||
+		!strings.Contains(u.text(), "from Direct search (second) -> not sent (--dry-run)") {
+		t.Fatalf("first server used or NZB sent:\n%s", u.text())
+	}
+	if files, _ := filepath.Glob(filepath.Join(out, "*.nzb")); len(files) != 0 {
+		t.Fatalf("dry run saved %v", files)
+	}
+	if code := Main(context.Background(), env, []string{"--sources", "directsearch.typo", "-s", "x", "-g", "a.b.test"}); code != 1 ||
+		!strings.Contains(u.text(), "there is no section [directsearch.typo]") {
+		t.Fatalf("exit %d\n%s", code, u.text())
+	}
 }

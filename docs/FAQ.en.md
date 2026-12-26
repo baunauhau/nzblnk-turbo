@@ -107,6 +107,17 @@ further servers in the order of the file.
   `[directsearch.block]`. The program then reports "there is no section …" and does not
   start.
 
+**How do I test a further server?** It is normally only asked when nothing complete was
+found before, so try it alone:
+
+```bash
+nzblnk-turbo --sources directsearch.block --dry-run -s "<header>" -g alt.binaries.test -d 01.12.2026
+```
+
+`--sources` replaces the order for this one run, `--dry-run` only searches and neither
+saves nor sends the NZB. If the server lacks parts, the result shows it (for example
+"18/18 files, 5743/6130 segments"): it does not have the complete post.
+
 **Are the servers searched at the same time?** No, one after the other. Each one gets its
 own connections (`connections`), so no plan is exceeded.
 

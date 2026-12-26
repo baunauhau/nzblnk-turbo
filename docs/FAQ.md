@@ -110,6 +110,17 @@ dann die weiteren Server in der Reihenfolge der Datei.
   `[directsearch.block]`. Das Programm meldet dann „there is no section …“ und startet
   nicht.
 
+**Wie teste ich einen weiteren Server?** Weil er normalerweise nur drankommt, wenn vorher
+nichts Vollständiges gefunden wurde, lässt er sich allein ausprobieren:
+
+```bash
+nzblnk-turbo --sources directsearch.block --dry-run -s "<header>" -g alt.binaries.test -d 01.12.2026
+```
+
+`--sources` ersetzt die Reihenfolge für diesen einen Lauf, `--dry-run` sucht nur und
+speichert bzw. schickt die NZB nicht. Fehlen dem Server Teile, steht das im Ergebnis
+(z. B. „18/18 files, 5743/6130 segments“): Er hat den Post dann nicht vollständig.
+
 **Werden die Server gleichzeitig abgefragt?** Nein, nacheinander. Jeder bekommt seine
 eigenen Verbindungen (`connections`), sodass kein Tarif überschritten wird.
 

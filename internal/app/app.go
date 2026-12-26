@@ -43,6 +43,8 @@ type App struct {
 	Version string
 	// DateTimeout: how long to wait for a date when the link has none (0 = do not ask)
 	DateTimeout time.Duration
+	// DryRun: search, but do not send the NZB to the target (--dry-run)
+	DryRun bool
 	// WidenTimeout: how long to wait before searching a twice as wide time window again
 	// when it held no complete post (0 = do not offer)
 	WidenTimeout time.Duration
@@ -217,6 +219,11 @@ func (a *App) Run(ctx context.Context, l link.Link) (Result, error) {
 	text, err := nzbparser.WriteString(n)
 	if err != nil {
 		return *best, fmt.Errorf("writing the NZB: %w", err)
+	}
+	if a.DryRun {
+		best.Location = "not sent (--dry-run)"
+		log.Info("dry run: not delivered", "target", a.Target.Name(), "engine", best.Engine)
+		return *best, nil
 	}
 	a.UI.Step("Sending to %s ...", a.Target.Name())
 	loc, err := a.Target.Send(ctx, []byte(text), targets.Meta{Title: l.Title, Password: l.Password})

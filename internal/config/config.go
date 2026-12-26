@@ -207,6 +207,14 @@ func Load(path string) (Config, error) {
 	return c, c.Validate()
 }
 
+// SetSources replaces the order of the sources (--sources) and checks the result; the
+// warnings about servers missing from the order no longer apply.
+func (c *Config) SetSources(list string) error {
+	c.Sources = splitList(list)
+	c.Warnings = nil
+	return c.Validate()
+}
+
 func splitList(v string) []string {
 	var out []string
 	for _, s := range strings.FieldsFunc(strings.ToLower(v), func(r rune) bool { return r == ',' || r == ' ' || r == ';' }) {
