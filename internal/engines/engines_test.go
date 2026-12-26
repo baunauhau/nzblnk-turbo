@@ -280,7 +280,8 @@ func TestEasynews(t *testing.T) {
 				t.Errorf("form: %v", err)
 			}
 			form = r.MultipartForm.Value
-			fmt.Fprint(w, strings.Replace(testNZB, `date="1700000000"`, `date=""`, 1)) // Easynews leaves date empty
+			// the NZB has the time of the download as date (seen for a post of 2021)
+			fmt.Fprint(w, strings.Replace(testNZB, `date="1700000000"`, `date="1798303877"`, 1))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -292,7 +293,7 @@ func TestEasynews(t *testing.T) {
 	if err != nil || n.Files.Len() != 1 {
 		t.Fatalf("%v %v", n, err)
 	}
-	if got := time.Unix(int64(n.Files[0].Date), 0); !got.Equal(day.Add(13 * time.Hour)) { // the NZB had no date
+	if got := time.Unix(int64(n.Files[0].Date), 0); !got.Equal(day.Add(13 * time.Hour)) { // the time of the search answer
 		t.Fatalf("date %s", got)
 	}
 	if !strings.Contains(query, "gps=Test+Post") || !strings.Contains(query, "s1=dtime") {

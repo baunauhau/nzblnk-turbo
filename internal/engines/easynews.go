@@ -111,9 +111,12 @@ func (e *Easynews) Search(ctx context.Context, q Query) (*nzbparser.Nzb, error) 
 	return n, nil
 }
 
-// dateFiles fills in the dates Easynews leaves empty in its NZB, from the times of the
-// search answer: by subject, else the earliest time of the post. A part of a post found
-// here then tells a later direct search where to read, as one from NZBIndex does.
+// dateFiles dates the files of Easynews' NZB by the times of the search answer: by subject,
+// else the earliest time of the post. The NZB's own dates are not the posting dates: empty,
+// or for an older post the time of the download (all 84 files of a post of October 2021
+// dated December 2026, while the search answer had the posting time to the second). A part
+// of a post found here then tells a later direct search where to read, as one from
+// NZBIndex does.
 func dateFiles(n *nzbparser.Nzb, files []easynewsFile) {
 	bySubject := map[string]int{}
 	earliest := 0
@@ -127,10 +130,10 @@ func dateFiles(n *nzbparser.Nzb, files []easynewsFile) {
 			earliest = int(t.Unix())
 		}
 	}
+	if earliest == 0 {
+		return // no times in the answer: keep what the NZB says
+	}
 	for i := range n.Files {
-		if n.Files[i].Date > 0 {
-			continue
-		}
 		if t, ok := bySubject[n.Files[i].Subject]; ok {
 			n.Files[i].Date = t
 		} else {
