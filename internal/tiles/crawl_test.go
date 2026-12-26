@@ -192,3 +192,24 @@ func TestCrawlSlowParts(t *testing.T) {
 		t.Fatalf("%+v", hits)
 	}
 }
+
+func TestOnDays(t *testing.T) {
+	start := time.Date(2016, 8, 1, 0, 0, 0, 0, time.UTC)
+	days := uint64(1<<11 | 1<<12) // 12 and 13 August
+	for _, c := range []struct {
+		t  time.Time
+		ok bool
+	}{
+		{time.Date(2016, 8, 12, 0, 0, 0, 0, time.UTC), true},
+		{time.Date(2016, 8, 13, 23, 59, 0, 0, time.UTC), true},
+		{time.Date(2016, 8, 11, 23, 30, 0, 0, time.UTC), true}, // within the edge
+		{time.Date(2016, 8, 11, 20, 0, 0, 0, time.UTC), false},
+		{time.Date(2016, 8, 14, 2, 0, 0, 0, time.UTC), false},
+		{time.Date(2016, 7, 31, 23, 30, 0, 0, time.UTC), false},
+		{time.Time{}, true},
+	} {
+		if onDays(c.t, start, days) != c.ok {
+			t.Errorf("%s: %v", c.t, !c.ok)
+		}
+	}
+}

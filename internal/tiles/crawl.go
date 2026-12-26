@@ -296,6 +296,9 @@ func (c *Crawler) mapGroup(ctx context.Context, pl *pool.Pool, dc search.DateCac
 		targets = append(targets, t)
 	}
 	p.total.Store(int64(len(targets)))
+	c.mu.Lock()
+	c.points[j.Group] = nil // the group shows on the page at once
+	c.mu.Unlock()
 	defer func() {
 		c.mu.Lock()
 		delete(c.points, j.Group)
@@ -324,7 +327,6 @@ func short(n int) string {
 // names seen twice. Days are found by their date: each run of days is read in one piece.
 func (c *Crawler) crawl(ctx context.Context, pl *pool.Pool, dc search.DateCache, j *Job, p *progress, info nntp.GroupInfo, conns int) (string, error) {
 	start, _ := MonthStart(j.Month)
-	end := start.AddDate(0, 1, 0)
 	have := DaysRead(c.Store, j.Group, j.Month)
 	now := c.now()
 	day := func(d int) time.Time { return start.AddDate(0, 0, d-1) } // start of day d
@@ -393,7 +395,7 @@ func (c *Crawler) crawl(ctx context.Context, pl *pool.Pool, dc search.DateCache,
 	if err := readChunks(ctx, pl, j.Group, ranges, conns, names, p, c.hedge()); err != nil {
 		return "", err
 	}
-	recs := names.records(start, end)
+	recs := names.records(start, mask)
 	if _, err := c.Store.Put(Shard{Header: Header{Group: j.Group, Month: j.Month, HashBits: MaxHashBits, Days: mask,
 		Articles: p.read.Load(), Source: CrawlSource}, Records: recs}); err != nil {
 		return "", err
@@ -452,19 +454,39 @@ func (x *names) add(hs []uint64, date time.Time) {
 
 // records are the kept names, dated by their first article (minutes from the month's start;
 // dates outside the month, from posters' clocks, are moved to its edge).
-func (x *names) records(start, end time.Time) []Record {
+func (x *names) records(start time.Time, days uint64) []Record {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	last := uint16(end.Sub(start) / time.Minute)
 	out := make([]Record, 0, len(x.kept))
 	for h, t := range x.kept {
+		if !onDays(t, start, days) {
+			continue // first seen on a day not read (beside a gap, or the day before)
+		}
 		m := uint16(0)
 		if d := t.Sub(start); d > 0 {
-			m = uint16(min(d/time.Minute, time.Duration(last-1)))
+			m = uint16(d / time.Minute)
 		}
 		out = append(out, Record{Hash: h, Minute: m})
 	}
 	return out
+}
+
+// dayEdge: a name first seen this close to a day that was read still counts for it (the
+// server's order and the posters' clocks differ by minutes).
+const dayEdge = time.Hour
+
+// onDays tells whether t is on one of the days (of the month starting at start), give or
+// take dayEdge; an article without a date counts.
+func onDays(t, start time.Time, days uint64) bool {
+	if t.IsZero() {
+		return true
+	}
+	for _, u := range []time.Time{t, t.Add(-dayEdge), t.Add(dayEdge)} {
+		if d := int(u.Sub(start).Hours() / 24); u.Sub(start) >= 0 && d < 31 && days&(1<<d) != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // DaysRead returns the days of a month read so far.
