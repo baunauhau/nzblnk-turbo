@@ -15,7 +15,7 @@ func (c Config) Text() string {
 	return fmt.Sprintf(`# nzblnk-turbo configuration
 
 [general]
-# Where the NZB goes: folder or sabnzbd
+# Where the NZB goes: folder, sabnzbd or nzbget
 target = %s
 # Seconds the window stays open after success / after an error
 success_wait = %d
@@ -42,6 +42,22 @@ basicauth_password = %s
 basepath = %s
 category = %s
 add_paused = %s
+
+[nzbget]
+host = %s
+port = %d
+ssl = %s
+# Do not verify the TLS certificate (self-signed)
+skip_check = %s
+# NZBGet's ControlUsername/ControlPassword; a user that may only add (AddUsername,
+# AddPassword in NZBGet's settings, Security) is enough and safer
+username = %s
+password = %s
+basepath = %s
+category = %s
+add_paused = %s
+# -100 very low, -50 low, 0 normal, 50 high, 100 very high, 900 force
+priority = %d
 
 [check]
 # An NZB counts as complete with at most this much missing
@@ -71,6 +87,8 @@ header_index_max_mb = %d
 		q(c.Folder.Path), b(c.Folder.CategoryFolder), b(c.Folder.PasswordInName),
 		q(c.SABnzbd.Host), c.SABnzbd.Port, b(c.SABnzbd.SSL), b(c.SABnzbd.SkipCheck), q(c.SABnzbd.APIKey),
 		q(c.SABnzbd.BasicAuthUser), q(c.SABnzbd.BasicAuthPass), q(c.SABnzbd.BasePath), q(c.SABnzbd.Category), b(c.SABnzbd.AddPaused),
+		q(c.NZBGet.Host), c.NZBGet.Port, b(c.NZBGet.SSL), b(c.NZBGet.SkipCheck), q(c.NZBGet.Username), q(c.NZBGet.Password),
+		q(c.NZBGet.BasePath), q(c.NZBGet.Category), b(c.NZBGet.AddPaused), c.NZBGet.Priority,
 		strconv.FormatFloat(c.Check.MaxMissingSegmentsPercent, 'f', -1, 64), c.Check.MaxMissingFiles,
 		q(strings.Join(c.Sources, ", ")),
 		q(c.DirectSearch.Host), c.DirectSearch.Port, b(c.DirectSearch.SSL), q(c.DirectSearch.Username), q(c.DirectSearch.Password),

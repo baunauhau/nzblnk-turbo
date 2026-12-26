@@ -401,6 +401,10 @@ func Main(ctx context.Context, env Env, args []string) int {
 }
 
 func buildTarget(cfg config.Config) targets.Target {
+	if g := cfg.NZBGet; cfg.General.Target == "nzbget" {
+		return targets.NZBGet{Host: g.Host, Port: g.Port, SSL: g.SSL, SkipCheck: g.SkipCheck, User: g.Username,
+			Pass: g.Password, BasePath: g.BasePath, Category: g.Category, AddPaused: g.AddPaused, Priority: g.Priority}
+	}
 	if cfg.General.Target == "sabnzbd" {
 		s := cfg.SABnzbd
 		return targets.SABnzbd{Host: s.Host, Port: s.Port, SSL: s.SSL, SkipCheck: s.SkipCheck, APIKey: s.APIKey,

@@ -16,6 +16,7 @@ type Config struct {
 	General      General
 	Folder       Folder
 	SABnzbd      SABnzbd
+	NZBGet       NZBGet
 	Check        Check
 	Sources      []string // in this order: nzbindex, binsearch, directsearch, directsearch.<name>
 	DirectSearch DirectSearch
@@ -27,7 +28,7 @@ type Config struct {
 
 // General settings.
 type General struct {
-	Target      string // folder or sabnzbd
+	Target      string // folder, sabnzbd or nzbget
 	SuccessWait int    // seconds the window stays open after success
 	ErrorWait   int    // ... after an error
 	Debug       bool   // write a debug log for every run
@@ -52,6 +53,20 @@ type SABnzbd struct {
 	BasePath      string
 	Category      string
 	AddPaused     bool
+}
+
+// NZBGet is the NZBGet target.
+type NZBGet struct {
+	Host      string
+	Port      int
+	SSL       bool
+	SkipCheck bool // do not verify the TLS certificate
+	Username  string
+	Password  string
+	BasePath  string
+	Category  string
+	AddPaused bool
+	Priority  int
 }
 
 // Check decides when an NZB is good enough.
@@ -113,6 +128,7 @@ func Default() Config {
 		General: General{Target: "folder", SuccessWait: 3, ErrorWait: 10},
 		Folder:  Folder{Path: filepath.Join(home(), "Downloads", "nzb"), PasswordInName: true},
 		SABnzbd: SABnzbd{Host: "localhost", Port: 8080},
+		NZBGet:  NZBGet{Host: "localhost", Port: 6789},
 		Check:   Check{MaxMissingSegmentsPercent: 1, MaxMissingFiles: 1},
 		Sources: []string{"nzbindex", "binsearch", "directsearch"},
 		DirectSearch: DirectSearch{Source: "directsearch", Port: 563, SSL: true, Connections: 20, Hours: 72, ForwardHours: 72,
@@ -168,6 +184,17 @@ func Load(path string) (Config, error) {
 	r.str("sabnzbd", "basepath", &s.BasePath)
 	r.str("sabnzbd", "category", &s.Category)
 	r.bool("sabnzbd", "add_paused", &s.AddPaused)
+	g := &c.NZBGet
+	r.str("nzbget", "host", &g.Host)
+	r.int("nzbget", "port", &g.Port)
+	r.bool("nzbget", "ssl", &g.SSL)
+	r.bool("nzbget", "skip_check", &g.SkipCheck)
+	r.str("nzbget", "username", &g.Username)
+	r.str("nzbget", "password", &g.Password)
+	r.str("nzbget", "basepath", &g.BasePath)
+	r.str("nzbget", "category", &g.Category)
+	r.bool("nzbget", "add_paused", &g.AddPaused)
+	r.int("nzbget", "priority", &g.Priority)
 	if v, ok := in["check"]["max_missing_segments_percent"]; ok && v != "" {
 		p, err := strconv.ParseFloat(v, 64)
 		if err != nil && r.err == nil {
@@ -246,8 +273,15 @@ func (c Config) Validate() error {
 		if c.SABnzbd.APIKey == "" {
 			bad("[sabnzbd] api_key is empty")
 		}
+	case "nzbget":
+		if c.NZBGet.Host == "" || c.NZBGet.Port <= 0 || c.NZBGet.Port > 65535 {
+			bad("[nzbget] host and port are needed")
+		}
+		if c.NZBGet.Priority < -100 || c.NZBGet.Priority > 900 {
+			bad("[nzbget] priority must be between -100 and 900, not %d", c.NZBGet.Priority)
+		}
 	default:
-		bad("[general] target must be folder or sabnzbd, not %q", c.General.Target)
+		bad("[general] target must be folder, sabnzbd or nzbget, not %q", c.General.Target)
 	}
 	if len(c.Sources) == 0 {
 		bad("[sources] order is empty")
@@ -312,7 +346,7 @@ func contains(list []string, s string) bool {
 
 // Secrets returns the values a log must never contain.
 func (c Config) Secrets() []string {
-	all := []string{c.SABnzbd.APIKey, c.SABnzbd.BasicAuthUser, c.SABnzbd.BasicAuthPass}
+	all := []string{c.SABnzbd.APIKey, c.SABnzbd.BasicAuthUser, c.SABnzbd.BasicAuthPass, c.NZBGet.Username, c.NZBGet.Password}
 	for _, d := range c.Servers() {
 		all = append(all, d.Username, d.Password)
 	}

@@ -32,8 +32,8 @@ aber viel gezielter:
 Ergebnis: 8- bis 43-mal schneller als nzb-monkey-go, mit gefüllten Caches 29- bis 82-mal
 (Messungen in der [README](../README.md#how-fast)).
 
-Bewusst weggelassen: die Ziele NZBGet, Synology Download Station und „Programm
-ausführen“ (es gibt Ordner und SABnzbd), die Quellen NZBKing und Easynews, und die
+Bewusst weggelassen: die Ziele Synology Download Station und „Programm ausführen“ (es
+gibt Ordner, SABnzbd und NZBGet), die Quellen NZBKing und Easynews, und die
 Kategorie-Zuordnung. Wer das braucht, nimmt den
 [Fork von nzb-monkey-go](https://github.com/baunauhau/nzb-monkey-go) mit derselben
 schnellen Suche.
@@ -76,8 +76,9 @@ gelten ab dem nächsten Link.
 - unter `[directsearch]` Server, Benutzername, Passwort und `connections`, nicht mehr,
   als dein Tarif erlaubt;
 - unter `[general]` das Ziel: `target = folder` (die NZB in den Ordner aus
-  `[folder] path`) oder `target = sabnzbd` (dann unter `[sabnzbd]` Host, Port und
-  `api_key`).
+  `[folder] path`), `target = sabnzbd` (dann unter `[sabnzbd]` Host, Port und
+  `api_key`) oder `target = nzbget` (dann unter `[nzbget]` Host, Port, `username` und
+  `password`, siehe das [Beispiel](#nzbget-als-ziel)).
 
 **Wie probiere ich es aus, ohne etwas herunterzuladen?** Einen Link im Browser mit
 Rechtsklick kopieren und so starten:
@@ -137,7 +138,7 @@ Programm. Konfiguration, Caches und Logs bleiben. Mehr in [INSTALL.md](INSTALL.m
    dann die mit den wenigsten fehlenden Teilen. Fehlt mehr, als `[check]` erlaubt
    (Standard: 1 % der Segmente oder 1 Datei), wird nichts abgeliefert. Sonst geht die NZB
    in den Ordner (Dateiname = Titel, mit `{{Passwort}}` dahinter, wenn
-   `password_in_name = true`) oder an SABnzbd.
+   `password_in_name = true`), an SABnzbd oder an NZBGet.
 
 **Was bedeuten `hours` und `forward_hours`?** So viele Stunden vor bzw. nach dem Datum
 des Links liest die Direktsuche (Standard je 72). Weil sie vom Datum nach außen liest,
@@ -214,6 +215,7 @@ die Ausgabe nicht in ein Terminal geht, und unter Windows außerhalb von Windows
 | `no NZB found` | Keine Quelle hat etwas gefunden. | Header, Gruppen und Datum im Link prüfen; sonst das Debug-Log schicken. |
 | `The server of [directsearch] allowed only 8 of the 10 configured connections` | Der Server hat Verbindungen abgelehnt. | Läuft nebenher SABnzbd, ist das normal; sonst `connections` auf die genannte Zahl setzen. |
 | `nntp: authentication failed` | Benutzername oder Passwort stimmt nicht. | `[directsearch]` prüfen. |
+| `NZBGet: 401 Unauthorized: check username and password in [nzbget]` | NZBGet hat die Anmeldung abgelehnt. | `username` und `password` unter `[nzbget]` prüfen (NZBGet, Settings, Security). |
 | `unknown group …` / `nntp: no such group` | Auf dem Server gibt es diese Gruppe nicht: Tippfehler im Link, oder der Anbieter führt sie nicht. | – |
 | `the link names no groups` | Die Direktsuche braucht `g=` im Link. | – |
 | `the link has 2 different headers (h=)` | Der Link enthält mehrere Header; gesucht wird der erste. | Siehe [links.md](links.md). |
@@ -287,6 +289,33 @@ password = "blockgeheim"
 connections = 8
 hours = 24
 ```
+
+### NZBGet als Ziel
+
+```ini
+[general]
+target = nzbget
+
+[nzbget]
+host = "localhost"
+port = 6789
+# ein Benutzer, der nur hinzufügen darf: AddUsername / AddPassword in NZBGet (Settings, Security)
+username = "adder"
+password = "dein-add-passwort"
+category = ""
+add_paused = false
+# -100 sehr niedrig, -50 niedrig, 0 normal, 50 hoch, 100 sehr hoch, 900 erzwingen
+priority = 0
+
+[directsearch]
+host = "news.example.com"
+username = "du"
+password = "geheim"
+connections = 20
+```
+
+Das Entpack-Passwort des Links bekommt NZBGet mit, wie SABnzbd. Dieselbe NZB zweimal,
+während die erste noch wartet: NZBGet behält nur die erste.
 
 ### Nur die Direktsuche, ohne Suchmaschinen
 
@@ -362,7 +391,7 @@ of [directsearch.block] allowed only 8 of the 10 configured connections“. Setz
 `[general]`. Der Pfad des Logs steht im Fenster. Mehr in [INSTALL.md](INSTALL.md#something-does-not-work).
 
 **Stehen meine Zugangsdaten im Log?** Nein. Ersetzt durch `***` werden die Benutzernamen
-und Passwörter aller Server, der API-Key und die Basic-Auth-Daten von SABnzbd, das
+und Passwörter aller Server, der API-Key und die Basic-Auth-Daten von SABnzbd, Benutzer und Passwort von NZBGet, das
 Entpack-Passwort des Links und ein eigener Titel des Links, auch in URL-kodierter, in
 Anführungszeichen gesetzter oder HTML-Schreibweise. Header, Gruppen, Datum und Servername
 bleiben, damit man mit dem Log einen Fehler nachvollziehen kann. Werte mit weniger als 3

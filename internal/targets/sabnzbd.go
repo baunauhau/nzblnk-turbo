@@ -3,7 +3,6 @@ package targets
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,7 +12,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // SABnzbd adds the NZB to a SABnzbd queue.
@@ -87,15 +85,7 @@ func (s SABnzbd) Send(ctx context.Context, nzb []byte, m Meta) (string, error) {
 	if s.BasicUser != "" {
 		req.SetBasicAuth(s.BasicUser, s.BasicPass)
 	}
-	client := s.Client
-	if client == nil {
-		tr := http.DefaultTransport.(*http.Transport).Clone()
-		if s.SkipCheck {
-			tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // the user asked for it
-		}
-		client = &http.Client{Timeout: 60 * time.Second, Transport: tr}
-	}
-	resp, err := client.Do(req)
+	resp, err := httpClient(s.Client, s.SkipCheck).Do(req)
 	if err != nil {
 		return "", s.clean(err)
 	}

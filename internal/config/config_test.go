@@ -35,15 +35,17 @@ func TestLoad(t *testing.T) {
 
 func TestLoadErrors(t *testing.T) {
 	for text, want := range map[string]string{
-		"[general]\ntarget = nzbget\n":                "target must be folder or sabnzbd",
-		"[general]\ntarget = sabnzbd\n":               "api_key is empty",
-		"[sources]\norder = nzbking\n":                "unknown source",
-		"[sources]\norder = binsearch, binsearch\n":   "listed twice",
-		"[sources]\norder = easynews\n":               "unknown source",
-		"[sources]\norder = directsearch\n":           "host and port are needed",
-		"[directsearch]\nconnections = many\n":        "not a number",
-		"[general]\ndebug = maybe\n":                  "not true or false",
-		"[check]\nmax_missing_segments_percent = x\n": "not a number",
+		"[general]\ntarget = synology\n":                          "target must be folder, sabnzbd or nzbget",
+		"[general]\ntarget = nzbget\n[nzbget]\nhost = \"\"\n":     "[nzbget] host and port are needed",
+		"[general]\ntarget = nzbget\n[nzbget]\npriority = 1000\n": "priority must be between",
+		"[general]\ntarget = sabnzbd\n":                           "api_key is empty",
+		"[sources]\norder = nzbking\n":                            "unknown source",
+		"[sources]\norder = binsearch, binsearch\n":               "listed twice",
+		"[sources]\norder = easynews\n":                           "unknown source",
+		"[sources]\norder = directsearch\n":                       "host and port are needed",
+		"[directsearch]\nconnections = many\n":                    "not a number",
+		"[general]\ndebug = maybe\n":                              "not true or false",
+		"[check]\nmax_missing_segments_percent = x\n":             "not a number",
 		"[general\n":                     "unclosed section",
 		"[general]\ntarget\n":            "expected key = value",
 		"[general]\ntarget = \"folder\n": "unclosed quote",
@@ -65,6 +67,8 @@ func TestWriteRoundTrip(t *testing.T) {
 	c.Folder.Path = `C:\Users\x\nzb`
 	c.Sources = []string{"directsearch", "nzbindex"}
 	c.DirectSearch.Host, c.DirectSearch.Password = "news.example.com", "pw with # and ;"
+	c.NZBGet = NZBGet{Host: "nas.local", Port: 16789, SSL: true, SkipCheck: true, Username: "adder", Password: "p#w;2",
+		BasePath: "nzbget", Category: "movies", AddPaused: true, Priority: -50}
 	p := filepath.Join(t.TempDir(), "sub", "n.conf")
 	if err := c.Write(p); err != nil {
 		t.Fatal(err)
@@ -129,9 +133,41 @@ connections = 40
 	if err := c.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if c, notes, _ := Import(write(t, "[GENERAL]\ntarget = NZBGET\n[SEARCHENGINES]\ndirectsearch = 1\n")); c.General.Target != "folder" ||
+	if c, notes, _ := Import(write(t, "[GENERAL]\ntarget = SYNOLOGYDLS\n[SEARCHENGINES]\ndirectsearch = 1\n")); c.General.Target != "folder" ||
 		len(notes) != 3 || !reflect.DeepEqual(c.Sources, []string{"nzbindex", "binsearch"}) {
 		t.Fatalf("%+v %v", c, notes)
+	}
+}
+
+func TestImportNZBGet(t *testing.T) {
+	c, _, err := Import(write(t, `[GENERAL]
+target = "NZBGET"
+[NZBGET]
+host = "nas.local"
+port = 6790
+ssl = true
+user = "nzbget"
+pass = "tegbzn6789"
+basepath = "/ng/"
+category = "Movies"
+addpaused = true
+[SEARCHENGINES]
+directsearch = 0
+nzbindex = 1
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := NZBGet{Host: "nas.local", Port: 6790, SSL: true, Username: "nzbget", Password: "tegbzn6789", BasePath: "/ng/",
+		Category: "Movies", AddPaused: true}
+	if c.General.Target != "nzbget" || c.NZBGet != want {
+		t.Fatalf("%q %+v", c.General.Target, c.NZBGet)
+	}
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if s := strings.Join(c.Secrets(), " "); !strings.Contains(s, "tegbzn6789") || !strings.Contains(s, "nzbget") {
+		t.Fatalf("secrets %v", c.Secrets())
 	}
 }
 
@@ -262,8 +298,8 @@ func TestFAQExamples(t *testing.T) {
 				t.Errorf("%s example %d: %v", doc, n, c.Warnings)
 			}
 		}
-		if n != 3 {
-			t.Errorf("%s: %d complete examples, want 3", doc, n)
+		if n != 4 {
+			t.Errorf("%s: %d complete examples, want 4", doc, n)
 		}
 	}
 }

@@ -1,12 +1,12 @@
 # Installing nzblnk-turbo
 
 nzblnk-turbo opens NZBLNK links from the browser, finds the NZB and saves it to a folder
-or hands it to SABnzbd. Installing it takes one step on every system. It replaces an
+or hands it to SABnzbd or NZBGet. Installing it takes one step on every system. It replaces an
 earlier nzblnk handler (such as nzb-monkey-go) and remembers it, so
 `--uninstall` brings it back.
 
 The first install also sets up the configuration. If nzb-monkey-go was configured before,
-its server, SABnzbd and folder settings are taken over. The install looks in
+its server, SABnzbd, NZBGet and folder settings are taken over. The install looks in
 `~/.config/nzb-monkey-go.conf` on Linux. On Windows and macOS it looks for `config.txt`
 next to the old program (on Windows the one the nzblnk link opened until now, on macOS
 `NZBMonkeyGo.app` in Applications). Otherwise a configuration with comments is written
@@ -85,7 +85,7 @@ nzblnk-turbo --debug "nzblnk:?t=...&h=...&g=...&d=..."
 ```
 
 or set `debug = true` in `[general]` of the configuration to get a log for every run
-from the browser. The log holds no passwords: neither those of the server, SABnzbd and
+from the browser. The log holds no passwords: neither those of the server, SABnzbd, NZBGet and
 the link, nor user names. A title of its own in the link (`t=`) is left out too, also in
 the name of the saved NZB; a title that is part of the header adds nothing and stays.
 The log holds the header, groups and date of the link, so the search can be repeated.

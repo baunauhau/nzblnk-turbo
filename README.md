@@ -1,7 +1,7 @@
 # nzblnk-turbo
 
 A fast, small handler for [NZBLNK](https://nzblnk.github.io/) links. It searches the
-Usenet headers directly and saves the NZB to a folder or hands it to SABnzbd.
+Usenet headers directly and saves the NZB to a folder or hands it to SABnzbd or NZBGet.
 
 It started as a faster direct search for
 [nzb-monkey-go](https://github.com/Tensai75/nzb-monkey-go) by Tensai75 and is now a
@@ -140,7 +140,7 @@ retried soon and not reported.
 | `internal/ui` | the only package that writes to the terminal |
 | `internal/engines` | direct search, NZBIndex, Binsearch behind one interface |
 | `internal/nzb` | NZB assembly and completeness check |
-| `internal/targets` | folder, SABnzbd |
+| `internal/targets` | folder, SABnzbd, NZBGet |
 | `internal/search` | direct search: planning, date lookup, scanner, overviews |
 | `internal/index` | date cache and header index |
 | `internal/pool`, `internal/nntp` | connection pool and NNTP client |

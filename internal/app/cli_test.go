@@ -2,9 +2,14 @@ package app
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -522,4 +527,122 @@ connections = 4
 		!strings.Contains(u.text(), "there is no section [directsearch.typo]") {
 		t.Fatalf("exit %d\n%s", code, u.text())
 	}
+}
+
+// TestMainNZBGet: a search delivered to NZBGet, a fake one or, with
+// NZBLNK_NZBGET=host:port:user:password, a real one (read back from its queue).
+func TestMainNZBGet(t *testing.T) {
+	base := time.Date(2026, 12, 1, 0, 0, 0, 0, time.Local)
+	run := strconv.FormatInt(time.Now().UnixNano(), 36) // NZBGet drops a copy of a queued NZB
+	g := testkit.Group{Name: "alt.binaries.test", First: 1, Last: 50_000, Article: func(n int) testkit.Article {
+		a := testkit.DefaultArticle(n)
+		a.Date = base.Add(time.Duration(n) * 5 * time.Second)
+		if n >= 20_000 && n < 20_006 {
+			f := (n-20_000)/2 + 1
+			a.Subject = fmt.Sprintf(`NG Post [%d/3] - "g%d.rar" yEnc (%d/2)`, f, f, (n-20_000)%2+1)
+			a.MessageID = fmt.Sprintf("<g%d.%s@testkit>", n, run)
+		}
+		return a
+	}}
+	s := testkit.Start(t, testkit.Options{User: "srvuser", Pass: "SrvSecret42", Groups: []testkit.Group{g}, MaxConns: 8})
+	host, port, _ := strings.Cut(s.Addr(), ":")
+
+	ngHost, ngPort, ngUser, ngPass := "", "", "adder", "NgSecret77"
+	var got struct{ Params []any }
+	if spec := os.Getenv("NZBLNK_NZBGET"); spec != "" {
+		f := strings.SplitN(spec, ":", 4)
+		ngHost, ngPort, ngUser, ngPass = f[0], f[1], f[2], f[3]
+	} else {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if u, p, _ := r.BasicAuth(); u != ngUser || p != ngPass {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			json.NewDecoder(r.Body).Decode(&got)
+			fmt.Fprint(w, `{"version":"1.1","result":7}`)
+		}))
+		defer srv.Close()
+		ngHost, ngPort, _ = strings.Cut(strings.TrimPrefix(srv.URL, "http://"), ":")
+	}
+	env, u := testEnv(t)
+	os.MkdirAll(env.Dirs.Config, 0o700)
+	os.WriteFile(filepath.Join(env.Dirs.Config, "nzblnk-turbo.conf"), []byte(fmt.Sprintf(`[general]
+target = nzbget
+success_wait = 0
+error_wait = 0
+[nzbget]
+host = %s
+port = %s
+username = %s
+password = %s
+category = nzblnk-e2e
+add_paused = true
+[sources]
+order = directsearch
+[directsearch]
+host = %s
+port = %s
+ssl = false
+username = srvuser
+password = SrvSecret42
+connections = 8
+hours = 12
+forward_hours = 12
+`, ngHost, ngPort, ngUser, ngPass, host, port)), 0o600)
+	code := Main(context.Background(), env, []string{"--debug",
+		"nzblnk:?t=NG%20Title&h=NG%20Post&p=LinkPass88&g=a.b.test&d=" + fmt.Sprint(base.Add(100_000*time.Second).Unix())})
+	if code != 0 || !strings.Contains(u.text(), "NZBGet") {
+		t.Fatalf("exit %d\n%s", code, u.text())
+	}
+	logs, _ := filepath.Glob(filepath.Join(env.Dirs.Logs, "*.log"))
+	if len(logs) != 1 {
+		t.Fatalf("logs %v", logs)
+	}
+	lb, _ := os.ReadFile(logs[0])
+	for _, secret := range []string{ngPass, "LinkPass88", "NG Title"} {
+		if strings.Contains(string(lb), secret) {
+			t.Fatalf("%s in the log", secret)
+		}
+	}
+	if os.Getenv("NZBLNK_NZBGET") == "" {
+		content, _ := base64.StdEncoding.DecodeString(fmt.Sprint(got.Params[1]))
+		pp, _ := json.Marshal(got.Params[9])
+		if got.Params[0] != "NG Title.nzb" || got.Params[2] != "nzblnk-e2e" || got.Params[5] != true ||
+			strings.Count(string(content), "<segment ") != 6 || string(pp) != `{"*unpack:password":"LinkPass88"}` {
+			t.Fatalf("%v %s", got.Params, pp)
+		}
+		return
+	}
+	// the real one: the post is in the queue, paused, with its password
+	req, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("http://%s:%s/jsonrpc/listgroups", ngHost, ngPort), nil)
+	req.SetBasicAuth(ngUser, ngPass)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var q struct {
+		Result []struct {
+			NZBName, Category, Status string
+			FileCount                 int
+			Parameters                []struct{ Name, Value string }
+		} `json:"result"`
+	}
+	json.NewDecoder(resp.Body).Decode(&q)
+	for _, e := range q.Result {
+		if e.Category != "nzblnk-e2e" || e.NZBName != "NG Title" {
+			continue
+		}
+		pw := ""
+		for _, p := range e.Parameters {
+			if strings.EqualFold(p.Name, "*unpack:password") { // the NZB's own password meta: *Unpack:Password
+				pw = p.Value
+			}
+		}
+		t.Logf("in NZBGet: %q, %d files, %s, password %q", e.NZBName, e.FileCount, e.Status, pw)
+		if e.FileCount == 3 && strings.Contains(e.Status, "PAUSED") && pw == "LinkPass88" {
+			return
+		}
+	}
+	t.Fatalf("not in the queue as sent: %+v", q.Result)
 }

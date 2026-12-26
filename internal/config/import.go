@@ -27,6 +27,8 @@ func Import(path string) (c Config, notes []string, err error) {
 	switch t := strings.ToLower(in["general"]["target"]); t {
 	case "sabnzbd":
 		c.General.Target = "sabnzbd"
+	case "nzbget":
+		c.General.Target = "nzbget"
 	case "", "execute":
 		c.General.Target = "folder"
 	default:
@@ -60,6 +62,16 @@ func Import(path string) (c Config, notes []string, err error) {
 	r.str("sabnzbd", "basepath", &s.BasePath)
 	r.str("sabnzbd", "category", &s.Category)
 	r.bool("sabnzbd", "addpaused", &s.AddPaused)
+	g := &c.NZBGet
+	r.str("nzbget", "host", &g.Host)
+	r.int("nzbget", "port", &g.Port)
+	r.bool("nzbget", "ssl", &g.SSL)
+	r.bool("nzbget", "skip_check", &g.SkipCheck)
+	r.str("nzbget", "user", &g.Username)
+	r.str("nzbget", "pass", &g.Password)
+	r.str("nzbget", "basepath", &g.BasePath)
+	r.str("nzbget", "category", &g.Category)
+	r.bool("nzbget", "addpaused", &g.AddPaused)
 	if v, ok := in["nzbcheck"]["max_missing_segments_percent"]; ok {
 		if p, err := strconv.ParseFloat(v, 64); err == nil {
 			c.Check.MaxMissingSegmentsPercent = p

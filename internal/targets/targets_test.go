@@ -2,6 +2,8 @@ package targets
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -110,5 +112,67 @@ func TestSABnzbd(t *testing.T) {
 	}
 	if (SABnzbd{SSL: true, Host: "h"}).endpoint() != "https://h/api" || s.Name() == "" || (Folder{}).Name() == "" {
 		t.Fatal("endpoint or names")
+	}
+}
+
+func TestNZBGet(t *testing.T) {
+	var path, user, pass string
+	var call struct {
+		Method string `json:"method"`
+		Params []any  `json:"params"`
+	}
+	answer := `{"version":"1.1","result":42}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
+		user, pass, _ = r.BasicAuth()
+		if user != "adder" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		b, _ := io.ReadAll(r.Body)
+		if err := json.Unmarshal(b, &call); err != nil {
+			t.Errorf("body: %v", err)
+		}
+		fmt.Fprint(w, answer)
+	}))
+	defer srv.Close()
+	host, port, _ := strings.Cut(strings.TrimPrefix(srv.URL, "http://"), ":")
+	n := NZBGet{Host: host, BasePath: "/nzbget/", User: "adder", Pass: "s3cret", Category: "movies", Priority: 50}
+	fmt.Sscan(port, &n.Port)
+
+	id, err := n.Send(context.Background(), []byte("<nzb/>"), Meta{Title: "My: Title", Password: "pw1"})
+	if err != nil || id != "42" {
+		t.Fatalf("%q %v", id, err)
+	}
+	if path != "/nzbget/jsonrpc" || pass != "s3cret" || call.Method != "append" || len(call.Params) != 10 {
+		t.Fatalf("%s %s %s %v", path, pass, call.Method, call.Params)
+	}
+	content, _ := base64.StdEncoding.DecodeString(call.Params[1].(string))
+	pp, _ := json.Marshal(call.Params[9])
+	if call.Params[0] != "My_ Title.nzb" || string(content) != "<nzb/>" || call.Params[2] != "movies" ||
+		call.Params[3] != 50.0 || call.Params[5] != false || call.Params[8] != "ALL" ||
+		string(pp) != `{"*unpack:password":"pw1"}` {
+		t.Fatalf("params %v %s", call.Params, pp)
+	}
+	// the category of the link wins; no password: no parameter
+	if _, err := n.Send(context.Background(), nil, Meta{Title: "t", Category: "tv"}); err != nil || call.Params[2] != "tv" {
+		t.Fatalf("%v %v", err, call.Params[2])
+	}
+	if pp, _ := json.Marshal(call.Params[9]); string(pp) != "{}" {
+		t.Fatalf("pp %s", pp)
+	}
+	for _, tc := range []struct{ answer, want string }{
+		{`{"version":"1.1","result":0}`, "not added"},
+		{`{"version":"1.1","error":{"name":"JSONRPCError","code":1,"message":"Invalid parameter"}}`, "Invalid parameter"},
+		{`<html>`, "unexpected answer"},
+	} {
+		answer = tc.answer
+		if _, err := n.Send(context.Background(), nil, Meta{Title: "t"}); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v", tc.answer, err)
+		}
+	}
+	n.User = "wrong"
+	if _, err := n.Send(context.Background(), nil, Meta{Title: "t"}); err == nil || !strings.Contains(err.Error(), "check username") {
+		t.Fatalf("%v", err)
 	}
 }
