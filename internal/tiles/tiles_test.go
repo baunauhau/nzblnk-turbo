@@ -16,7 +16,7 @@ import (
 func TestEncodeDecode(t *testing.T) {
 	h := index.NameHashes("Garden.Photos.2016")[0]
 	s := Shard{Header: Header{Group: "alt.binaries.test", Month: "2016-08", HashBits: MaxHashBits, Lanes: 1 << 7,
-		CellSeconds: 4, Source: "crawl"},
+		Cells: 4000, Source: "crawl"},
 		Records: []Record{{Hash: h, Minute: 300}, {Hash: 1 << 40, Minute: 2}, {Hash: h, Minute: 300}}}
 	data, err := Encode(s)
 	if err != nil {
@@ -32,16 +32,13 @@ func TestEncodeDecode(t *testing.T) {
 	if m := got.Find(h); len(m) != 1 || m[0] != 300 {
 		t.Fatalf("find %v", m)
 	}
-	if m := got.Find(h ^ 1<<10); len(m) != 1 { // below the 48 bits kept
-		t.Fatalf("low bits matter: %v", m)
-	}
-	if m := got.Find(h ^ 1<<40); len(m) != 0 {
+	if m := got.Find(h ^ 1); len(m) != 0 { // all 64 bits count
 		t.Fatalf("wrong name found: %v", m)
 	}
 	if _, err := Decode(data[:len(data)-3]); err == nil {
 		t.Fatal("truncated accepted")
 	}
-	if _, err := Encode(Shard{Header: Header{Group: "g", Month: "2016-13", HashBits: 48}}); err == nil {
+	if _, err := Encode(Shard{Header: Header{Group: "g", Month: "2016-13", HashBits: 64}}); err == nil {
 		t.Fatal("bad month accepted")
 	}
 	if LaneCount(AllLanes) != Lanes || ID(data) == ID(append(data, 0)) {
@@ -53,7 +50,7 @@ func TestStoreLookup(t *testing.T) {
 	st := NewStore(t.TempDir())
 	h := index.NameHashes("Garden.Photos.2016")[0]
 	for _, sh := range []Shard{
-		{Header: Header{Group: "alt.binaries.test", Month: "2016-08", HashBits: 48, Lanes: AllLanes, Source: "crawl"},
+		{Header: Header{Group: "alt.binaries.test", Month: "2016-08", HashBits: 64, Lanes: AllLanes, Source: "crawl"},
 			Records: []Record{{Hash: h, Minute: 60 * 24 * 5}}},
 		{Header: Header{Group: "alt.binaries.other", Month: "2017-01", HashBits: 32, Source: ImportSource, SlackHours: 3},
 			Records: []Record{{Hash: h, Minute: 10}, {Hash: 5 << 32, Minute: 1}}},
@@ -66,7 +63,7 @@ func TestStoreLookup(t *testing.T) {
 	if err != nil || len(hits) != 2 {
 		t.Fatalf("%v %v", hits, err)
 	}
-	if hits[0].Group != "alt.binaries.test" || !hits[0].Time.Equal(time.Date(2016, 8, 6, 0, 0, 0, 0, time.UTC)) || hits[0].HashBits != 48 {
+	if hits[0].Group != "alt.binaries.test" || !hits[0].Time.Equal(time.Date(2016, 8, 6, 0, 0, 0, 0, time.UTC)) || hits[0].HashBits != 64 {
 		t.Fatalf("%+v", hits[0])
 	}
 	if hits[1].SlackHours != 3 || hits[1].HashBits != 32 {
@@ -85,7 +82,7 @@ func TestStoreLookup(t *testing.T) {
 	if n, _ := st.RemoveSource(ImportSource); n != 1 {
 		t.Fatalf("removed %d", n)
 	}
-	if _, err := st.Put(Shard{Header: Header{Group: "../x", Month: "2016-08", HashBits: 48}}); err == nil {
+	if _, err := st.Put(Shard{Header: Header{Group: "../x", Month: "2016-08", HashBits: 64}}); err == nil {
 		t.Fatal("bad group accepted")
 	}
 }
@@ -167,7 +164,7 @@ func TestViewAndHandler(t *testing.T) {
 	if g.Articles[0] != 0 {
 		t.Fatal("volume before the first point")
 	}
-	srv := httptest.NewServer(Handler(st, cache, 10))
+	srv := httptest.NewServer(Handler(st, cache, nil))
 	defer srv.Close()
 	get := func(p string) string {
 		r, err := http.Get(srv.URL + p)
@@ -190,7 +187,7 @@ func TestViewAndHandler(t *testing.T) {
 		t.Fatal("page")
 	}
 	var hits []LookupResult
-	if err := json.Unmarshal([]byte(get("/api/lookup?h=Garden.Photos.2016")), &hits); err != nil || len(hits) == 0 || hits[0].HashBits != 32 {
+	if err := json.Unmarshal([]byte(get("/api/lookup?h=Garden.Photos.2016")), &hits); err != nil || len(hits) == 0 || !hits[0].Weak || !strings.HasPrefix(hits[0].Link, "nzblnk:?t=Garden.Photos.2016&h=Garden.Photos.2016&g=alt.binaries.test&d=") {
 		t.Fatalf("%v %v", hits, err)
 	}
 	var vv View

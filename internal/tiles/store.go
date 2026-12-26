@@ -159,6 +159,8 @@ type TileInfo struct {
 	Lanes        uint64 // lanes read by any shard
 	Imported     bool   // has shards of unknown extent
 	SlackHours   float64
+	// Crawled: articles read by crawls and the names they kept (for the names per article)
+	Crawled, CrawledNames int64
 }
 
 // Tiles sums up every tile, by group and month.
@@ -183,6 +185,10 @@ func (s *Store) Tiles() ([]TileInfo, error) {
 		t.Lanes |= sf.header.Lanes
 		t.Imported = t.Imported || sf.header.Lanes == 0
 		t.SlackHours = max(t.SlackHours, sf.header.SlackHours)
+		if sf.header.Source == CrawlSource && sf.header.Articles > 0 {
+			t.Crawled += sf.header.Articles
+			t.CrawledNames += int64(sf.n)
+		}
 	}
 	sort.Slice(keys, func(i, j int) bool {
 		if keys[i][0] != keys[j][0] {
@@ -266,9 +272,7 @@ func (sf shardFile) find(h uint64) ([]uint16, error) {
 		if _, err := f.ReadAt(rec[:], sf.body+int64(i)*recordLen); err != nil && !errors.Is(err, io.EOF) {
 			return 0, 0, err
 		}
-		var h8 [8]byte
-		copy(h8[:6], rec[:6])
-		return binary.BigEndian.Uint64(h8[:]), binary.BigEndian.Uint16(rec[6:]), nil
+		return binary.BigEndian.Uint64(rec[:8]), binary.BigEndian.Uint16(rec[8:]), nil
 	}
 	var ferr error
 	i := sort.Search(sf.n, func(i int) bool {

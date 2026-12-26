@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -32,6 +33,9 @@ type ViewGroup struct {
 	Imported []bool    `json:"imported"` // names from the local header index (extent unknown)
 	Records  []int     `json:"records"`
 	Bytes    []int64   `json:"bytes"`
+	// Need: estimated bytes of all its tiles when complete; NamesPerArticle the rate used
+	Need            int64   `json:"need"`
+	NamesPerArticle float64 `json:"names_per_article"`
 }
 
 // View is what the page shows.
@@ -41,9 +45,15 @@ type View struct {
 	Lanes       int         `json:"lanes"`
 	Groups      []ViewGroup `json:"groups"`
 	Connections int         `json:"connections"` // for the estimates
-	Rate        int         `json:"rate"`        // subjects per second and connection (measured on old ranges)
+	Rate        int         `json:"rate"`        // overview lines per second and connection (measured on old ranges, 20k at a time)
 	Network     bool        `json:"network"`     // false: no network yet
+	Crawl       bool        `json:"crawl"`       // a news server is set up for reading
+	MaxConns    int         `json:"max_conns"`
 }
+
+// defaultNamesPerArticle: names kept per article where nothing was read yet (measured in
+// samples: 0.0001 to 0.017, about 0.003 over the forum groups).
+const defaultNamesPerArticle = 0.003
 
 // monthIndex is the number of month m counted from first.
 func monthIndex(first, m time.Time) int {
@@ -55,7 +65,7 @@ func BuildView(st *Store, cacheDir string, connections int, now time.Time) (View
 	first, _ := MonthStart(FirstMonth)
 	cur, _ := MonthStart(MonthOf(now))
 	n := monthIndex(first, cur) + 1
-	v := View{First: FirstMonth, Months: n, Lanes: Lanes, Connections: connections, Rate: 3000}
+	v := View{First: FirstMonth, Months: n, Lanes: Lanes, Connections: connections, Rate: 1700}
 	groups := map[string]*ViewGroup{}
 	get := func(name string) *ViewGroup {
 		g := groups[name]
@@ -102,7 +112,10 @@ func BuildView(st *Store, cacheDir string, connections int, now time.Time) (View
 	if err != nil {
 		return v, err
 	}
+	crawled, crawledNames := map[string]int64{}, map[string]int64{}
 	for _, t := range tiles {
+		crawled[t.Group] += t.Crawled
+		crawledNames[t.Group] += t.CrawledNames
 		m, err := MonthStart(t.Month)
 		if err != nil {
 			continue
@@ -117,7 +130,16 @@ func BuildView(st *Store, cacheDir string, connections int, now time.Time) (View
 		g.Records[i] += t.Records
 		g.Bytes[i] += t.Bytes
 	}
-	for _, g := range groups {
+	for name, g := range groups {
+		g.NamesPerArticle = defaultNamesPerArticle
+		if a := crawled[name]; a >= 100_000 {
+			g.NamesPerArticle = float64(crawledNames[name]) / float64(a)
+		}
+		var arts float64
+		for _, a := range g.Articles {
+			arts += a
+		}
+		g.Need = int64(arts * g.NamesPerArticle * recordLen)
 		v.Groups = append(v.Groups, *g)
 	}
 	sort.Slice(v.Groups, func(i, j int) bool { return v.Groups[i].Name < v.Groups[j].Name })
@@ -139,44 +161,117 @@ func (p datePoints) atTime(t time.Time) (article int, slack time.Duration, ok bo
 	return a.Article + int(frac*float64(b.Article-a.Article)), span / 2, true
 }
 
-// LookupResult is a hit as the page shows it.
+// LookupResult is a post a header points to, as the page shows it.
 type LookupResult struct {
-	Group      string  `json:"group"`
-	Time       string  `json:"time"`
-	SlackHours float64 `json:"slack_hours"`
-	HashBits   int     `json:"hash_bits"`
+	Time       string   `json:"time"`
+	Groups     []string `json:"groups"`
+	SlackHours float64  `json:"slack_hours"`
+	Weak       bool     `json:"weak"`
+	Link       string   `json:"link"`
 }
 
-// Handler serves the page and its data.
-func Handler(st *Store, cacheDir string, connections int) http.Handler {
+// localOnly refuses requests that do not come to 127.0.0.1 or localhost by name (a web page
+// elsewhere pointing a name of its own at this port), and changes that do not carry the
+// page's own header (a form on another web page cannot set it).
+func localOnly(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host, _, err := net.SplitHostPort(r.Host)
+		if err != nil {
+			host = r.Host
+		}
+		if host != "127.0.0.1" && host != "localhost" {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		if r.Method != http.MethodGet && r.Header.Get("X-Nzblnk-Index") != "1" {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(v)
+}
+
+// Handler serves the page and its data; cr (nil = no news server) runs the jobs.
+func Handler(st *Store, cacheDir string, cr *Crawler) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write(viewHTML)
 	})
 	mux.HandleFunc("GET /api/view", func(w http.ResponseWriter, r *http.Request) {
-		v, err := BuildView(st, cacheDir, connections, time.Now())
+		conns, maxConns := 10, 0
+		if cr != nil {
+			conns, maxConns = cr.Connections(), cr.MaxConns
+		}
+		v, err := BuildView(st, cacheDir, conns, time.Now())
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(v)
+		v.Crawl, v.MaxConns = cr != nil, maxConns
+		writeJSON(w, v)
 	})
 	mux.HandleFunc("GET /api/lookup", func(w http.ResponseWriter, r *http.Request) {
-		hits, err := st.Lookup(r.URL.Query().Get("h"))
+		header := strings.TrimSpace(r.URL.Query().Get("h"))
+		hits, err := st.Lookup(header)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
 		out := []LookupResult{}
-		for _, h := range hits {
-			out = append(out, LookupResult{Group: h.Group, Time: h.Time.UTC().Format("2006-01-02 15:04"), SlackHours: h.SlackHours, HashBits: h.HashBits})
+		for _, c := range Candidates(hits) {
+			out = append(out, LookupResult{Time: c.Time.UTC().Format("2006-01-02 15:04"), Groups: c.Groups,
+				SlackHours: c.SlackHours, Weak: c.Weak, Link: c.Link(header)})
 		}
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(out)
+		writeJSON(w, out)
 	})
-	return mux
+	mux.HandleFunc("GET /api/jobs", func(w http.ResponseWriter, r *http.Request) {
+		jobs := []Job{}
+		if cr != nil {
+			jobs = cr.Jobs()
+		}
+		writeJSON(w, jobs)
+	})
+	mux.HandleFunc("POST /api/jobs", func(w http.ResponseWriter, r *http.Request) {
+		if cr == nil {
+			http.Error(w, "no news server set up ([directsearch] in the configuration)", http.StatusConflict)
+			return
+		}
+		var spec JobSpec
+		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&spec); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		jobs, err := cr.Add(spec)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		writeJSON(w, jobs)
+	})
+	mux.HandleFunc("POST /api/jobs/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.Atoi(r.PathValue("id"))
+		if err != nil || cr == nil {
+			http.Error(w, "no such job", http.StatusNotFound)
+			return
+		}
+		cr.Cancel(id)
+		writeJSON(w, cr.Jobs())
+	})
+	mux.HandleFunc("POST /api/connections", func(w http.ResponseWriter, r *http.Request) {
+		var v struct{ N int }
+		if cr == nil || json.NewDecoder(io.LimitReader(r.Body, 256)).Decode(&v) != nil {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		writeJSON(w, cr.SetConnections(v.N))
+	})
+	return localOnly(mux)
 }
 
 // Serve runs the page on 127.0.0.1 (port 0 = any free one) until ctx ends; ready gets the

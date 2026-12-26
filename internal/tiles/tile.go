@@ -7,11 +7,13 @@
 // names one read of part of that month found. Shards of one tile are combined when looked
 // up, so shards from different readers (and later from other users) add up.
 //
-// Which part of a month a shard read is told by lanes: the month is cut into cells of
-// CellSeconds, and lane k holds the cells whose number is k modulo Lanes. Reading one lane
-// is a 1/Lanes sample that hits every post longer than Lanes cells, uploaded in one piece;
-// all Lanes lanes are the whole month. Shards imported from the local header index have no
-// lanes: what they read is not known.
+// Which part of a month a shard read is told by lanes: the month's articles are cut into
+// Cells equal cells (about 100 articles each; the first shard of a tile sets the number,
+// later ones keep it), and lane k holds the cells whose number is k modulo Lanes. Reading
+// one lane is a 1/Lanes sample that hits every post longer than Lanes cells uploaded in one
+// piece; all Lanes lanes are the whole month. Cells are shares of the month, not article
+// numbers, so lanes read on different servers fit together. Shards imported from the local
+// header index have no lanes: what they read is not known.
 package tiles
 
 import (
@@ -26,11 +28,10 @@ import (
 	"time"
 )
 
-// MaxHashBits: names are kept as the top 48 bits of their 64-bit hash. With N names in all
-// tiles a lookup finds a wrong name about N/2^48 times: 0.001 for 300 M names (the forum
-// groups before 2026), 0.2 for 50 G names (every group). A wrong hit costs one short
-// direct search that finds nothing, and the direct search checks every subject anyway.
-const MaxHashBits = 48
+// MaxHashBits: names are kept as their whole 64-bit hash. With N names in all tiles a
+// lookup finds a wrong name about N/2^64 times: 3e-9 for 50 G names (every group), so a
+// hit can be handed out without checking it on a server.
+const MaxHashBits = 64
 
 // Lanes: a month is read in this many interleaved lanes (one lane = a 1/50 sample).
 const Lanes = 50
@@ -49,11 +50,11 @@ type Record struct {
 type Header struct {
 	Group string `json:"group"`
 	Month string `json:"month"` // YYYY-MM
-	// HashBits: how many top bits of the hashes are valid (32 from the header index, else 48)
+	// HashBits: how many top bits of the hashes are valid (32 from the header index, else 64)
 	HashBits int `json:"hash_bits"`
 	// Lanes: bit k set = lane k was read completely; 0 = not known (imported)
-	Lanes       uint64 `json:"lanes"`
-	CellSeconds int    `json:"cell_seconds,omitempty"`
+	Lanes uint64 `json:"lanes"`
+	Cells int    `json:"cells,omitempty"` // cells of the month the lanes are made of
 	// Articles: about how many articles the read covered
 	Articles int64 `json:"articles,omitempty"`
 	// Source: "import" (local header index) or "crawl"
@@ -71,7 +72,7 @@ type Shard struct {
 
 const (
 	magic     = "NZBLNK-TILE 1\n"
-	recordLen = 8 // 6 bytes hash (top 48 bits), 2 bytes minute
+	recordLen = 10 // 8 bytes hash, 2 bytes minute
 	monthFmt  = "2006-01"
 )
 
@@ -121,10 +122,8 @@ func Encode(s Shard) ([]byte, error) {
 		if i > 0 && r == recs[i-1] {
 			continue
 		}
-		var h8 [8]byte
-		binary.BigEndian.PutUint64(h8[:], r.Hash)
-		copy(rec[:6], h8[:6])
-		binary.BigEndian.PutUint16(rec[6:], r.Minute)
+		binary.BigEndian.PutUint64(rec[:8], r.Hash)
+		binary.BigEndian.PutUint16(rec[8:], r.Minute)
 		b.Write(rec[:])
 	}
 	return b.Bytes(), nil
@@ -150,9 +149,7 @@ func Decode(data []byte) (Shard, error) {
 	}
 	s.Records = make([]Record, 0, len(body)/recordLen)
 	for i := 0; i < len(body); i += recordLen {
-		var h8 [8]byte
-		copy(h8[:6], body[i:i+6])
-		s.Records = append(s.Records, Record{Hash: binary.BigEndian.Uint64(h8[:]), Minute: binary.BigEndian.Uint16(body[i+6:])})
+		s.Records = append(s.Records, Record{Hash: binary.BigEndian.Uint64(body[i:]), Minute: binary.BigEndian.Uint16(body[i+8:])})
 	}
 	return s, nil
 }

@@ -25,6 +25,7 @@ import (
 	"github.com/baunauhau/nzblnk-turbo/internal/nntp"
 	"github.com/baunauhau/nzblnk-turbo/internal/platform"
 	"github.com/baunauhau/nzblnk-turbo/internal/pool"
+	"github.com/baunauhau/nzblnk-turbo/internal/search"
 	"github.com/baunauhau/nzblnk-turbo/internal/targets"
 	"github.com/baunauhau/nzblnk-turbo/internal/tiles"
 	"github.com/baunauhau/nzblnk-turbo/internal/ui"
@@ -930,11 +931,20 @@ func (env Env) indexView(ctx context.Context, cfgPath string, port int) int {
 	}
 	u.Info("Imported %d names of %d groups from your searches (%d left out: no date known near them)",
 		rep.Names, rep.Groups, rep.Undated)
-	conns := config.Default().DirectSearch.Connections
-	if cfg, err := config.Load(cfgPath); err == nil {
-		conns = cfg.DirectSearch.Connections
+	// reading from the news server: the first server of the direct search
+	var cr *tiles.Crawler
+	if cfg, err := config.Load(cfgPath); err == nil && cfg.DirectSearch.Host != "" {
+		d := cfg.DirectSearch
+		cr = tiles.NewCrawler(st, nntp.Config{Addr: net.JoinHostPort(d.Host, strconv.Itoa(d.Port)), TLS: d.SSL,
+			User: d.Username, Pass: d.Password, Compress: true, DialTimeout: 20 * time.Second}, d.Host, d.Connections,
+			func(server string) search.DateCache {
+				return index.NewDateCache(filepath.Join(env.Dirs.Cache, "dates"), server)
+			})
+		go cr.Run(ctx)
+	} else {
+		u.Warn("No news server in the configuration: the index can only be looked at, not filled")
 	}
-	err = tiles.Serve(ctx, port, tiles.Handler(st, env.Dirs.Cache, conns), func(url string) {
+	err = tiles.Serve(ctx, port, tiles.Handler(st, env.Dirs.Cache, cr), func(url string) {
 		u.Info("The index is at %s (Ctrl+C ends)", url)
 		if err := env.sys().Open(url, false); err != nil {
 			u.Warn("Opening the browser: %v", err)
