@@ -1,11 +1,18 @@
 package platform
 
 import (
+	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
+	"unicode/utf16"
 
+	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
 
@@ -25,6 +32,7 @@ func value(path, name string) string {
 // Register makes exe the handler of nzblnk links (current user) and remembers the earlier
 // open command and icon (state file: the command, then the icon on a second line).
 func Register(d Dirs, exe string, args ...string) (string, error) {
+	takeOverState(d, exe)
 	prev := value(classes+`\shell\open\command`, "")
 	cmd := fmt.Sprintf(`"%s"%s "%%1"`, exe, argList(args))
 	// an earlier command of this program (registered from another place) is not saved: it
@@ -93,18 +101,209 @@ func Unregister(d Dirs) (string, error) {
 	return prev, nil
 }
 
-// InstallPath is where --install puts the program:
-// %LOCALAPPDATA%\Programs\nzblnk-turbo\nzblnk-turbo.exe.
-func InstallPath() (string, error) {
-	base := os.Getenv("LOCALAPPDATA")
-	if base == "" {
-		d, err := os.UserCacheDir() // LOCALAPPDATA as well
-		if err != nil {
+// Portable: like nzb-monkey-go, the program stays in the folder the user unzipped it to
+// and keeps all its files there; a double click sets it up in that place.
+const Portable = true
+
+// ProgramDirs are the folders of the program at exe: its own folder (PortableDirs).
+func ProgramDirs(exe string) (Dirs, error) {
+	if exe == "" {
+		return UserDirs()
+	}
+	return PortableDirs(exe), nil
+}
+
+// InstallPath: the program is not copied anywhere, it stays where it is.
+func InstallPath() (string, error) { return "", nil }
+
+// oldDirs: up to 1.2 the program was copied to %LOCALAPPDATA%\Programs\nzblnk-turbo and
+// kept its configuration in %AppData%\nzblnk-turbo.
+func oldDirs() (program, config string) {
+	if l := os.Getenv("LOCALAPPDATA"); l != "" {
+		program = filepath.Join(l, "Programs", "nzblnk-turbo", "nzblnk-turbo.exe")
+	}
+	if a := os.Getenv("APPDATA"); a != "" {
+		config = filepath.Join(a, "nzblnk-turbo")
+	}
+	return program, config
+}
+
+// earlierFolders: the folder of the nzblnk-turbo that links open now (an earlier version
+// unzipped elsewhere), then the configuration folder of versions up to 1.2.
+func earlierFolders(exe string) []string {
+	var out []string
+	if cur := exeOfCommand(value(classes+`\shell\open\command`, "")); strings.EqualFold(filepath.Base(cur), "nzblnk-turbo.exe") &&
+		!strings.EqualFold(filepath.Dir(cur), filepath.Dir(exe)) {
+		out = append(out, filepath.Dir(cur))
+	}
+	if _, cfg := oldDirs(); cfg != "" {
+		out = append(out, cfg)
+	}
+	return out
+}
+
+// Earlier is what an earlier nzblnk-turbo left: its configurations, to take over as they
+// are, and the copy versions up to 1.2 installed (removed by --install).
+func Earlier(d Dirs, exe string) (configs []string, copy string) {
+	for _, f := range earlierFolders(exe) {
+		configs = append(configs, filepath.Join(f, "nzblnk-turbo.conf"))
+	}
+	if prog, _ := oldDirs(); prog != "" && !strings.EqualFold(prog, exe) {
+		copy = prog
+	}
+	return configs, copy
+}
+
+// takeOverState: the earlier handler an earlier nzblnk-turbo remembered comes along, so
+// --uninstall can still bring it back.
+func takeOverState(d Dirs, exe string) {
+	if _, err := os.Stat(statePath(d)); err == nil {
+		return
+	}
+	for _, f := range earlierFolders(exe) {
+		if b, err := os.ReadFile(filepath.Join(f, "previous-handler.txt")); err == nil && strings.TrimSpace(string(b)) != "" {
+			_ = savePrevious(d, string(b))
+			return
+		}
+	}
+}
+
+const uninstallKey = `Software\Microsoft\Windows\CurrentVersion\Uninstall\nzblnk-turbo`
+
+// shortcut is one Start menu entry (written by PowerShell, see AddEntries).
+type shortcut struct{ Path, Target, Args, Dir, Icon, Desc string }
+
+// menuDir is the Start menu folder of this program (current user).
+func menuDir() (string, error) {
+	p, err := windows.KnownFolderPath(windows.FOLDERID_Programs, 0)
+	if err != nil {
+		a := os.Getenv("APPDATA")
+		if a == "" {
 			return "", err
 		}
-		base = d
+		p = filepath.Join(a, "Microsoft", "Windows", "Start Menu", "Programs")
 	}
-	return filepath.Join(base, "Programs", "nzblnk-turbo", "nzblnk-turbo.exe"), nil
+	return filepath.Join(p, "nzblnk-turbo"), nil
+}
+
+func menuEntries(m string, d Dirs, exe string) []shortcut {
+	notepad := "notepad.exe"
+	if r := os.Getenv("SystemRoot"); r != "" {
+		notepad = filepath.Join(r, "System32", "notepad.exe")
+	}
+	return []shortcut{
+		{filepath.Join(m, "nzblnk-turbo settings.lnk"), notepad, `"` + filepath.Join(d.Config, "nzblnk-turbo.conf") + `"`,
+			d.Config, "", "The configuration of nzblnk-turbo"},
+		{filepath.Join(m, "nzblnk-turbo logs.lnk"), d.Logs, "", "", "", "The debug logs of nzblnk-turbo"},
+		{filepath.Join(m, "Uninstall nzblnk-turbo.lnk"), exe, "--uninstall", filepath.Dir(exe), exe + ",0",
+			"Stop handling nzblnk links and remove these entries; the folder stays"},
+	}
+}
+
+// shortcutScript writes the shortcuts given as JSON in NZBLNK_SHORTCUTS.
+const shortcutScript = `$ErrorActionPreference = 'Stop'
+$w = New-Object -ComObject WScript.Shell
+foreach ($x in @($env:NZBLNK_SHORTCUTS | ConvertFrom-Json)) {
+  $s = $w.CreateShortcut($x.Path)
+  $s.TargetPath = $x.Target
+  $s.Arguments = $x.Args
+  if ($x.Dir) { $s.WorkingDirectory = $x.Dir }
+  if ($x.Icon) { $s.IconLocation = $x.Icon }
+  $s.Description = $x.Desc
+  $s.Save()
+}`
+
+// AddEntries puts the program into the Start menu (settings, logs, uninstall) and into
+// the installed apps of Windows (current user, no administrator rights), for exe where it
+// is now; a second call updates them (new place, new version).
+func AddEntries(d Dirs, exe, version string) (string, error) {
+	var errs []string
+	m, err := menuDir()
+	if err == nil {
+		err = os.MkdirAll(m, 0o755)
+	}
+	if err == nil {
+		var js []byte
+		if js, err = json.Marshal(menuEntries(m, d, exe)); err == nil {
+			ps := "powershell.exe"
+			if r := os.Getenv("SystemRoot"); r != "" {
+				ps = filepath.Join(r, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+			}
+			u := utf16.Encode([]rune(shortcutScript))
+			b := make([]byte, 2*len(u))
+			for i, c := range u {
+				b[2*i], b[2*i+1] = byte(c), byte(c>>8)
+			}
+			cmd := exec.Command(ps, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+				"-EncodedCommand", base64.StdEncoding.EncodeToString(b))
+			cmd.Env = append(os.Environ(), "NZBLNK_SHORTCUTS="+string(js))
+			if out, perr := cmd.CombinedOutput(); perr != nil {
+				err = fmt.Errorf("%v: %s", perr, strings.TrimSpace(string(out)))
+			}
+		}
+	}
+	if err != nil {
+		errs = append(errs, "Start menu: "+err.Error())
+	}
+	if err := addUninstallEntry(exe, version); err != nil {
+		errs = append(errs, "installed apps: "+err.Error())
+	}
+	if len(errs) > 0 {
+		return "", errors.New(strings.Join(errs, "; "))
+	}
+	return `Start menu: nzblnk-turbo (settings, logs, uninstall); listed under Installed apps`, nil
+}
+
+func addUninstallEntry(exe, version string) error {
+	k, _, err := registry.CreateKey(registry.CURRENT_USER, uninstallKey, registry.SET_VALUE)
+	if err != nil {
+		return err
+	}
+	defer k.Close()
+	size := uint32(0)
+	if st, err := os.Stat(exe); err == nil {
+		size = uint32(st.Size() / 1024)
+	}
+	for _, v := range [][2]string{
+		{"DisplayName", "nzblnk-turbo"},
+		{"DisplayVersion", ShortVersion(version)},
+		{"Publisher", "baunauhau"},
+		{"DisplayIcon", exe + ",0"},
+		{"InstallLocation", filepath.Dir(exe)},
+		{"UninstallString", `"` + exe + `" --uninstall`},
+		{"URLInfoAbout", "https://github.com/baunauhau/nzblnk-turbo"},
+		{"InstallDate", time.Now().Format("20060102")},
+	} {
+		if err := k.SetStringValue(v[0], v[1]); err != nil {
+			return err
+		}
+	}
+	for name, v := range map[string]uint32{"NoModify": 1, "NoRepair": 1, "EstimatedSize": size} {
+		if err := k.SetDWordValue(name, v); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// RemoveEntries takes the program out of the Start menu and the installed apps.
+func RemoveEntries() error {
+	var errs []string
+	if m, err := menuDir(); err == nil {
+		for _, s := range menuEntries(m, Dirs{}, "") {
+			if err := os.Remove(s.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				errs = append(errs, err.Error())
+			}
+		}
+		os.Remove(m) // only if empty
+	}
+	if err := registry.DeleteKey(registry.CURRENT_USER, uninstallKey); err != nil && err != registry.ErrNotExist {
+		errs = append(errs, err.Error())
+	}
+	if len(errs) > 0 {
+		return errors.New(strings.Join(errs, "; "))
+	}
+	return nil
 }
 
 // Remove deletes the nzblnk keys this program wrote (current user) when there is no

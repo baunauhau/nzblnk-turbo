@@ -128,3 +128,18 @@ func OldConfigs(d Dirs, exe string) []string {
 	}
 	return append(out, oldNextTo(exe)...)
 }
+
+// Portable: the program keeps its files in the user's config and cache folders.
+const Portable = false
+
+// ProgramDirs are the folders of the program at exe: those of the user.
+func ProgramDirs(exe string) (Dirs, error) { return UserDirs() }
+
+// Earlier: nothing to take over from an earlier version (only Windows moved its files).
+func Earlier(d Dirs, exe string) (configs []string, copy string) { return nil, "" }
+
+// AddEntries: no menu entries beyond the link handler here.
+func AddEntries(d Dirs, exe, version string) (string, error) { return "", nil }
+
+// RemoveEntries: see AddEntries.
+func RemoveEntries() error { return nil }

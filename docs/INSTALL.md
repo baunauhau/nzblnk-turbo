@@ -26,12 +26,25 @@ Use the `arm64` archive on a Raspberry Pi or another ARM machine.
 
 ## Windows
 
-1. Unzip `nzblnk-turbo_<version>_windows-amd64.zip`.
-2. Double-click `nzblnk-turbo.exe` and answer the question with Enter.
+1. Unzip `nzblnk-turbo_<version>_windows-amd64.zip` ("Extract all") into a folder of
+   your choice, for example `Documents\nzblnk-turbo`. Not into `C:\Program Files`: the
+   program writes its files next to itself.
+2. Double-click `nzblnk-turbo.exe` there.
 
-The program is copied to `%LOCALAPPDATA%\Programs\nzblnk-turbo\` and registered for the
-current user only (no administrator rights needed). Windows may warn about an unknown
-publisher, because the program is not signed: choose "More info", then "Run anyway".
+As with nzb-monkey-go, the program stays where you put it, and everything it writes stays
+in that folder: the configuration `nzblnk-turbo.conf` next to the program, the caches in
+`cache`, the debug logs in `logs`. The double click registers it for `nzblnk:` links and
+adds a Start menu folder "nzblnk-turbo" (settings, logs, uninstall) and an entry under
+Installed apps, all for the current user only (no administrator rights needed). Moved
+the folder? Double-click `nzblnk-turbo.exe` in its new place once more. Windows may warn
+about an unknown publisher, because the program is not signed: choose "More info", then
+"Run anyway". Opened straight from the zip file, Windows runs it from a temporary folder:
+the program then stops and asks you to unzip it first.
+
+Coming from version 1.2 or older (installed in `%LOCALAPPDATA%\Programs\nzblnk-turbo`,
+configuration in `%AppData%\nzblnk-turbo`): the configuration and the earlier handler are
+taken over, the old copy of the program is removed. The old caches in
+`%LOCALAPPDATA%\nzblnk-turbo` are no longer used; delete them if you like.
 
 ## macOS
 
@@ -84,8 +97,12 @@ The last 10 logs are kept.
 nzblnk-turbo --uninstall
 ```
 
+On Windows: "Uninstall nzblnk-turbo" in the Start menu, or nzblnk-turbo under Installed
+apps.
+
 The earlier nzblnk handler comes back (on Windows with its icon), and the program is
-removed. If there was none, nzblnk-turbo's own entry is removed, but only while links
+removed. On Windows the Start menu folder and the entry under Installed apps go instead;
+the program's folder stays, delete it by hand. If there was none, nzblnk-turbo's own entry is removed, but only while links
 still open nzblnk-turbo: a handler another program set up in the meantime is left alone.
 The configuration, the caches and the logs stay. Delete them by hand if you no longer
 need them. The places are shown by `--uninstall`.

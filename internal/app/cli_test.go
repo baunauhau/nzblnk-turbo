@@ -188,7 +188,9 @@ type fakeSys struct {
 	exe, prev string
 	args      []string
 	removed   bool
-	ours      bool // links open this program now
+	ours      bool     // links open this program now
+	entries   []string // exe of each AddEntries
+	unlisted  bool     // RemoveEntries called
 }
 
 func (f *fakeSys) sys() System {
@@ -205,6 +207,95 @@ func (f *fakeSys) sys() System {
 		},
 		Remove: func(platform.Dirs) error { f.removed = true; return nil },
 		Ours:   func(string) bool { return f.ours },
+		AddEntries: func(_ platform.Dirs, exe, _ string) (string, error) {
+			f.entries = append(f.entries, exe)
+			return "entries for " + exe, nil
+		},
+		RemoveEntries: func() error { f.unlisted = true; return nil },
+	}
+}
+
+// TestPortable (Windows): a double click sets the program up in the folder it was unzipped
+// to, without asking and without copying it; everything stays in that folder.
+func TestPortable(t *testing.T) {
+	root := t.TempDir()
+	exe := filepath.Join(root, "my tools", "nzblnk-turbo", "nzblnk-turbo.exe")
+	os.MkdirAll(filepath.Dir(exe), 0o755)
+	os.WriteFile(exe, []byte("program"), 0o755)
+	earlier := filepath.Join(root, "AppData", "nzblnk-turbo", "nzblnk-turbo.conf")
+	os.MkdirAll(filepath.Dir(earlier), 0o700)
+	os.WriteFile(earlier, []byte("# earlier\n[directsearch]\nhost = \"news.example.com\"\n"), 0o600)
+	oldCopy := filepath.Join(root, "Local", "Programs", "nzblnk-turbo", "nzblnk-turbo.exe")
+	os.MkdirAll(filepath.Dir(oldCopy), 0o755)
+	os.WriteFile(oldCopy, []byte("old program"), 0o755)
+	u := &recUI{}
+	fs := &fakeSys{}
+	env := Env{Dirs: platform.PortableDirs(exe), UI: u, Exe: exe, Wait: true, Version: "v9.9.9", Portable: true,
+		Earlier: []string{filepath.Join(root, "missing.conf"), earlier}, OldCopy: oldCopy,
+		Sleep: func(time.Duration) {}, Sys: fs.sys()}
+
+	if code := Main(context.Background(), env, nil); code != 0 || u.confirmed != 0 {
+		t.Fatalf("exit %d, asked %d\n%s", code, u.confirmed, u.text())
+	}
+	if fs.exe != exe || len(fs.entries) != 1 || fs.entries[0] != exe {
+		t.Fatalf("registered %q, entries %v", fs.exe, fs.entries)
+	}
+	cfg := filepath.Join(filepath.Dir(exe), "nzblnk-turbo.conf")
+	if b, _ := os.ReadFile(cfg); !strings.HasPrefix(string(b), "# earlier") {
+		t.Fatalf("earlier configuration not taken over: %q\n%s", b, u.text())
+	}
+	if st, err := os.Stat(filepath.Join(filepath.Dir(exe), "logs")); err != nil || !st.IsDir() {
+		t.Fatalf("no logs folder: %v", err)
+	}
+	if _, err := os.Stat(filepath.Dir(oldCopy)); !os.IsNotExist(err) {
+		t.Fatalf("old copy left: %v\n%s", err, u.text())
+	}
+	if !strings.Contains(u.text(), "All files of nzblnk-turbo stay in "+filepath.Dir(exe)) {
+		t.Fatal(u.text())
+	}
+
+	// again (moved, or a new version): entries renewed, configuration kept
+	u.lines = nil
+	if code := Main(context.Background(), env, nil); code != 0 || len(fs.entries) != 2 || !strings.Contains(u.text(), "(kept)") {
+		t.Fatalf("%d %v\n%s", code, fs.entries, u.text())
+	}
+
+	// uninstall: handler and entries go, the folder stays
+	u.lines = nil
+	fs.ours = true
+	if code := Main(context.Background(), env, []string{"--uninstall"}); code != 0 || !fs.removed || !fs.unlisted ||
+		!strings.Contains(u.text(), "Kept: the folder "+filepath.Dir(exe)) {
+		t.Fatalf("%d removed %v unlisted %v\n%s", code, fs.removed, fs.unlisted, u.text())
+	}
+	if _, err := os.Stat(exe); err != nil {
+		t.Fatal("program removed")
+	}
+	if _, err := os.Stat(cfg); err != nil {
+		t.Fatal("configuration removed")
+	}
+
+	// started straight from the zip file: refused, nothing registered
+	zipped := filepath.Join(root, "Temp1_nzblnk-turbo_v9.9.9_windows-amd64.zip", "nzblnk-turbo_v9.9.9_windows-amd64", "nzblnk-turbo.exe")
+	os.MkdirAll(filepath.Dir(zipped), 0o755)
+	z := env
+	z.Exe, z.Dirs, fs.exe = zipped, platform.PortableDirs(zipped), ""
+	u.lines = nil
+	if code := Main(context.Background(), z, nil); code == 0 || fs.exe != "" || !strings.Contains(u.text(), "Extract all") {
+		t.Fatalf("%d %q\n%s", code, fs.exe, u.text())
+	}
+}
+
+func TestFromZip(t *testing.T) {
+	for dir, want := range map[string]bool{
+		`C:\Users\a\AppData\Local\Temp\Temp1_nzblnk-turbo_v1.3.0_windows-amd64.zip\nzblnk-turbo_v1.3.0_windows-amd64`: true,
+		`C:\Users\a\AppData\Local\Temp\7zO8A1C2B3D`:  true,
+		`C:\Users\a\Documents\nzblnk-turbo`:          false,
+		`D:\Tools\nzblnk-turbo_v1.3.0_windows-amd64`: false,
+		"/home/a/nzblnk-turbo":                       false,
+	} {
+		if got := fromZip(dir); got != want {
+			t.Errorf("%s: %v", dir, got)
+		}
 	}
 }
 

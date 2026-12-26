@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -45,8 +46,17 @@ type Env struct {
 	Version string
 	// OldConfigs are nzb-monkey-go configuration files to import on the first run
 	OldConfigs []string
-	// InstallPath: where --install copies the program ("" = it stays where it is: macOS)
+	// InstallPath: where --install copies the program ("" = it stays where it is: macOS,
+	// Windows)
 	InstallPath string
+	// Portable (Windows): the program keeps all its files in its own folder, and started
+	// without anything (a double click) it sets itself up there without asking
+	Portable bool
+	// Earlier: configurations of an earlier nzblnk-turbo (another folder, or the places of
+	// versions up to 1.2), taken over as they are on the first run
+	Earlier []string
+	// OldCopy: a copy of the program an earlier version installed; --install removes it
+	OldCopy string
 	// Sleep waits at the end (nil: time.Sleep)
 	Sleep func(time.Duration)
 	// Sys registers the program with the desktop (nil fields: the real one)
@@ -64,6 +74,9 @@ type System struct {
 	Remove     func(d platform.Dirs) error
 	// Ours: nzblnk links open this program now (exe: the running program)
 	Ours func(exe string) bool
+	// AddEntries / RemoveEntries: Start menu and installed apps (Windows)
+	AddEntries    func(d platform.Dirs, exe, version string) (string, error)
+	RemoveEntries func() error
 }
 
 func (env Env) sys() System {
@@ -80,20 +93,28 @@ func (env Env) sys() System {
 	if s.Ours == nil {
 		s.Ours = platform.Ours
 	}
+	if s.AddEntries == nil {
+		s.AddEntries = platform.AddEntries
+	}
+	if s.RemoveEntries == nil {
+		s.RemoveEntries = platform.RemoveEntries
+	}
 	return s
 }
 
 // DefaultEnv is the environment of a real run.
 func DefaultEnv(version string) (Env, error) {
-	d, err := platform.UserDirs()
+	exe, _ := os.Executable()
+	d, err := platform.ProgramDirs(exe)
 	if err != nil {
 		return Env{}, err
 	}
-	exe, _ := os.Executable()
 	old := platform.OldConfigs(d, exe)
+	earlier, oldCopy := platform.Earlier(d, exe)
 	c := ui.Console()
 	inst, _ := platform.InstallPath()
-	env := Env{Dirs: d, UI: c, Exe: exe, Wait: c.Live, Version: version, OldConfigs: old, InstallPath: inst}
+	env := Env{Dirs: d, UI: c, Exe: exe, Wait: c.Live, Version: version, OldConfigs: old, InstallPath: inst,
+		Portable: platform.Portable, Earlier: earlier, OldCopy: oldCopy}
 	// the board needs a terminal that understands cursor movement: on Windows only the
 	// Windows Terminal is known to (the old console shows the codes as text)
 	if c.Live && os.Getenv("TERM") != "dumb" && (runtime.GOOS != "windows" || os.Getenv("WT_SESSION") != "") {
@@ -107,7 +128,8 @@ const usage = `nzblnk-turbo %s - finds the NZB for an NZBLNK link
   nzblnk-turbo "nzblnk:?t=...&h=...&p=...&g=...&d=..."
   nzblnk-turbo -s <header> -g <group> [-g <group>] [-d DD.MM.YYYY|unix time] [-t title] [-p password]
 
-  --install              install for this user: copy the program to its place, make it the
+  --install              install for this user: copy the program to its place (Windows: it
+                         stays in its folder, a double click does the same), make it the
                          handler of nzblnk links (the earlier one is saved) and set up the
                          configuration (taken over from nzb-monkey-go if there is one)
   --uninstall            undo --install; configuration, caches and logs are kept
@@ -167,14 +189,20 @@ func Main(ctx context.Context, env Env, args []string) int {
 	if cfgPath == "" {
 		cfgPath = filepath.Join(env.Dirs.Config, "nzblnk-turbo.conf")
 	}
-	// started without anything (a double click): offer to install
+	// started without anything (a double click): set up where it is (Windows, like
+	// nzb-monkey-go), else offer to install
 	if fs.NArg() == 0 && header == "" && importPath == "" && !version && !register && !unregister &&
-		!install && !uninstall && env.Wait && !env.installed() {
-		install = u.Confirm("nzblnk-turbo is not installed yet. Install it for this user and make it the "+
-			"handler of nzblnk links?", 0)
-		if !install {
-			u.Info(usage, env.Version)
-			return env.done(0, 5)
+		!install && !uninstall && env.Wait {
+		switch {
+		case env.Portable:
+			install = true
+		case !env.installed():
+			install = u.Confirm("nzblnk-turbo is not installed yet. Install it for this user and make it the "+
+				"handler of nzblnk links?", 0)
+			if !install {
+				u.Info(usage, env.Version)
+				return env.done(0, 5)
+			}
 		}
 	}
 	switch {
@@ -425,6 +453,22 @@ func firstRun(env Env, path string) int {
 // setUp writes the configuration: imported from nzb-monkey-go if there is one, else the
 // defaults.
 func (env Env) setUp(path string) int {
+	for _, e := range env.Earlier {
+		b, err := os.ReadFile(e)
+		if err != nil || samePath(e, path) {
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			env.UI.Error("Writing the configuration: %v", err)
+			return 1
+		}
+		if err := os.WriteFile(path, b, 0o600); err != nil {
+			env.UI.Error("Writing the configuration: %v", err)
+			return 1
+		}
+		env.UI.Success("Configuration taken over from %s: %s", e, path)
+		return 0
+	}
 	for _, old := range env.OldConfigs {
 		if _, err := os.Stat(old); err == nil {
 			env.UI.Info("Taking over the settings of nzb-monkey-go (%s)", old)
@@ -517,6 +561,12 @@ func samePath(a, b string) bool {
 func (env Env) install(cfgPath string, debug bool) int {
 	u := env.UI
 	exe := env.Exe
+	if env.Portable {
+		if msg := portableProblem(filepath.Dir(exe)); msg != "" {
+			u.Error("%s", msg)
+			return 1
+		}
+	}
 	if env.InstallPath != "" && !samePath(exe, env.InstallPath) {
 		if err := copyExe(exe, env.InstallPath); err != nil {
 			u.Error("Installing: %v", err)
@@ -535,6 +585,20 @@ func (env Env) install(cfgPath string, debug bool) int {
 		return 1
 	}
 	u.Success("nzblnk links now open nzblnk-turbo: %s", msg)
+	os.MkdirAll(env.Dirs.Logs, 0o700) // the Start menu links to it
+	if msg, err := env.sys().AddEntries(env.Dirs, exe, env.Version); err != nil {
+		u.Warn("Start menu and installed apps: %v", err)
+	} else if msg != "" {
+		u.Success("%s", msg)
+	}
+	if env.OldCopy != "" && !samePath(env.OldCopy, exe) {
+		if err := os.Remove(env.OldCopy); err == nil {
+			os.Remove(filepath.Dir(env.OldCopy)) // only if empty
+			u.Info("Removed the copy an earlier version installed: %s", env.OldCopy)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			u.Warn("Could not remove the copy an earlier version installed, %s: %v (delete it by hand)", env.OldCopy, err)
+		}
+	}
 	if _, err := os.Stat(cfgPath); errors.Is(err, os.ErrNotExist) {
 		if code := env.setUp(cfgPath); code != 0 {
 			return code
@@ -542,8 +606,48 @@ func (env Env) install(cfgPath string, debug bool) int {
 	} else {
 		u.Info("Configuration: %s (kept)", cfgPath)
 	}
+	if env.Portable {
+		u.Info("All files of nzblnk-turbo stay in %s. Moved the folder? Start nzblnk-turbo.exe there once more.",
+			filepath.Dir(exe))
+		u.Info(`Undo: "Uninstall nzblnk-turbo" in the Start menu, or nzblnk-turbo under Installed apps`)
+		return 0
+	}
 	u.Info("Undo with: %s --uninstall", exe)
 	return 0
+}
+
+// zipTemp: the folders Explorer ("Temp1_x.zip") and 7-Zip ("7zO1A2B") run a program from
+// when it is opened straight from a zip file.
+var zipTemp = regexp.MustCompile(`(?i)^(temp\d+_.+\.zip|7zo[0-9a-f]+)$`)
+
+// fromZip: dir is such a temporary folder, or (on Windows) lies in the temporary folder.
+func fromZip(dir string) bool {
+	for _, part := range strings.FieldsFunc(dir, func(r rune) bool { return r == '\\' || r == '/' }) {
+		if zipTemp.MatchString(part) {
+			return true
+		}
+	}
+	t := os.TempDir()
+	return runtime.GOOS == "windows" && t != "" && strings.HasPrefix(strings.ToLower(filepath.Clean(dir))+`\`,
+		strings.ToLower(filepath.Clean(t))+`\`)
+}
+
+// portableProblem: why the folder dir cannot hold the program's files ("" = it can).
+func portableProblem(dir string) string {
+	if fromZip(dir) {
+		return "nzblnk-turbo runs from a temporary folder (" + dir + "), probably straight from the zip file. " +
+			"Unzip it first (\"Extract all\") into a folder of your own, for example Documents\\nzblnk-turbo, " +
+			"and start nzblnk-turbo.exe there."
+	}
+	f, err := os.CreateTemp(dir, ".nzblnk-turbo-write-test-*")
+	if err != nil {
+		return fmt.Sprintf("nzblnk-turbo keeps its configuration, caches and logs in its own folder, but %s "+
+			"cannot be written to (%v). Move the folder to a place of your own, for example "+
+			"Documents\\nzblnk-turbo, and start nzblnk-turbo.exe there.", dir, err)
+	}
+	f.Close()
+	os.Remove(f.Name())
+	return ""
 }
 
 // releaseHandler makes nzblnk-turbo stop handling nzblnk links (--unregister and
@@ -587,12 +691,20 @@ func (env Env) uninstall() int {
 	if !env.releaseHandler() {
 		return 1
 	}
+	if err := env.sys().RemoveEntries(); err != nil {
+		u.Warn("Start menu and installed apps: %v", err)
+	}
 	if env.InstallPath != "" {
 		if err := os.Remove(env.InstallPath); err == nil {
 			u.Info("Removed %s", env.InstallPath)
 		} else if !errors.Is(err, os.ErrNotExist) {
 			u.Warn("Could not remove %s: %v (delete it by hand)", env.InstallPath, err)
 		}
+	}
+	if env.Portable {
+		u.Info("Kept: the folder %s with the program, its configuration, caches and logs. Delete it if you "+
+			"no longer need it.", filepath.Dir(env.Exe))
+		return 0
 	}
 	u.Info("Kept: configuration in %s, caches and logs in %s", env.Dirs.Config, env.Dirs.Cache)
 	return 0

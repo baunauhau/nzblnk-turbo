@@ -100,3 +100,13 @@ func oldNextTo(exes ...string) []string {
 // translocated: macOS runs a downloaded app that was not moved by the Finder from a
 // temporary copy (App Translocation), whose path is gone later.
 func translocated(path string) bool { return strings.Contains(path, "/AppTranslocation/") }
+
+// PortableDirs keeps everything in the program's own folder (Windows, as nzb-monkey-go
+// did): the configuration next to the program, the caches in cache, the logs in logs.
+func PortableDirs(exe string) Dirs {
+	dir := filepath.Dir(exe)
+	return Dirs{Config: dir, Cache: filepath.Join(dir, "cache"), Logs: filepath.Join(dir, "logs")}
+}
+
+// ShortVersion is a version as Windows lists it ("v1.2.0" -> "1.2.0").
+func ShortVersion(v string) string { return strings.TrimPrefix(v, "v") }

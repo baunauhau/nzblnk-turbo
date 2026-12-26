@@ -43,9 +43,9 @@ schnellen Suche.
 **Installieren.** Das Archiv bzw. Disk-Image für dein System von der
 [Release-Seite](https://github.com/baunauhau/nzblnk-turbo/releases/latest) holen, dann:
 - **Linux:** entpacken, `./nzblnk-turbo --install`.
-- **Windows:** entpacken, `nzblnk-turbo.exe` doppelklicken, die Frage mit Enter
-  bestätigen. Warnt Windows vor einem unbekannten Herausgeber: „Weitere Informationen“,
-  dann „Trotzdem ausführen“.
+- **Windows:** in einen Ordner deiner Wahl entpacken (z. B. `Dokumente\nzblnk-turbo`),
+  dort `nzblnk-turbo.exe` doppelklicken. Warnt Windows vor einem unbekannten
+  Herausgeber: „Weitere Informationen“, dann „Trotzdem ausführen“.
 - **macOS:** Disk-Image öffnen und die App **vor dem ersten Start** nach „Programme“
   ziehen, dann dort öffnen. Beim ersten Mal blockiert macOS sie: Systemeinstellungen,
   Datenschutz & Sicherheit, „Dennoch öffnen“. Die Frage, ob die App Terminal steuern
@@ -59,9 +59,17 @@ nzb-monkey-go eingerichtet, übernimmt nzblnk-turbo dessen Server, SABnzbd und O
 sonst schreibt es eine Vorlage mit Kommentaren. Wo die Konfiguration liegt, steht am Ende
 der Installation.
 
+**Windows: Wohin legt es seine Dateien?** Wie nzb-monkey-go: in den Ordner, in den du es
+entpackt hast, sonst nirgends. Die Konfiguration liegt neben dem Programm, die Caches in
+`cache`, die Logs in `logs`; der Doppelklick registriert das Programm an dieser Stelle
+für `nzblnk:`-Links. Außerhalb des Ordners gibt es nur den Link-Handler und die Einträge
+im Startmenü und unter „Installierte Apps“ (alles nur für deinen Benutzer). Zum
+Verschieben den Ordner verschieben und dort `nzblnk-turbo.exe` einmal doppelklicken.
+
 **Wo liegt die Konfiguration?** Unter Linux in `~/.config/nzblnk-turbo/nzblnk-turbo.conf`,
 unter macOS in `~/Library/Application Support/nzblnk-turbo/nzblnk-turbo.conf`, unter
-Windows in `%AppData%\nzblnk-turbo\nzblnk-turbo.conf`. Ein Texteditor genügt; Änderungen
+Windows in `nzblnk-turbo.conf` neben dem Programm (Startmenü: „nzblnk-turbo settings“).
+Ein Texteditor genügt; Änderungen
 gelten ab dem nächsten Link.
 
 **Was muss ich eintragen?** Mindestens:
@@ -79,7 +87,7 @@ nzblnk-turbo --dry-run "nzblnk:?t=...&h=...&g=...&d=..."
 ```
 
 Das sucht wie beim Klick, speichert bzw. schickt die NZB aber nicht. Das Programm liegt
-unter Linux in `~/.local/bin`, unter Windows in `%LOCALAPPDATA%\Programs\nzblnk-turbo\`,
+unter Linux in `~/.local/bin`, unter Windows in dem Ordner, in den du es entpackt hast,
 unter macOS in `/Applications/nzblnk-turbo.app/Contents/Resources/`. Danach einen Link im
 Browser anklicken; der Browser fragt einmal, ob er nzblnk-turbo öffnen darf.
 
@@ -92,11 +100,15 @@ leeren, Disk-Images auswerfen, dann die App in „Programme“ einmal öffnen. `
 und `--uninstall` sagen, wenn eine andere Kopie die Links bekommt.
 
 **Wie bekomme ich eine neue Version?** Genauso installieren wie die erste.
-Konfiguration, Caches und Logs bleiben.
+Konfiguration, Caches und Logs bleiben. Unter Windows die neue `nzblnk-turbo.exe` in
+deinem Ordner gegen die alte tauschen und doppelklicken; woanders entpackt übernimmt sie
+die Konfiguration, beginnt aber mit leeren Caches.
 
-**Wie werde ich nzblnk-turbo wieder los?** `nzblnk-turbo --uninstall` stellt den
+**Wie werde ich nzblnk-turbo wieder los?** `nzblnk-turbo --uninstall` (unter Windows:
+„Uninstall nzblnk-turbo“ im Startmenü oder unter „Installierte Apps“) stellt den
 früheren Handler wieder her (oder entfernt den eigenen Eintrag, wenn es keinen gab) und
-löscht das Programm. `--unregister` macht dasselbe für den Handler, behält aber das
+löscht das Programm. Unter Windows entfernt es stattdessen die Einträge im Startmenü und
+unter „Installierte Apps“; den Ordner löschst du selbst. `--unregister` macht dasselbe für den Handler, behält aber das
 Programm. Konfiguration, Caches und Logs bleiben. Mehr in [INSTALL.md](INSTALL.md#uninstall).
 
 ## Wie läuft eine Suche ab?

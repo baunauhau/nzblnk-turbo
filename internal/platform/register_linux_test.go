@@ -105,3 +105,13 @@ func TestOurs(t *testing.T) {
 		}
 	}
 }
+
+func TestPortableDirs(t *testing.T) {
+	d := PortableDirs("/x/nzblnk-turbo/nzblnk-turbo.exe")
+	if d.Config != "/x/nzblnk-turbo" || d.Cache != "/x/nzblnk-turbo/cache" || d.Logs != "/x/nzblnk-turbo/logs" {
+		t.Fatalf("%+v", d)
+	}
+	if ShortVersion("v1.3.0") != "1.3.0" || ShortVersion("dev") != "dev" {
+		t.Fatal(ShortVersion("v1.3.0"))
+	}
+}
