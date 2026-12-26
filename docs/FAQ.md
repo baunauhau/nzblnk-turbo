@@ -2,10 +2,158 @@
 
 [English version](FAQ.en.md)
 
-Die Konfigurationsdatei liegt unter Linux in `~/.config/nzblnk-turbo/nzblnk-turbo.conf`,
+- [Was macht nzblnk-turbo anders?](#was-macht-nzblnk-turbo-anders)
+- [Einrichten](#einrichten)
+- [Wie läuft eine Suche ab?](#wie-läuft-eine-suche-ab)
+- [Meldungen und was sie bedeuten](#meldungen-und-was-sie-bedeuten)
+- [Konfiguration: Beispiele](#konfiguration-beispiele)
+- [Mehrere Server](#mehrere-server)
+- [Debug-Log und Datenschutz](#debug-log-und-datenschutz)
+
+## Was macht nzblnk-turbo anders?
+
+Es findet wie nzb-monkey-go die NZB zu einem NZBLNK-Link, sucht auf dem Usenet-Server
+aber viel gezielter:
+
+- **Nur die Betreffzeilen, komprimiert.** nzb-monkey-go lädt für jeden Artikel im
+  Zeitfenster die komplette Übersicht (Overview), nzblnk-turbo nur den Betreff: etwa
+  170- bis 630-mal weniger Daten.
+- **Vom Datum des Links nach außen** statt das Zeitfenster von vorn bis hinten.
+- **Schluss, sobald der Post vollständig ist**, auch über mehrere Gruppen hinweg.
+- **Große Fenster zuerst grob abtasten** („Schiffe versenken“): große Posts werden so
+  früh getroffen.
+- **Hängende Anfragen übernimmt eine andere Verbindung.**
+- **Es merkt sich**, wo in einer Gruppe welcher Tag beginnt (Datums-Cache) und wo
+  Postnamen schon gesehen wurden (Header-Index). Die nächste Suche in derselben Gruppe
+  ist deshalb noch schneller.
+- **Es prüft die NZB** auf Vollständigkeit und nimmt die beste aller Quellen, auf Wunsch
+  von mehreren Servern.
+
+Ergebnis: 8- bis 32-mal schneller als nzb-monkey-go, mit gefüllten Caches 29- bis 57-mal
+(Messungen in der [README](../README.md#how-fast)).
+
+Bewusst weggelassen: die Ziele NZBGet, Synology Download Station und „Programm
+ausführen“ (es gibt Ordner und SABnzbd), die Quellen NZBKing und Easynews, und die
+Kategorie-Zuordnung. Wer das braucht, nimmt den
+[Fork von nzb-monkey-go](https://github.com/baunauhau/nzb-monkey-go) mit derselben
+schnellen Suche.
+
+## Einrichten
+
+**Installieren.** Das Archiv bzw. Disk-Image für dein System von der
+[Release-Seite](https://github.com/baunauhau/nzblnk-turbo/releases/latest) holen, dann:
+- **Linux:** entpacken, `./nzblnk-turbo --install`.
+- **Windows:** entpacken, `nzblnk-turbo.exe` doppelklicken, die Frage mit Enter
+  bestätigen. Warnt Windows vor einem unbekannten Herausgeber: „Weitere Informationen“,
+  dann „Trotzdem ausführen“.
+- **macOS:** Disk-Image öffnen und die App **vor dem ersten Start** nach „Programme“
+  ziehen, dann dort öffnen. Beim ersten Mal blockiert macOS sie: Systemeinstellungen,
+  Datenschutz & Sicherheit, „Dennoch öffnen“. Die Frage, ob die App Terminal steuern
+  darf, mit Ja beantworten.
+
+Einzelheiten: [INSTALL.md](INSTALL.md).
+
+**Was passiert bei der Installation?** nzblnk-turbo wird das Programm für
+`nzblnk:`-Links. Der bisherige Handler, etwa nzb-monkey-go, wird gemerkt. War
+nzb-monkey-go eingerichtet, übernimmt nzblnk-turbo dessen Server, SABnzbd und Ordner;
+sonst schreibt es eine Vorlage mit Kommentaren. Wo die Konfiguration liegt, steht am Ende
+der Installation.
+
+**Wo liegt die Konfiguration?** Unter Linux in `~/.config/nzblnk-turbo/nzblnk-turbo.conf`,
 unter macOS in `~/Library/Application Support/nzblnk-turbo/nzblnk-turbo.conf`, unter
 Windows in `%AppData%\nzblnk-turbo\nzblnk-turbo.conf`. Ein Texteditor genügt; Änderungen
 gelten ab dem nächsten Link.
+
+**Was muss ich eintragen?** Mindestens:
+- unter `[directsearch]` Server, Benutzername, Passwort und `connections`, nicht mehr,
+  als dein Tarif erlaubt;
+- unter `[general]` das Ziel: `target = folder` (die NZB in den Ordner aus
+  `[folder] path`) oder `target = sabnzbd` (dann unter `[sabnzbd]` Host, Port und
+  `api_key`).
+
+**Wie probiere ich es aus, ohne etwas herunterzuladen?** Einen Link im Browser mit
+Rechtsklick kopieren und so starten:
+
+```bash
+nzblnk-turbo --dry-run "nzblnk:?t=...&h=...&g=...&d=..."
+```
+
+Das sucht wie beim Klick, speichert bzw. schickt die NZB aber nicht. Das Programm liegt
+unter Linux in `~/.local/bin`, unter Windows in `%LOCALAPPDATA%\Programs\nzblnk-turbo\`,
+unter macOS in `/Applications/nzblnk-turbo.app/Contents/Resources/`. Danach einen Link im
+Browser anklicken; der Browser fragt einmal, ob er nzblnk-turbo öffnen darf.
+
+**Wie bekomme ich eine neue Version?** Genauso installieren wie die erste.
+Konfiguration, Caches und Logs bleiben.
+
+**Wie werde ich nzblnk-turbo wieder los?** `nzblnk-turbo --uninstall` stellt den
+früheren Handler wieder her (oder entfernt den eigenen Eintrag, wenn es keinen gab) und
+löscht das Programm. `--unregister` macht dasselbe für den Handler, behält aber das
+Programm. Konfiguration, Caches und Logs bleiben. Mehr in [INSTALL.md](INSTALL.md#uninstall).
+
+## Wie läuft eine Suche ab?
+
+1. **Link lesen:** Header (`h=`), Gruppen (`g=`), Datum (`d=`), Titel (`t=`) und Passwort
+   (`p=`). Fehlt das Datum, fragt das Programm 5 Sekunden lang danach (`DD.MM.YYYY`,
+   `YYYY-MM-DD`, `today`, `yesterday`, `3d`, `12h`). Ohne Eingabe sucht es die letzten
+   72 Stunden.
+2. **Die Quellen der Reihe nach** (`[sources] order`). NZBIndex und Binsearch antworten
+   in unter einer Sekunde, wenn sie den Post kennen. Ist eine NZB vollständig, ist die
+   Suche fertig.
+3. **Sonst die Direktsuche auf dem Server:**
+   - Das Datum wird in eine Artikelnummer umgerechnet: einige Sekunden, mit Datums-Cache
+     fast sofort.
+   - Kennt der Header-Index den Postnamen, wird zuerst dort geschaut.
+   - Die Gruppen werden nacheinander gelesen, die kleinste zuerst: Crossposts sind
+     dieselben Artikel, und in der kleinsten Gruppe ist ein Post am schnellsten komplett.
+   - Gelesen wird vom Datum nach außen; ein großes Fenster wird zuerst grob abgetastet.
+   - Sind alle Teile aller Dateien gefunden, ist Schluss, auch für die übrigen Gruppen.
+4. **Weitere Server**, falls eingerichtet, nur solange noch nichts Vollständiges da ist
+   (siehe [Mehrere Server](#mehrere-server)).
+5. **Fenster verdoppeln?** War im Zeitfenster nichts Vollständiges, fragt das Programm
+   einmal, ob es ein doppelt so großes Fenster durchsuchen soll. Enter oder 5 Sekunden
+   Warten heißt Ja, `n` heißt Nein. Gelesen werden dann nur die neuen Ränder.
+6. **Prüfen und abliefern:** Es gewinnt die beste NZB, vollständig vor unvollständig,
+   dann die mit den wenigsten fehlenden Teilen. Fehlt mehr, als `[check]` erlaubt
+   (Standard: 1 % der Segmente oder 1 Datei), wird nichts abgeliefert. Sonst geht die NZB
+   in den Ordner (Dateiname = Titel, mit `{{Passwort}}` dahinter, wenn
+   `password_in_name = true`) oder an SABnzbd.
+
+**Was bedeuten `hours` und `forward_hours`?** So viele Stunden vor bzw. nach dem Datum
+des Links liest die Direktsuche (Standard je 72). Weil sie vom Datum nach außen liest,
+ist ein Post nahe am Datum auch in einem großen Fenster schnell gefunden. Ein größeres
+Fenster kostet nur dann Zeit, wenn der Post fehlt oder das Datum im Link falsch ist.
+
+**Wie lange bleibt das Fenster offen?** Nach Erfolg `success_wait` Sekunden (Standard 3),
+nach einem Fehler `error_wait` (Standard 10), beides unter `[general]`.
+
+## Meldungen und was sie bedeuten
+
+| Meldung | Bedeutung | Was tun? |
+|---|---|---|
+| `NZBIndex: nothing found` | Die Suchmaschine kennt den Post nicht. Ganz normal. | Nichts, die Direktsuche übernimmt. |
+| `No date in the link. Approximate posting date? …` | Der Link hat kein `d=`. | Datum eingeben oder 5 Sekunden warten. |
+| `No date: searching back from now` | Kein Datum eingegeben: es werden die letzten 72 Stunden gelesen. | Bei einem älteren Post: neu starten und ein Datum eingeben. |
+| `Header index: post confirmed in … inside the time window` | Der Postname war schon bekannt, die Stelle stimmt. Sehr schnell. | – |
+| `Header index: post confirmed in … outside the time window` | Der Post liegt außerhalb des Fensters um das Link-Datum: das Datum im Link stimmt vermutlich nicht. Gesucht wird an der bekannten Stelle. | – |
+| `Header index: the post is not at the remembered position … searching normally` | Die Erinnerung passt nicht mehr, etwa weil der Post entfernt wurde. | – |
+| `Search order: … next (… articles)` | Welche Gruppe als nächste gelesen wird und wie groß ihr Fenster ist. | – |
+| `Searching alt.binaries.x: articles A to B (N), starting at C` | Das Fenster dieser Gruppe in Artikelnummern; C entspricht dem Datum des Links. | – |
+| `Complete post found in …: skipping the remaining groups` | Fertig, die übrigen Gruppen werden nicht mehr gelesen. | – |
+| `Post found incomplete earlier: searching … only from … to …` | Eine Gruppe davor hatte Teile des Posts; die nächste wird nur um deren Zeit gelesen. | – |
+| `Direct search: 18/18 files, 5743/6130 segments (6.31 % missing)` | Gefunden, aber auf diesem Server fehlen Teile. | Einen weiteren Server einrichten, oder das Fenster vergrößern lassen. |
+| `No complete post in the time window. Search again with a twice as wide window?` | Im Fenster war nichts Vollständiges. | Enter oder warten = Ja, `n` = Nein. |
+| `… were read before: only the rest` | Beim Vergrößern wird nur Neues gelesen. | – |
+| `Reading only around the files found before` | Ein weiterer Server liest nur um die schon gefundenen Dateien herum. | – |
+| `The NZB is probably incomplete` | Es fehlen Teile, aber weniger, als `[check]` erlaubt; Par2 repariert das meist. | – |
+| `only incomplete NZBs found: best from … with x/y files` | Es fehlt mehr, als `[check]` erlaubt: es wird nichts abgeliefert. | Einen weiteren Server versuchen, oder die Grenzen in `[check]` lockern. |
+| `no NZB found` | Keine Quelle hat etwas gefunden. | Header, Gruppen und Datum im Link prüfen; sonst das Debug-Log schicken. |
+| `The server of [directsearch] allowed only 8 of the 10 configured connections` | Der Server hat Verbindungen abgelehnt. | Läuft nebenher SABnzbd, ist das normal; sonst `connections` auf die genannte Zahl setzen. |
+| `nntp: authentication failed` | Benutzername oder Passwort stimmt nicht. | `[directsearch]` prüfen. |
+| `unknown group …` / `nntp: no such group` | Auf dem Server gibt es diese Gruppe nicht: Tippfehler im Link, oder der Anbieter führt sie nicht. | – |
+| `the link names no groups` | Die Direktsuche braucht `g=` im Link. | – |
+| `the link has 2 different headers (h=)` | Der Link enthält mehrere Header; gesucht wird der erste. | Siehe [links.md](links.md). |
+| `[directsearch.x] is not in [sources] order: not used` | Ein weiterer Server ist eingetragen, steht aber nicht in `order`. | In `[sources] order` aufnehmen. |
 
 ## Konfiguration: Beispiele
 
@@ -155,23 +303,3 @@ Entpack-Passwort des Links und ein eigener Titel des Links, auch in URL-kodierte
 Anführungszeichen gesetzter oder HTML-Schreibweise. Header, Gruppen, Datum und Servername
 bleiben, damit man mit dem Log einen Fehler nachvollziehen kann. Werte mit weniger als 3
 Zeichen werden nicht ersetzt, weil sie sonst normalen Text zerstören würden.
-
-## Suche
-
-**Was bedeuten `hours` und `forward_hours`?** So viele Stunden vor bzw. nach dem Datum
-des Links liest die Direktsuche (Standard je 72). Gesucht wird vom Datum nach außen, ein
-Post nahe am Datum ist also schnell gefunden, auch bei einem großen Fenster.
-
-**Der Link hat kein Datum.** Das Programm fragt 5 Sekunden lang nach einem Datum. Kommt
-keins, sucht es die letzten 72 Stunden. Hat eine Quelle davor einen Teil des Posts
-gefunden, wird dessen Datum genommen und nicht gefragt.
-
-**Warnung „the link has 2 different headers (h=)“.** Der Link enthält mehrere Header.
-Gesucht wird nur der erste. Siehe [links.md](links.md).
-
-## Installation
-
-**Wie werde ich nzblnk-turbo wieder los?** `nzblnk-turbo --uninstall` stellt den
-früheren Handler wieder her (oder entfernt den eigenen Eintrag, wenn es keinen gab) und
-löscht das Programm. `--unregister` macht dasselbe für den Handler, behält aber das
-Programm. Konfiguration, Cache und Logs bleiben. Mehr in [INSTALL.md](INSTALL.md#uninstall).
