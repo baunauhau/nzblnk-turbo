@@ -361,6 +361,10 @@ func TestFindExactCenter(t *testing.T) {
 	if s.ChunksDone > 16 {
 		t.Errorf("%d chunks done: not found in the first round", s.ChunksDone)
 	}
+	r := res.Groups[0].Result
+	if r.HitLow != at || r.HitHigh != at+33 || r.ReadToFirst <= 0 || r.ReadToComplete < r.ReadToFirst || r.ReadToComplete > s.Lines {
+		t.Errorf("hits %d..%d, read %d to the first, %d to complete, %d in all", r.HitLow, r.HitHigh, r.ReadToFirst, r.ReadToComplete, s.Lines)
+	}
 }
 
 func TestInterpolate(t *testing.T) {

@@ -58,6 +58,12 @@ type Result struct {
 	SubjectTime    time.Duration
 	OverviewTime   time.Duration
 	OverviewRanges int
+	// what the scan read before the first hit and before the post was complete (lines of
+	// the outward scan; probes not counted), when, and where the hits lie: how good the
+	// order of the search was, apart from how fast the server answered
+	ReadToFirst, ReadToComplete int
+	FirstAfter, CompleteAfter   time.Duration
+	HitLow, HitHigh             int
 	// Matched: every hit (article -> subject), Known included
 	Matched map[int]string
 }
@@ -115,7 +121,9 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (res Result, err err
 		defer func() { post(true); w.ScanDone(req.Group, err) }()
 	}
 	t0 := time.Now()
+	read := 0
 	st, err := Scan(ctx, o, PoolHeaders(p, req.Group, req.Stall), func(n int, subject []byte) bool {
+		read++
 		if req.Subjects != nil {
 			req.Subjects(n, subject)
 		}
@@ -125,6 +133,13 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (res Result, err err
 		hits[n] = string(subject)
 		seen.Add(hits[n])
 		complete := seen.Complete()
+		if res.ReadToFirst == 0 {
+			res.ReadToFirst, res.FirstAfter, res.HitLow, res.HitHigh = read, time.Since(t0), n, n
+		}
+		res.HitLow, res.HitHigh = min(res.HitLow, n), max(res.HitHigh, n)
+		if complete && res.ReadToComplete == 0 {
+			res.ReadToComplete, res.CompleteAfter = read, time.Since(t0)
+		}
 		if w != nil {
 			w.ScanHit(req.Group, n)
 			post(complete)

@@ -274,11 +274,13 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 			r, s := gr.Result, gr.Result.Subjects
 			req.Detail(fmt.Sprintf("%s: %s, err %v; subjects %d in %s (chunks %d, done %d, failed %d, split %d, "+
 				"failed articles %d, requests %d, hedged %d, probes %d, probe hit %d after %s, stopped %v); "+
-				"hits %d, overviews %d lines in %d ranges, %s, failed chunks %d",
+				"hits %d, overviews %d lines in %d ranges, %s, failed chunks %d; "+
+				"start %d, hits %d..%d, read to first hit %d (%s), to complete %d (%s)",
 				plan.Group, time.Since(t0).Round(time.Millisecond), gr.Err, s.Lines, r.SubjectTime.Round(time.Millisecond),
 				s.Chunks, s.ChunksDone, s.ChunksFailed, s.Split, s.FailedArticles, s.Copies, s.Hedges, s.Probes,
 				s.ProbeHit, s.ProbeHitAfter.Round(time.Millisecond), s.Stopped,
-				r.Hits, r.Overviews.Lines, r.OverviewRanges, r.OverviewTime.Round(time.Millisecond), r.Overviews.ChunksFailed))
+				r.Hits, r.Overviews.Lines, r.OverviewRanges, r.OverviewTime.Round(time.Millisecond), r.Overviews.ChunksFailed,
+				plan.Center, r.HitLow, r.HitHigh, r.ReadToFirst, r.FirstAfter.Round(time.Millisecond), r.ReadToComplete, r.CompleteAfter.Round(time.Millisecond)))
 		}
 		if flush != nil {
 			if err := flush(); err != nil {
