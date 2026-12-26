@@ -128,7 +128,7 @@ and logs stay. More in [INSTALL.md](INSTALL.md#uninstall).
    `today`, `yesterday`, `3d`, `12h`. A date it cannot read is asked for again, the one taken
    is shown. Without an answer it searches the last 72 hours.
 2. **The sources in turn** (`[sources] order`). NZBIndex and Binsearch answer in under a
-   second when they know the post, Easynews (with a login) in a few seconds. A complete NZB ends the search.
+   second when they know the post, NZBKing and Easynews (with a login) in a few seconds. A complete NZB ends the search.
 3. **Otherwise the direct search on the server:**
    - The date is turned into an article number: a few seconds, almost at once with the
      date cache.
@@ -224,6 +224,7 @@ the output is not a terminal, and on Windows outside Windows Terminal.
 | `The server of [directsearch] allowed only 8 of the 10 configured connections` | The server refused connections. | Normal while SABnzbd downloads; otherwise set `connections` to the number given. |
 | `nntp: authentication failed` | User name or password is wrong. | Check `[directsearch]`. |
 | `NZBGet: 401 Unauthorized: check username and password in [nzbget]` | NZBGet refused the login. | Check `username` and `password` under `[nzbget]` (NZBGet, Settings, Security). |
+| `NZBKing refused the sign-in: check username and password in [nzbking]` | NZBKing refused the login. | Enter your (free) NZBKing account under `[nzbking]`. |
 | `Easynews: 401 Unauthorized: check username and password in [easynews]` | Easynews refused the login. | Enter the login of the Easynews web search under `[easynews]`. |
 | `unknown group …` / `nntp: no such group` | The server has no such group: a typo in the link, or the provider does not carry it. | – |
 | `the link names no groups` | The direct search needs `g=` in the link. | – |
@@ -246,6 +247,7 @@ from an example go into the section you already have.
 | set categories automatically by the title | [Categories](#categories) |
 | choose the category myself for every link | [Category by hand](#choose-the-category-by-hand-for-every-link) |
 | add a block account or a second provider | [A second server](#a-second-server-as-a-fallback-for-example-a-block-account), [Three servers](#three-servers) |
+| use NZBKing | [NZBKing as a source](#nzbking-as-a-source) |
 | use Easynews | [Easynews as a source](#easynews-as-a-source) |
 | few connections or a slow line | [Small plan](#small-plan-or-slow-line) |
 | often old posts or links without a date | [Old posts](#old-posts-and-links-without-a-date) |
@@ -320,6 +322,25 @@ password = "blocksecret"
 connections = 8
 hours = 24
 ```
+
+### NZBKing as a source
+
+```ini
+[sources]
+order = "nzbindex, binsearch, nzbking, directsearch"
+
+[nzbking]
+username = "name"
+password = "secret"
+```
+
+NZBKing (nzbking.com) searches its own index of many years of posts. Searching is open
+to all, its NZBs need a free account there: register on the site and enter it here. The
+program signs in only when there is a post to download. When it finds several posts under
+the header, it takes one from the groups of the link, complete ones before incomplete
+ones, then the one closest to the date of the link (without a date the newest). It reads at
+most 8 result pages of 25 posts. A post NZBKing knows only in part is completed by the next
+sources, as with the others.
 
 ### Easynews as a source
 
@@ -593,6 +614,17 @@ header index in the folder `headers` is taken over once and can then be deleted)
 repeated. The caches are in the cache folder
 (`--paths` shows it) and may be deleted at any time.
 
+### The local index in the browser
+
+The menu entry **nzblnk-turbo index** (or `nzblnk-turbo --index`) shows the local index on
+a page in your browser: one row per group, a dot per month, green where days are read, and
+the space it takes now and about with every day read. Click a group, a year or a month to
+read more of it from your news server (a day, a month, a year or all); the jobs run one
+after the other, can be paused, and what is done stays. While a link is searched, the index
+gives the search all but 2 connections. The page works only on this machine. Closing the
+window of the index ends it; started again from the menu while it runs, it only opens the
+page.
+
 ### Window open longer, always a debug log
 
 ```ini
@@ -664,6 +696,12 @@ numbers and `true`/`false` without.
 | `subject_search_only` | `false` | search the subject only, not the keywords |
 | `oldest_result` | `false` | several posts, no date: the oldest instead of the newest |
 
+**`[nzbking]`** (for the source `nzbking`)
+
+| Key | Default | Meaning |
+|---|---|---|
+| `username`, `password` | – | your free account at nzbking.com |
+
 **`[categories]`**: one line `Name = "pattern"` each, see [Categories](#categories).
 
 **`[check]`**
@@ -678,7 +716,7 @@ numbers and `true`/`false` without.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `order` | `nzbindex, binsearch, directsearch` | the sources in this order; also `easynews` and further servers as `directsearch.<name>` |
+| `order` | `nzbindex, binsearch, directsearch` | the sources in this order; also `nzbking`, `easynews` and further servers as `directsearch.<name>` |
 
 **`[directsearch]`** and **`[directsearch.<name>]`** (Usenet servers)
 
@@ -766,7 +804,7 @@ of [directsearch.block] allowed only 8 of the 10 configured connections". Set
 `[general]`. The window shows the path of the log. More in [INSTALL.md](INSTALL.md#something-does-not-work).
 
 **Are my credentials in the log?** No. Replaced with `***`: the user names and passwords
-of all servers, the SABnzbd API key and Basic auth, user and password of NZBGet and Easynews, the extraction password of the link and
+of all servers, the SABnzbd API key and Basic auth, user and password of NZBGet, NZBKing and Easynews, the extraction password of the link and
 a title of its own, also URL-encoded, quoted or HTML-escaped. Header, groups, date and
 server name stay, so a problem can be traced with the log. Values shorter than 3 characters
 are not replaced, because that would break ordinary text.

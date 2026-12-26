@@ -130,7 +130,7 @@ Programm. Konfiguration, Caches und Logs bleiben. Mehr in [INSTALL.md](INSTALL.m
    `today`, `yesterday`, `3d`, `12h`. Ein unlesbares Datum wird erneut erfragt, das
    übernommene angezeigt. Ohne Eingabe sucht es die letzten 72 Stunden.
 2. **Die Quellen der Reihe nach** (`[sources] order`). NZBIndex und Binsearch antworten
-   in unter einer Sekunde, wenn sie den Post kennen, Easynews (mit Zugang) in wenigen
+   in unter einer Sekunde, wenn sie den Post kennen, NZBKing und Easynews (mit Zugang) in wenigen
    Sekunden. Ist eine NZB vollständig, ist die
    Suche fertig.
 3. **Sonst die Direktsuche auf dem Server:**
@@ -230,6 +230,7 @@ die Ausgabe nicht in ein Terminal geht, und unter Windows außerhalb von Windows
 | `The server of [directsearch] allowed only 8 of the 10 configured connections` | Der Server hat Verbindungen abgelehnt. | Läuft nebenher SABnzbd, ist das normal; sonst `connections` auf die genannte Zahl setzen. |
 | `nntp: authentication failed` | Benutzername oder Passwort stimmt nicht. | `[directsearch]` prüfen. |
 | `NZBGet: 401 Unauthorized: check username and password in [nzbget]` | NZBGet hat die Anmeldung abgelehnt. | `username` und `password` unter `[nzbget]` prüfen (NZBGet, Settings, Security). |
+| `NZBKing refused the sign-in: check username and password in [nzbking]` | NZBKing hat die Anmeldung abgelehnt. | Den (kostenlosen) NZBKing-Account unter `[nzbking]` eintragen. |
 | `Easynews: 401 Unauthorized: check username and password in [easynews]` | Easynews hat die Anmeldung abgelehnt. | Die Anmeldung der Easynews-Websuche unter `[easynews]` eintragen. |
 | `unknown group …` / `nntp: no such group` | Auf dem Server gibt es diese Gruppe nicht: Tippfehler im Link, oder der Anbieter führt sie nicht. | – |
 | `the link names no groups` | Die Direktsuche braucht `g=` im Link. | – |
@@ -252,6 +253,7 @@ nur einmal: Zeilen aus einem Beispiel kommen in die vorhandene Sektion.
 | Kategorien automatisch nach dem Titel | [Kategorien](#kategorien) |
 | die Kategorie bei jedem Link selbst wählen | [Kategorie von Hand](#kategorie-bei-jedem-link-von-hand-wählen) |
 | einen Block-Account oder zweiten Anbieter dazunehmen | [Ein zweiter Server](#ein-zweiter-server-als-ausweichserver-z-b-ein-block-account), [Drei Server](#drei-server) |
+| NZBKing nutzen | [NZBKing als Quelle](#nzbking-als-quelle) |
 | Easynews nutzen | [Easynews als Quelle](#easynews-als-quelle) |
 | wenige Verbindungen oder eine langsame Leitung | [Kleiner Tarif](#kleiner-tarif-oder-langsame-leitung) |
 | oft alte Posts oder Links ohne Datum | [Alte Posts](#alte-posts-und-links-ohne-datum) |
@@ -328,6 +330,25 @@ password = "blockgeheim"
 connections = 8
 hours = 24
 ```
+
+### NZBKing als Quelle
+
+```ini
+[sources]
+order = "nzbindex, binsearch, nzbking, directsearch"
+
+[nzbking]
+username = "name"
+password = "geheim"
+```
+
+NZBKing (nzbking.com) durchsucht seinen eigenen Index über viele Jahre. Suchen kann jeder,
+die NZBs gibt es nur mit einem kostenlosen Account: auf der Seite registrieren und hier
+eintragen. Das Programm meldet sich nur an, wenn es einen Post herunterladen will. Findet
+es mehrere Posts unter dem Header, nimmt es einen aus den Gruppen des Links, vollständige
+vor unvollständigen, dann den nächsten am Datum des Links (ohne Datum den neuesten). Es
+liest höchstens 8 Ergebnisseiten zu 25 Posts. Kennt NZBKing einen Post nur teilweise,
+ergänzen ihn die folgenden Quellen, wie bei den anderen.
 
 ### Easynews als Quelle
 
@@ -606,6 +627,18 @@ Header-Index im Ordner `headers` wird einmal übernommen und kann danach gelösc
 bei Wiederholungen langsamer. Die Caches liegen
 im Cache-Ordner (`--paths` zeigt ihn) und dürfen jederzeit gelöscht werden.
 
+### Der lokale Index im Browser
+
+Der Menüeintrag **nzblnk-turbo index** (oder `nzblnk-turbo --index`) zeigt den lokalen Index
+auf einer Seite im Browser: eine Zeile je Gruppe, ein Punkt je Monat, grün, wo Tage gelesen
+sind, und der Platz, den er jetzt braucht und mit allen Tagen etwa bräuchte. Ein Klick auf
+eine Gruppe, ein Jahr oder einen Monat liest mehr davon vom Newsserver (einen Tag, einen
+Monat, ein Jahr oder alles); die Aufträge laufen nacheinander, lassen sich anhalten, und
+Erledigtes bleibt. Während ein Link gesucht wird, lässt der Index der Suche alle
+Verbindungen bis auf 2. Die Seite gibt es nur auf diesem Rechner. Schließt man das Fenster
+des Index, endet er; startet man ihn aus dem Menü, während er läuft, öffnet sich nur die
+Seite.
+
 ### Fenster länger offen, immer ein Debug-Log
 
 ```ini
@@ -677,6 +710,12 @@ Standardwert. Texte in Anführungszeichen, Zahlen und `true`/`false` ohne.
 | `subject_search_only` | `false` | nur im Betreff suchen statt in den Stichworten |
 | `oldest_result` | `false` | mehrere Posts, kein Datum: den ältesten statt den neuesten |
 
+**`[nzbking]`** (für die Quelle `nzbking`)
+
+| Schlüssel | Standard | Bedeutung |
+|---|---|---|
+| `username`, `password` | – | dein kostenloser Account bei nzbking.com |
+
 **`[categories]`**: je Zeile `Name = "Muster"`, siehe [Kategorien](#kategorien).
 
 **`[check]`**
@@ -691,7 +730,7 @@ Standardwert. Texte in Anführungszeichen, Zahlen und `true`/`false` ohne.
 
 | Schlüssel | Standard | Bedeutung |
 |---|---|---|
-| `order` | `nzbindex, binsearch, directsearch` | Quellen in dieser Reihenfolge; dazu `easynews` und weitere Server als `directsearch.<name>` |
+| `order` | `nzbindex, binsearch, directsearch` | Quellen in dieser Reihenfolge; dazu `nzbking`, `easynews` und weitere Server als `directsearch.<name>` |
 
 **`[directsearch]`** und **`[directsearch.<name>]`** (Usenet-Server)
 
@@ -782,7 +821,7 @@ of [directsearch.block] allowed only 8 of the 10 configured connections“. Setz
 `[general]`. Der Pfad des Logs steht im Fenster. Mehr in [INSTALL.md](INSTALL.md#something-does-not-work).
 
 **Stehen meine Zugangsdaten im Log?** Nein. Ersetzt durch `***` werden die Benutzernamen
-und Passwörter aller Server, der API-Key und die Basic-Auth-Daten von SABnzbd, Benutzer und Passwort von NZBGet und Easynews, das
+und Passwörter aller Server, der API-Key und die Basic-Auth-Daten von SABnzbd, Benutzer und Passwort von NZBGet, NZBKing und Easynews, das
 Entpack-Passwort des Links und ein eigener Titel des Links, auch in URL-kodierter, in
 Anführungszeichen gesetzter oder HTML-Schreibweise. Header, Gruppen, Datum und Servername
 bleiben, damit man mit dem Log einen Fehler nachvollziehen kann. Werte mit weniger als 3

@@ -406,6 +406,8 @@ func Main(ctx context.Context, env Env, args []string) int {
 			a.Engines = append(a.Engines, engines.NZBIndex())
 		case s == "binsearch":
 			a.Engines = append(a.Engines, engines.Binsearch())
+		case s == "nzbking":
+			a.Engines = append(a.Engines, engines.NewNZBKing(cfg.NZBKing.Username, cfg.NZBKing.Password))
 		case s == "easynews":
 			e := cfg.Easynews
 			a.Engines = append(a.Engines, engines.NewEasynews(e.Username, e.Password, e.SubjectOnly, e.Oldest))

@@ -75,6 +75,12 @@ subject_search_only = %s
 # Several posts and no date in the link: take the oldest instead of the newest
 oldest_result = %s
 
+[nzbking]
+# A free account at nzbking.com (its NZBs need a sign-in); to use it, add nzbking to
+# [sources] order
+username = %s
+password = %s
+
 [categories]
 # The category for the target, chosen by the title of the link: the first pattern that
 # matches wins (a regular expression, upper and lower case alike). Without a match, the
@@ -90,7 +96,7 @@ max_missing_files = %d
 merge = %s
 
 [sources]
-# Tried in this order until a complete NZB is found: nzbindex, binsearch, easynews, directsearch,
+# Tried in this order until a complete NZB is found: nzbindex, binsearch, nzbking, easynews, directsearch,
 # and further servers as directsearch.<name> (see [directsearch.<name>] below)
 order = %s
 
@@ -116,6 +122,7 @@ header_index = %s
 		q(c.NZBGet.Host), c.NZBGet.Port, b(c.NZBGet.SSL), b(c.NZBGet.SkipCheck), q(c.NZBGet.Username), q(c.NZBGet.Password),
 		q(c.NZBGet.BasePath), q(c.NZBGet.Category), b(c.NZBGet.AddPaused), c.NZBGet.Priority,
 		q(c.Easynews.Username), q(c.Easynews.Password), b(c.Easynews.SubjectOnly), b(c.Easynews.Oldest),
+		q(c.NZBKing.Username), q(c.NZBKing.Password),
 		c.categoriesText(),
 		strconv.FormatFloat(c.Check.MaxMissingSegmentsPercent, 'f', -1, 64), c.Check.MaxMissingFiles, b(c.Check.Merge),
 		q(strings.Join(c.Sources, ", ")),

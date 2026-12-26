@@ -144,7 +144,7 @@ func TestMainFirstRunAndImport(t *testing.T) {
 	os.WriteFile(old, []byte("[GENERAL]\ntarget = \"SABNZBD\"\n[SABNZBD]\nnzbkey = \"k1234\"\n[SEARCHENGINES]\nnzbindex = 1\nnzbking = 2\n"), 0o600)
 	env.OldConfigs = []string{filepath.Join(t.TempDir(), "none.conf"), old}
 	if code := Main(context.Background(), env, []string{"nzblnk:?h=x"}); code != 0 || !strings.Contains(u.text(), "Taking over the settings") ||
-		!strings.Contains(u.text(), "nzbking is not supported") {
+		!strings.Contains(u.text(), "nzbking was dropped") {
 		t.Fatalf("%d %s", code, u.text())
 	}
 	b, _ := os.ReadFile(cfg)

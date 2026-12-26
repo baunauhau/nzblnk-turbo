@@ -18,6 +18,7 @@ type Config struct {
 	SABnzbd      SABnzbd
 	NZBGet       NZBGet
 	Easynews     Easynews
+	NZBKing      NZBKing
 	Check        Check
 	Sources      []string // in this order: nzbindex, binsearch, directsearch, directsearch.<name>
 	DirectSearch DirectSearch
@@ -87,6 +88,12 @@ type Easynews struct {
 	Oldest             bool // several posts and no date: the oldest, not the newest
 }
 
+// NZBKing is the (free) account at NZBKing (source nzbking): its search is open, its NZBs
+// need a sign-in.
+type NZBKing struct {
+	Username, Password string
+}
+
 // Category is a category for the target, chosen when Pattern (a regular expression, upper
 // and lower case alike) matches the title of the link.
 type Category struct {
@@ -130,7 +137,7 @@ type DirectSearch struct {
 }
 
 // Sources known to this version; further servers are directsearch.<name>.
-var Sources = []string{"nzbindex", "binsearch", "easynews", "directsearch"}
+var Sources = []string{"nzbindex", "binsearch", "nzbking", "easynews", "directsearch"}
 
 // ServerPrefix starts the section and source name of a further direct search server.
 const ServerPrefix = "directsearch."
@@ -239,6 +246,8 @@ func Load(path string) (Config, error) {
 	r.str("easynews", "password", &en.Password)
 	r.bool("easynews", "subject_search_only", &en.SubjectOnly)
 	r.bool("easynews", "oldest_result", &en.Oldest)
+	r.str("nzbking", "username", &c.NZBKing.Username)
+	r.str("nzbking", "password", &c.NZBKing.Password)
 	for _, k := range keys["categories"] {
 		c.Categories = append(c.Categories, Category{Name: k, Pattern: in["categories"][strings.ToLower(k)]})
 	}
@@ -337,6 +346,9 @@ func (c Config) Validate() error {
 	if contains(c.Sources, "easynews") && (c.Easynews.Username == "" || c.Easynews.Password == "") {
 		bad("[easynews] username and password are needed for the source easynews")
 	}
+	if contains(c.Sources, "nzbking") && (c.NZBKing.Username == "" || c.NZBKing.Password == "") {
+		bad("[nzbking] username and password of a (free) account at nzbking.com are needed for the source nzbking")
+	}
 	for _, cat := range c.Categories {
 		if cat.Pattern == "" {
 			bad("[categories] %s: the pattern is empty", cat.Name)
@@ -411,7 +423,7 @@ func contains(list []string, s string) bool {
 // Secrets returns the values a log must never contain.
 func (c Config) Secrets() []string {
 	all := []string{c.SABnzbd.APIKey, c.SABnzbd.BasicAuthUser, c.SABnzbd.BasicAuthPass, c.NZBGet.Username, c.NZBGet.Password,
-		c.Easynews.Username, c.Easynews.Password}
+		c.Easynews.Username, c.Easynews.Password, c.NZBKing.Username, c.NZBKing.Password}
 	for _, d := range c.Servers() {
 		all = append(all, d.Username, d.Password)
 	}
