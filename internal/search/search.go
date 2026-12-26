@@ -27,6 +27,9 @@ type Request struct {
 	Progress func(Progress)
 	// ProbeSpacing enables battleship probing with this grid spacing (0 = off).
 	ProbeSpacing int
+	// ExactCenter: Center is where the post was made (the link gives its exact time), not a
+	// guess: most workers scan outward at once, only a few probe the window.
+	ExactCenter bool
 	// Subjects, if set, gets every subject read (for the header index).
 	Subjects func(num int, subject []byte)
 	// Skip: articles an earlier search of this header has read (zero = none); Known: the
@@ -87,6 +90,9 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (res Result, err err
 			center = req.Last
 		}
 		o.Probes, o.ProbeCoarse = ProbeGrid(center, req.First, req.Last, req.ProbeSpacing, 10_000, 20_000)
+		if req.ExactCenter {
+			o.ProbeCoarse = 0
+		}
 		o.Probe = m.Match
 	}
 	w := req.Watch

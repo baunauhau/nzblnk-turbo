@@ -72,7 +72,7 @@ func (d *Direct) Search(ctx context.Context, q Query) (*nzbparser.Nzb, error) {
 			from.Format("2006-01-02 15:04"), to.Format("2006-01-02 15:04")))
 	}
 	freq := search.FindRequest{Header: q.Header, Groups: q.Groups,
-		From: from, To: to, Center: center, Workers: d.Workers, StopWhenComplete: true, Probing: true,
+		From: from, To: to, Center: center, Workers: d.Workers, StopWhenComplete: true, Probing: true, ExactCenter: q.Exact && q.PostFrom.IsZero(),
 		Dates: d.Dates, Index: d.Index, Log: q.Progress, Detail: q.Detail, DateMinSpan: d.DateMinSpan}
 	if q.Watch != nil {
 		freq.Watch = q.Watch

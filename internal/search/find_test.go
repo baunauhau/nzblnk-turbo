@@ -328,3 +328,54 @@ func TestFindIndexSmallestFirst(t *testing.T) {
 		t.Fatalf("%v %+v\n%s", err, res.Groups, strings.Join(*log, "\n"))
 	}
 }
+
+// TestFindExactCenter: a small post (12 articles) made at the exact time the link gives, in
+// a busy group (100 articles a second, a 24-hour window of 8.6 M articles). The scan starts
+// where the post is (the start is placed between the date probes, not up to 15 minutes
+// early) and does not wait for the probes of the whole window: it is found in the first
+// round of chunks.
+func TestFindExactCenter(t *testing.T) {
+	const step, at = 10 * time.Millisecond, 6_000_000
+	g := testkit.Group{Name: "alt.binaries.busy", First: 1, Last: 9_000_000, Article: func(n int) testkit.Article {
+		a := testkit.DefaultArticle(n)
+		a.Date = dateBase.Add(time.Duration(n) * step)
+		if k := n - at; k >= 0 && k%3 == 0 && k/3 < 12 {
+			a.Subject = fmt.Sprintf(`Small Post [%d/3] - "small%d.rar" yEnc (%d/4)`, k/3/4+1, k/3/4+1, k/3%4+1)
+			a.MessageID = fmt.Sprintf("<small-%d@testkit>", k)
+			a.From = "poster@example.com"
+		}
+		return a
+	}}
+	p, _ := findSetup(t, g)
+	req, log := findReq(g.Name)
+	center := dateBase.Add(at * step)
+	req.Header, req.Center, req.From, req.To, req.Probing, req.ExactCenter = "Small Post", center, center.Add(-12*time.Hour), center.Add(12*time.Hour), true, true
+	res, err := Find(context.Background(), p, req)
+	if err != nil || !res.Complete {
+		t.Fatalf("%v complete %v\n%s", err, res.Complete, strings.Join(*log, "\n"))
+	}
+	pl, s := res.Groups[0].Plan, res.Groups[0].Result.Subjects
+	if d := pl.Center - at; d < -5000 || d > 5000 {
+		t.Errorf("starts %d articles from the post", d)
+	}
+	if s.ChunksDone > 16 {
+		t.Errorf("%d chunks done: not found in the first round", s.ChunksDone)
+	}
+}
+
+func TestInterpolate(t *testing.T) {
+	t0 := dateBase
+	b := Bracket{Target: t0.Add(15 * time.Minute), Low: DatePoint{Article: 1000, Date: t0}, High: DatePoint{Article: 5000, Date: t0.Add(20 * time.Minute)}}
+	if got := interpolate(b); got != 4000 {
+		t.Fatal(got)
+	}
+	for _, x := range []Bracket{
+		{Target: t0, Low: DatePoint{Article: 1000, Date: t0}},                                                    // no High date
+		{Target: t0.Add(time.Hour), Low: b.Low, High: b.High},                                                    // outside
+		{Target: t0.Add(time.Minute), Low: b.Low, High: DatePoint{Article: 900, Date: t0.Add(20 * time.Minute)}}, // articles reversed
+	} {
+		if got := interpolate(x); got != 1000 {
+			t.Fatal(x, got)
+		}
+	}
+}

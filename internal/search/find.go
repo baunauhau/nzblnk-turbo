@@ -48,6 +48,7 @@ type FindRequest struct {
 	Workers          int
 	StopWhenComplete bool
 	Probing          bool        // battleship probing in large windows
+	ExactCenter      bool        // Center is the exact time of the post (not a guess)
 	Dates            DateCache   // optional
 	Index            HeaderIndex // optional
 	// IndexWindow: articles searched on each side of a position from the header index
@@ -253,7 +254,8 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 		logf("Searching %s: %s articles", plan.Group, count(plan.Size()))
 		detail("Searching %s: articles %d to %d (%d), starting at %d", plan.Group, plan.First, plan.Last, plan.Size(), plan.Center)
 		sreq := Request{Group: plan.Group, Header: req.Header, First: plan.First, Last: plan.Last,
-			Center: plan.Center, Workers: req.Workers, StopWhenComplete: req.StopWhenComplete, scan: req.scan, Watch: req.Watch}
+			Center: plan.Center, Workers: req.Workers, StopWhenComplete: req.StopWhenComplete, scan: req.scan, Watch: req.Watch,
+			ExactCenter: req.ExactCenter && !plan.FromIndex}
 		if d, ok := req.Done[plan.Group]; ok {
 			sreq.Skip, sreq.Known = [2]int{d.First, d.Last}, d.Hits
 			logf("%s: %s articles were read before: only the rest", plan.Group, count(d.Last-d.First+1))
@@ -576,7 +578,7 @@ func planGroup(ctx context.Context, p *pool.Pool, req FindRequest, group string,
 		pl.err = fmt.Errorf("finding the search window: %w", err)
 		return pl
 	}
-	pl.First, pl.Last, pl.Center = res[0].Low.Article, res[1].High.Article, res[2].Low.Article
+	pl.First, pl.Last, pl.Center = res[0].Low.Article, res[1].High.Article, interpolate(res[2])
 	lo, hi := res[0].Low.Date, res[1].High.Date
 	if hi.IsZero() { // the window reaches the newest article
 		hi = time.Now()
@@ -585,6 +587,18 @@ func planGroup(ctx context.Context, p *pool.Pool, req FindRequest, group string,
 		pl.Rate = float64(pl.Size()) / d
 	}
 	return pl
+}
+
+// interpolate places the date of b between its two probes by their dates (the lookup stops
+// up to dateTolerance away from it: starting at Low would start up to that much early).
+func interpolate(b Bracket) int {
+	lo, hi := b.Low, b.High
+	if lo.Date.IsZero() || hi.Date.IsZero() || !hi.Date.After(lo.Date) || hi.Article <= lo.Article ||
+		b.Target.Before(lo.Date) || b.Target.After(hi.Date) {
+		return lo.Article
+	}
+	f := float64(b.Target.Sub(lo.Date)) / float64(hi.Date.Sub(lo.Date))
+	return lo.Article + int(f*float64(hi.Article-lo.Article))
 }
 
 // cacheSizes estimates the window size of the groups idx from the date cache, without asking
