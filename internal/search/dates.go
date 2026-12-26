@@ -86,6 +86,8 @@ type DateOptions struct {
 	// the cache, and the caller waits for them before it ends (else a probe may write the
 	// cache after the program, or a test, is done with its folder)
 	Late *sync.WaitGroup
+	// Watch, if set, sees the probes (for a live display)
+	Watch Watcher
 	// tuning for tests
 	hedgeAfter time.Duration
 	Now        func() time.Time // nil = time.Now
@@ -151,7 +153,17 @@ func Dates(ctx context.Context, p *pool.Pool, o DateOptions, targets []time.Time
 		results: make(chan dateResult), finished: make(chan struct{}),
 		fetch: PoolHeader(p, o.Group, "Date", o.Stall)}
 	defer close(d.finished)
-	return d.run(ctx)
+	if o.Watch == nil {
+		return d.run(ctx)
+	}
+	var cached []DatePoint
+	if o.Cache != nil {
+		cached = o.Cache.Points(o.Group)
+	}
+	o.Watch.DatesStart(o.Group, o.First, o.Last, targets, cached)
+	res, err := d.run(ctx)
+	o.Watch.DatesDone(o.Group, res, err)
+	return res, err
 }
 
 type dateSearch struct {
@@ -309,6 +321,9 @@ func (d *dateSearch) launch(ctx context.Context, n, a, b int, check bool) {
 	id := d.nextID
 	d.flight[id] = flying{n, time.Now(), check}
 	d.stats.Probes++
+	if d.o.Watch != nil {
+		d.o.Watch.DateProbe(d.o.Group, n)
+	}
 	if d.o.Late != nil {
 		d.o.Late.Add(1)
 	}
@@ -339,6 +354,13 @@ func median(ds []time.Time) time.Time {
 
 func (d *dateSearch) apply(r dateResult) {
 	delete(d.flight, r.id)
+	if w := d.o.Watch; w != nil {
+		var t time.Time
+		if r.err == nil && len(r.dates) > 0 {
+			t = median(append([]time.Time{}, r.dates...))
+		}
+		w.DateAnswer(d.o.Group, r.n, t)
+	}
 	check := r.b-r.a+1 >= probeWindow || (r.a == d.first && r.b == d.last)
 	if d.checked[r.n] && !check {
 		return // a hedged single probe of a point checked meanwhile

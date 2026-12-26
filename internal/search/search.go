@@ -2,6 +2,7 @@ package search
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"time"
 
@@ -33,6 +34,8 @@ type Request struct {
 	// the new part of the range and still build the whole post.
 	Skip  [2]int
 	Known map[int]string
+	// Watch, if set, sees the scan (for a live display)
+	Watch Watcher
 	// tuning for tests
 	scan ScanOptions
 }
@@ -65,8 +68,7 @@ const (
 
 // Search reads the subjects of the range, outward from Center, until the post is complete
 // (or the range is read), then the overview lines of the hits, and builds the NZBs.
-func Search(ctx context.Context, p *pool.Pool, req Request) (Result, error) {
-	var res Result
+func Search(ctx context.Context, p *pool.Pool, req Request) (res Result, err error) {
 	if req.Stall <= 0 {
 		req.Stall = 20 * time.Second
 	}
@@ -87,6 +89,25 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (Result, error) {
 		o.Probes, o.ProbeCoarse = ProbeGrid(center, req.First, req.Last, req.ProbeSpacing, 10_000, 20_000)
 		o.Probe = m.Match
 	}
+	w := req.Watch
+	var shown time.Time // the files last shown
+	post := func(force bool) {
+		if w != nil && (force || time.Since(shown) > 100*time.Millisecond) {
+			shown = time.Now()
+			files, total := seen.Files()
+			w.ScanPost(req.Group, files, total)
+		}
+	}
+	if w != nil {
+		w.ScanStart(req.Group, req.First, req.Last, req.Center, req.Skip)
+		for n := range req.Known {
+			w.ScanHit(req.Group, n)
+		}
+		post(true)
+		o.OnChunk = func(a, b int) { w.ScanRead(req.Group, a, b) }
+		o.OnProbe = func(a, b, hit int) { w.ScanSample(req.Group, a, b, hit) }
+		defer func() { post(true); w.ScanDone(req.Group, err) }()
+	}
 	t0 := time.Now()
 	st, err := Scan(ctx, o, PoolHeaders(p, req.Group, req.Stall), func(n int, subject []byte) bool {
 		if req.Subjects != nil {
@@ -98,6 +119,10 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (Result, error) {
 		hits[n] = string(subject)
 		seen.Add(hits[n])
 		complete := seen.Complete()
+		if w != nil {
+			w.ScanHit(req.Group, n)
+			post(complete)
+		}
 		if req.Progress != nil {
 			f, tf := seen.Progress()
 			req.Progress(Progress{Hits: len(hits), Files: f, TotalFiles: tf, Complete: complete})
@@ -111,6 +136,9 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (Result, error) {
 
 	ranges := hitRanges(hits)
 	res.OverviewRanges = len(ranges)
+	if w != nil {
+		w.ScanNote(req.Group, fmt.Sprintf("details of %d hits", len(hits)))
+	}
 	b := nzb.NewBuilder(req.Group, req.Header)
 	o = req.scan
 	o.Ranges, o.Workers = ranges, req.Workers

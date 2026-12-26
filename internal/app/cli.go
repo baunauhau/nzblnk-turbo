@@ -26,6 +26,7 @@ import (
 	"github.com/baunauhau/nzblnk-turbo/internal/pool"
 	"github.com/baunauhau/nzblnk-turbo/internal/targets"
 	"github.com/baunauhau/nzblnk-turbo/internal/ui"
+	"github.com/baunauhau/nzblnk-turbo/internal/viz"
 )
 
 // Console is what the command line needs from the terminal.
@@ -50,6 +51,10 @@ type Env struct {
 	Sleep func(time.Duration)
 	// Sys registers the program with the desktop (nil fields: the real one)
 	Sys System
+	// Board: where the live board of a search is drawn (nil = none: no terminal, or one
+	// that cannot draw it); BoardColor: with colours
+	Board      io.Writer
+	BoardColor bool
 }
 
 // System is the part of the platform the command line changes.
@@ -88,7 +93,13 @@ func DefaultEnv(version string) (Env, error) {
 	old := platform.OldConfigs(d, exe)
 	c := ui.Console()
 	inst, _ := platform.InstallPath()
-	return Env{Dirs: d, UI: c, Exe: exe, Wait: c.Live, Version: version, OldConfigs: old, InstallPath: inst}, nil
+	env := Env{Dirs: d, UI: c, Exe: exe, Wait: c.Live, Version: version, OldConfigs: old, InstallPath: inst}
+	// the board needs a terminal that understands cursor movement: on Windows only the
+	// Windows Terminal is known to (the old console shows the codes as text)
+	if c.Live && os.Getenv("TERM") != "dumb" && (runtime.GOOS != "windows" || os.Getenv("WT_SESSION") != "") {
+		env.Board, env.BoardColor = os.Stdout, c.Color
+	}
+	return env, nil
 }
 
 const usage = `nzblnk-turbo %s - finds the NZB for an NZBLNK link
@@ -109,6 +120,7 @@ const usage = `nzblnk-turbo %s - finds the NZB for an NZBLNK link
   --sources <list>       search only these sources, in this order, for this run (for
                          example --sources directsearch.block to try a further server)
   --dry-run              search, but do not save or send the NZB
+  --plain                no live board: messages line by line only
   --debug                write a log of this run to send with a bug report (no passwords
                          in it; debug = true in the configuration does this for every run)
   --version
@@ -129,10 +141,11 @@ func Main(ctx context.Context, env Env, args []string) int {
 		sources                                        string
 		groups                                         multi
 		debug, register, unregister, version           bool
-		install, uninstall, dryRun                     bool
+		install, uninstall, dryRun, plain              bool
 	)
 	fs.StringVar(&sources, "sources", "", "")
 	fs.BoolVar(&dryRun, "dry-run", false, "")
+	fs.BoolVar(&plain, "plain", false, "")
 	fs.StringVar(&cfgPath, "config", "", "")
 	fs.StringVar(&importPath, "import-config", "", "")
 	fs.StringVar(&header, "s", "", "")
@@ -269,9 +282,29 @@ func Main(ctx context.Context, env Env, args []string) int {
 		u.Warn("Configuration: %s", w)
 	}
 
+	// the live board: on top the sources and the direct search, below the messages
+	var live *viz.Live
+	if env.Board != nil && !plain {
+		live = viz.NewLive(env.UI, env.Board, env.BoardColor, env.Version)
+		live.Board.Title = l.Header
+		defer live.Close()
+		if lu, ok := u.(*logUI); ok {
+			lu.Console = live
+		} else {
+			u = live
+		}
+	}
+	closeBoard := func() {
+		if live != nil {
+			live.Close()
+		}
+	}
 	a := &App{Target: buildTarget(cfg), UI: u, Log: log, Version: env.Version, DryRun: dryRun,
 		DateTimeout: 5 * time.Second, WidenTimeout: 5 * time.Second,
 		Limits: Limits{MaxMissingFiles: cfg.Check.MaxMissingFiles, MaxMissingSegmentsPercent: cfg.Check.MaxMissingSegmentsPercent}}
+	if live != nil {
+		a.Board = live
+	}
 	type server struct {
 		d config.DirectSearch
 		p *pool.Pool
@@ -331,9 +364,11 @@ func Main(ctx context.Context, env Env, args []string) int {
 		} else {
 			u.Info("To report this, run again with --debug (or set debug = true in %s) and send the log", cfgPath)
 		}
+		closeBoard()
 		return env.done(1, cfg.General.ErrorWait)
 	}
 	u.Success("Done in %.1f s: %s from %s -> %s", time.Since(t0).Seconds(), l.Title, res.Engine, res.Location)
+	closeBoard()
 	return env.done(0, cfg.General.SuccessWait)
 }
 

@@ -55,6 +55,12 @@ type ScanOptions struct {
 	ProbeWindow int // default 100
 	KeepProbing int // default max(4, Workers/5)
 	Probe       func(value []byte) bool
+
+	// for a live display (called under the scan's lock: keep them short): articles read
+	// (every 500 of a request, and each chunk once read completely), a probe read (hit:
+	// the first article it matched, 0 = none)
+	OnChunk func(first, last int)
+	OnProbe func(first, last, hit int)
 }
 
 func (o *ScanOptions) defaults() {
@@ -143,6 +149,7 @@ func (c *chunk) split(from int) []*chunk {
 
 type copyRun struct {
 	from, readTo int // the copy has read from..readTo (readTo = from-1: nothing yet)
+	shownTo      int // OnChunk has been told up to here
 	cancel       context.CancelFunc
 }
 
@@ -338,6 +345,11 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 				cancel()
 			}
 		})
+		if opts.OnProbe != nil {
+			mu.Lock()
+			opts.OnProbe(p, min(p+opts.ProbeWindow-1, opts.Last), hit)
+			mu.Unlock()
+		}
 		if hit == 0 {
 			return
 		}
@@ -383,7 +395,7 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 				continue
 			}
 			cctx, cancel := context.WithCancel(ctx)
-			run := &copyRun{from: from, readTo: from - 1, cancel: cancel}
+			run := &copyRun{from: from, readTo: from - 1, shownTo: from - 1, cancel: cancel}
 			c.copies = append(c.copies, run)
 			c.sentAt = time.Now()
 			st.Copies++
@@ -397,6 +409,10 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 				}
 				run.readTo = n
 				c.lastData = time.Now()
+				if opts.OnChunk != nil && n-run.shownTo >= 500 {
+					opts.OnChunk(run.shownTo+1, n) // the live display fills as the copy reads
+					run.shownTo = n
+				}
 				if c.bit(n) {
 					return
 				}
@@ -425,12 +441,18 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 				if c.covered(finished[c]) >= c.last {
 					finish(c)
 					st.ChunksDone++
+					if opts.OnChunk != nil {
+						opts.OnChunk(c.first, c.last)
+					}
 				}
 			default:
 				finished[c] = append(finished[c], [2]int{from, run.readTo})
 				if c.covered(finished[c]) >= c.last {
 					finish(c)
 					st.ChunksDone++
+					if opts.OnChunk != nil {
+						opts.OnChunk(c.first, c.last)
+					}
 					break
 				}
 				if run.readTo < from {

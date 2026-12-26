@@ -63,6 +63,8 @@ type FindRequest struct {
 	// Done: what an earlier, narrower search of this header has read, per group; those
 	// articles are not read again (see Request.Skip). FindResult.Read gives it.
 	Done map[string]Read
+	// Watch, if set, sees the date lookups and the scans (for a live display)
+	Watch Watcher
 	// tuning for tests
 	scan ScanOptions
 	// set by Find for the date lookups: bounds of each window as it narrows, and a lower
@@ -244,7 +246,7 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 		defer dcap.Store(0)
 		logf("Searching %s: articles %d to %d (%d), starting at %d", plan.Group, plan.First, plan.Last, plan.Size(), plan.Center)
 		sreq := Request{Group: plan.Group, Header: req.Header, First: plan.First, Last: plan.Last,
-			Center: plan.Center, Workers: req.Workers, StopWhenComplete: req.StopWhenComplete, scan: req.scan}
+			Center: plan.Center, Workers: req.Workers, StopWhenComplete: req.StopWhenComplete, scan: req.scan, Watch: req.Watch}
 		if d, ok := req.Done[plan.Group]; ok {
 			sreq.Skip, sreq.Known = [2]int{d.First, d.Last}, d.Hits
 			logf("%s: articles %d to %d were read before: only the rest", plan.Group, d.First, d.Last)
@@ -548,7 +550,7 @@ func planGroup(ctx context.Context, p *pool.Pool, req FindRequest, group string,
 		return pl
 	}
 	o := DateOptions{Group: group, First: r[0], Last: r[1], Workers: req.Workers, Tolerance: dateTolerance,
-		MinSpan: req.DateMinSpan, Cache: req.Dates, Cap: req.dateCap, Late: req.dateLate}
+		MinSpan: req.DateMinSpan, Cache: req.Dates, Cap: req.dateCap, Late: req.dateLate, Watch: req.Watch}
 	if req.dateWindow != nil {
 		o.Window = func(mn, mx int) { req.dateWindow(group, mn, mx) }
 	}

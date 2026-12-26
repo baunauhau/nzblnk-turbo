@@ -135,6 +135,26 @@ Fenster kostet nur dann Zeit, wenn der Post fehlt oder das Datum im Link falsch 
 **Wie lange bleibt das Fenster offen?** Nach Erfolg `success_wait` Sekunden (Standard 3),
 nach einem Fehler `error_wait` (Standard 10), beides unter `[general]`.
 
+**Was zeigt die Live-Anzeige?** Im Terminal zeigt das Programm oben, was gerade läuft,
+und darunter die Meldungen wie bisher. Am Ende bleiben das letzte Bild und alle Meldungen
+stehen.
+
+- **Quellen:** `✓` gefunden, `▸` läuft, `✗` nichts gefunden, mit Ergebnis und Dauer.
+  Bei der Direktsuche stehen die Verbindungen in Benutzung und Artikel pro Sekunde.
+- **Datumssuche** (`Dates`), eine Linie pro Gruppe: `○` ist eine Abfrage unterwegs, ein
+  fettes gelbes `┃` eine der Grenzen, zwischen denen das Datum liegt, ein graues `│`
+  eine Abfrage, die zu weit weg war. Darunter ist der Bereich zwischen den Grenzen
+  vergrößert, links und rechts mit dem Datum der Grenze und dem Abstand zum gesuchten.
+- **Suche** (`Search`): das ganze Fenster über die volle Breite. `╷` ist eine
+  Stichprobe, `━` gelesen, `·` noch nicht gelesen, grünes `█` ein Teil des Posts, grünes
+  `▌` eine Stichprobe, die den Post getroffen hat. `▲` zeigt, wo das Lesen beginnt.
+- **Post:** ein Kästchen je Datei: grünes `■` vollständig, gelbes `◧` teilweise, `□`
+  noch nicht gefunden. Die Kästchen zeigen die Dateien des Posts, nicht ihre Lage in der
+  Gruppe.
+
+Ohne Live-Anzeige (nur die Meldungen, Zeile für Zeile): `--plain`. Sie fehlt auch, wenn
+die Ausgabe nicht in ein Terminal geht, und unter Windows außerhalb von Windows Terminal.
+
 ## Meldungen und was sie bedeuten
 
 | Meldung | Bedeutung | Was tun? |

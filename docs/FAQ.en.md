@@ -127,6 +127,25 @@ before and after the date of the link (72 each by default). As it reads outward 
 date, a post near its date is found fast even in a large window. A larger window only
 costs time when the post is missing or the date in the link is wrong.
 
+**What does the live board show?** In a terminal the program shows what is running at
+the top and the messages below, as before. At the end the last picture and all messages
+stay.
+
+- **Sources:** `✓` found, `▸` running, `✗` nothing found, with result and time. For the
+  direct search: the connections in use and articles per second.
+- **Date lookup** (`Dates`), one line per group: `○` is a probe on its way, a bold
+  yellow `┃` one of the two bounds the date lies between, a grey `│` a probe that was too
+  far off. Below, the range between the bounds is zoomed, with each bound's date and its
+  distance to the date looked for on the left and the right.
+- **Search** (`Search`): the whole window over the full width. `╷` is a sample, `━` read,
+  `·` not read yet, a green `█` part of the post, a green `▌` a sample that hit the post.
+  `▲` marks where reading starts.
+- **Post:** one box per file: green `■` complete, yellow `◧` partly, `□` not found yet.
+  The boxes show the files of the post, not where they lie in the group.
+
+Without the board (only the messages, line by line): `--plain`. It is also left out when
+the output is not a terminal, and on Windows outside Windows Terminal.
+
 **How long does the window stay open?** `success_wait` seconds after success (default 3),
 `error_wait` after an error (default 10), both under `[general]`.
 

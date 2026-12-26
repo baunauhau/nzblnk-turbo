@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/term"
@@ -17,8 +18,13 @@ type Screen struct {
 	Out   io.Writer
 	Style Style
 	FPS   int
-	stop  chan struct{}
-	done  chan struct{}
+	// Signals: Ctrl-C restores the terminal and ends the program (the demo); else the
+	// program handles it and calls Stop
+	Signals bool
+	stop    chan struct{}
+	done    chan struct{}
+	mu      sync.Mutex
+	paused  bool
 }
 
 func size() (w, h int) {
@@ -37,7 +43,9 @@ func (s *Screen) Start() {
 	s.stop, s.done = make(chan struct{}), make(chan struct{})
 	fmt.Fprint(s.Out, "\x1b[?1049h\x1b[?25l") // alternate screen, no cursor
 	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, os.Interrupt)
+	if s.Signals {
+		signal.Notify(sig, os.Interrupt)
+	}
 	go func() {
 		defer close(s.done)
 		t := time.NewTicker(time.Second / time.Duration(s.FPS))
@@ -56,17 +64,56 @@ func (s *Screen) Start() {
 	}()
 }
 
+// Pause stops the redraw for a question: the board is drawn once with room below it, and
+// the cursor waits after it, visible, for the question and the answer.
+func (s *Screen) Pause() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.paused = true
+	w, h := size()
+	s.write(s.frame(w, h-3))
+	fmt.Fprint(s.Out, "\x1b[?25h")
+}
+
+// Resume redraws again after a question.
+func (s *Screen) Resume() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.paused = false
+	fmt.Fprint(s.Out, "\x1b[?25l")
+}
+
+// frame: the board (compact, then cut, when the terminal is short; at least 3 log lines
+// stay), a line, and the last log lines. One column stays free: some terminals wrap a
+// full line.
 func (s *Screen) frame(w, h int) []string {
-	lines := s.Board.Render(min(w, 100), s.Style)
-	lines = append(lines, s.Style.dim(strings.Repeat("─", min(w, 100))))
+	bw := min(w-1, 100)
+	lines := s.Board.Render(bw, s.Style)
+	if len(lines) > h-5 {
+		lines = s.Board.RenderCompact(bw, s.Style)
+	}
+	if len(lines) > h-5 {
+		lines = lines[:max(1, h-5)]
+	}
+	lines = append(lines, s.Style.dim(strings.Repeat("─", bw)))
 	return append(lines, s.Board.LogLines(h-len(lines)-1)...)
 }
 
 func (s *Screen) draw() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.paused {
+		return
+	}
 	w, h := size()
+	s.write(s.frame(w, h))
+}
+
+func (s *Screen) write(lines []string) {
+	w, _ := size()
 	var b strings.Builder
 	b.WriteString("\x1b[H")
-	for _, l := range s.frame(w, h) {
+	for _, l := range lines {
 		b.WriteString(Cut(l, w))
 		b.WriteString("\x1b[K\r\n")
 	}
@@ -81,10 +128,11 @@ func (s *Screen) Stop() {
 	<-s.done
 	fmt.Fprint(s.Out, "\x1b[?25h\x1b[?1049l")
 	w, _ := size()
-	for _, l := range s.Board.Render(min(w, 100), s.Style) {
+	bw := min(w-1, 100)
+	for _, l := range s.Board.Render(bw, s.Style) {
 		fmt.Fprintln(s.Out, Cut(l, w))
 	}
-	fmt.Fprintln(s.Out, s.Style.dim(strings.Repeat("─", min(w, 100))))
+	fmt.Fprintln(s.Out, s.Style.dim(strings.Repeat("─", bw)))
 	for _, l := range s.Board.LogLines(1 << 30) {
 		fmt.Fprintln(s.Out, l)
 	}

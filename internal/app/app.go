@@ -27,6 +27,15 @@ type UI interface {
 	Confirm(question string, timeout time.Duration) bool
 }
 
+// Board draws the sources as they run, and a direct search in detail (optional).
+type Board interface {
+	Sources(names []string)
+	SourceStart(name string)
+	// SourceDone: result is shown next to the name ("13/14 files", "nothing found")
+	SourceDone(name, result string, found bool)
+	Watcher() engines.Watcher
+}
+
 // Limits decide when an NZB is good enough.
 type Limits struct {
 	MaxMissingFiles           int
@@ -45,6 +54,8 @@ type App struct {
 	DateTimeout time.Duration
 	// DryRun: search, but do not send the NZB to the target (--dry-run)
 	DryRun bool
+	// Board, if set, draws the sources and the direct search live
+	Board Board
 	// WidenTimeout: how long to wait before searching a twice as wide time window again
 	// when it held no complete post (0 = do not offer)
 	WidenTimeout time.Duration
@@ -133,6 +144,20 @@ func (a *App) Run(ctx context.Context, l link.Link) (Result, error) {
 		Detail: func(m string) { log.Info("detail", "msg", m) }}
 	asked := false
 	var best *Result
+	b := a.Board
+	if b != nil {
+		names := make([]string, len(a.Engines))
+		for i, e := range a.Engines {
+			names[i] = e.Name()
+		}
+		b.Sources(names)
+		q.Watch = b.Watcher()
+	}
+	shown := func(e engines.Engine, result string, found bool) {
+		if b != nil {
+			b.SourceDone(e.Name(), result, found)
+		}
+	}
 	// try runs one engine; done: a complete NZB; widen: a time window without a complete post
 	try := func(e engines.Engine) (done, widen bool) {
 		w, windowed := e.(engines.Windowed)
@@ -147,15 +172,20 @@ func (a *App) Run(ctx context.Context, l link.Link) (Result, error) {
 			}
 		}
 		a.UI.Step("Searching %s ...", e.Name())
+		if b != nil {
+			b.SourceStart(e.Name())
+		}
 		t0 := time.Now()
 		n, err := e.Search(ctx, q)
 		log.Info("engine done", "engine", e.Name(), "widen", q.Widen, "took", time.Since(t0).Round(time.Millisecond), "err", err)
 		if err != nil {
 			if errors.Is(err, engines.ErrNotFound) {
 				a.UI.Info("%s: nothing found", e.Name())
+				shown(e, "nothing found", false)
 				return false, windowed
 			}
 			a.UI.Warn("%s: %v", e.Name(), err)
+			shown(e, "failed", false)
 			return false, false
 		}
 		c := a.Limits.Evaluate(n)
@@ -164,6 +194,11 @@ func (a *App) Run(ctx context.Context, l link.Link) (Result, error) {
 		}
 		a.UI.Info("%s: %d/%d files, %d/%d segments (%.2f %% missing)", e.Name(), c.Files, c.TotalFiles,
 			c.Segments, c.TotalSegments, c.MissingSegmentsPercent)
+		res := fmt.Sprintf("%d/%d files", c.Files, c.TotalFiles)
+		if !c.Complete {
+			res += fmt.Sprintf(", %.2f %% missing", c.MissingSegmentsPercent)
+		}
+		shown(e, res, true)
 		if best == nil || better(c, best.Check) {
 			best = &Result{Engine: e.Name(), NZB: n, Check: c}
 		}

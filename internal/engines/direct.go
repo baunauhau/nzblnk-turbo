@@ -64,6 +64,13 @@ func (d *Direct) Search(ctx context.Context, q Query) (*nzbparser.Nzb, error) {
 	freq := search.FindRequest{Header: q.Header, Groups: q.Groups,
 		From: from, To: to, Center: center, Workers: d.Workers, StopWhenComplete: true, Probing: true,
 		Dates: d.Dates, Index: d.Index, Log: q.Progress, Detail: q.Detail, DateMinSpan: d.DateMinSpan}
+	if q.Watch != nil {
+		freq.Watch = q.Watch
+		q.Watch.Connections(func() (int, int) {
+			s := d.Pool.Stats()
+			return s.Open - s.Idle, s.Limit
+		})
+	}
 	key := q.Header + "\x00" + strings.Join(q.Groups, ",") + "\x00" + q.Date.String()
 	if w > 1 && key == d.lastKey {
 		freq.Done = d.lastRead

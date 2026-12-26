@@ -138,7 +138,7 @@ func engine(b *viz.Board, s *viz.Source, took time.Duration, result string) {
 // dates: the date lookup over a group of size articles; the date lies at pos (0..1).
 func dates(b *viz.Board, groupName, target string, first, size int64, pos float64, cached bool) int64 {
 	d := &viz.Dates{Group: groupName, Target: target, Lo: 0, Hi: 1}
-	b.Do(func(b *viz.Board) { b.Dates = d })
+	b.Do(func(b *viz.Board) { b.Dates = []*viz.Dates{d} })
 	art := first + int64(pos*float64(size))
 	if cached {
 		sleep(300 * time.Millisecond)
@@ -193,6 +193,7 @@ func dates(b *viz.Board, groupName, target string, first, size int64, pos float6
 				}
 			}
 			d.Lo, d.Hi = below, above
+			d.LoText, d.HiText = bound(below, pos, size), bound(above, pos, size)
 		})
 		sleep(300 * time.Millisecond)
 	}
@@ -276,6 +277,15 @@ func scan(b *viz.Board, groupName string, first, last, center int64, p *post, co
 		sleep(time.Duration(float64(30*time.Millisecond) * math.Max(1, 1_400_000/float64(last-first+1))))
 	}
 	stats(0)
+}
+
+// bound: the date at x of a made-up group (30 days up to now) and its distance to the
+// date looked for at pos
+func bound(x, pos float64, size int64) string {
+	now := time.Now()
+	at := func(f float64) time.Time { return now.Add(-time.Duration((1 - f) * float64(30*24*time.Hour))) }
+	d := at(x).Sub(at(pos))
+	return fmt.Sprintf("%s (%s)", at(x).Format("02.01. 15:04"), viz.Ago(d))
 }
 
 func abs(x int64) int64 {
@@ -479,7 +489,7 @@ func main() {
 			os.Exit(2)
 		}
 		b := f()
-		scr := &viz.Screen{Board: b, Out: os.Stdout, Style: viz.Style{Color: !*plain && os.Getenv("NO_COLOR") == ""}}
+		scr := &viz.Screen{Board: b, Out: os.Stdout, Style: viz.Style{Color: !*plain && os.Getenv("NO_COLOR") == ""}, Signals: true}
 		scr.Start()
 		<-finished
 		scr.Stop()

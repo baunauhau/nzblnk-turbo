@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/Tensai75/nzbparser"
+
+	"github.com/baunauhau/nzblnk-turbo/internal/search"
 )
 
 // Engine finds the NZB for a header.
@@ -30,6 +32,14 @@ type Query struct {
 	Progress func(string)
 	// Detail, if set, gets details for the debug log
 	Detail func(string)
+	// Watch, if set, sees a direct search as it runs (for a live display)
+	Watch Watcher
+}
+
+// Watcher sees a direct search: the date lookups and scans, and the connections in use.
+type Watcher interface {
+	search.Watcher
+	Connections(used func() (inUse, limit int))
 }
 
 // Windowed is an engine that searches a time window around the date of the post: it wants

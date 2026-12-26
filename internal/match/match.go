@@ -2,7 +2,9 @@ package match
 
 import (
 	"bytes"
+	"sort"
 	"strconv"
+	"strings"
 	"sync"
 )
 
@@ -133,4 +135,38 @@ func (c *Completeness) Complete() bool {
 		}
 	}
 	return false
+}
+
+// FileProgress is one file of a post: its number in the post ([n/N], 0 = none) and the
+// segments found of it.
+type FileProgress struct {
+	Number, Segments, Total int
+}
+
+// Files returns the files seen of the post Progress reports, by number, and how many
+// files the post has.
+func (c *Completeness) Files() ([]FileProgress, int) {
+	var best *postFiles
+	bestN := 0
+	for _, p := range c.posts {
+		n := 0
+		for _, f := range p.files {
+			if len(f.segs) >= f.total {
+				n++
+			}
+		}
+		if best == nil || n*best.totalFiles > bestN*p.totalFiles || (n*best.totalFiles == bestN*p.totalFiles && p.totalFiles > best.totalFiles) {
+			best, bestN = p, n
+		}
+	}
+	if best == nil {
+		return nil, 0
+	}
+	out := make([]FileProgress, 0, len(best.files))
+	for k, f := range best.files {
+		num, _ := strconv.Atoi(k[strings.LastIndexByte(k, 0)+1:])
+		out = append(out, FileProgress{Number: num, Segments: len(f.segs), Total: f.total})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Number < out[j].Number })
+	return out, best.totalFiles
 }

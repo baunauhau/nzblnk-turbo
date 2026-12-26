@@ -48,14 +48,19 @@ const (
 
 // Dates is the date lookup of a group.
 type Dates struct {
-	Group   string
-	Target  string  // the date looked for, as shown
-	Lo, Hi  float64 // the range that still holds the date (0..1 of the group)
-	Probes  []Probe
-	Round   int
-	Done    bool
-	Article int64  // the result
-	Note    string // "from the date cache"
+	Group  string
+	Target string  // the date looked for, as shown
+	Lo, Hi float64 // the range that still holds the date (0..1 of the group)
+	// LoText, HiText: the bounds as shown left and right below the zoom ("25.12. 13:41")
+	LoText, HiText string
+	Probes         []Probe
+	Round          int // the demo's rounds; 0 = none (the real lookup has no rounds)
+	InFlight       int // probes not answered yet
+	Done           bool
+	Article        int64  // the result
+	Result         string // the result as shown (else Article)
+	Note           string // "from the date cache"
+	Cached         bool   // the lookup started from the date cache
 }
 
 // Span is a range of article numbers.
@@ -103,7 +108,7 @@ type Board struct {
 	// Owner is the source the dates, scan and post belong to: drawn below it while it
 	// runs and after it ended, until another source takes them over
 	Owner *Source
-	Dates *Dates
+	Dates []*Dates // one per group
 	Scan  *Scan
 	Post  *Post
 	Log   []string
@@ -136,7 +141,9 @@ func (s Style) wrap(code, text string) string {
 func (s Style) dim(t string) string  { return s.wrap("2", t) }
 func (s Style) bold(t string) string { return s.wrap("1", t) }
 func (s Style) scan(t string) string { return s.wrap("36", t) }   // cyan: read
-func (s Style) hit(t string) string  { return s.wrap("1;33", t) } // bold yellow: the post
+func (s Style) hit(t string) string  { return s.wrap("1;33", t) } // bold yellow: near probes
+func (s Style) post(t string) string { return s.wrap("1;32", t) } // bold green: the post
+func (s Style) part(t string) string { return s.wrap("33", t) }   // yellow: part of a file
 func (s Style) good(t string) string { return s.wrap("32", t) }
 func (s Style) bad(t string) string  { return s.wrap("31", t) }
 
@@ -145,6 +152,18 @@ func (s Style) bad(t string) string  { return s.wrap("31", t) }
 func (b *Board) Render(width int, st Style) []string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	return b.render(width, st, false)
+}
+
+// RenderCompact is Render for a short terminal: a finished date lookup is one line, a
+// running one has no zoom, and the legend is left out.
+func (b *Board) RenderCompact(width int, st Style) []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.render(width, st, true)
+}
+
+func (b *Board) render(width int, st Style, compact bool) []string {
 	if width < 40 {
 		width = 40
 	}
@@ -181,10 +200,20 @@ func (b *Board) Render(width int, st Style) []string {
 			right = fmt.Sprintf("%.1f s", s.Took.Seconds())
 		}
 		text := s.Result
-		if s.State == Running && b.Dates != nil && !b.Dates.Done && b.Dates.Note == "" {
-			text = "looking up where the date starts"
+		looking := false
+		for _, d := range b.Dates {
+			looking = looking || !d.Done && d.Note == ""
+		}
+		if s.State == Running && looking && b.Scan == nil {
+			text = "looking up where the dates lie in the groups"
 		} else if s.State == Running && b.MaxConns > 0 {
-			text = fmt.Sprintf("%d/%d connections · %.1f MB/s · %s articles/s", b.Conns, b.MaxConns, b.Rate, short(b.Articles))
+			text = fmt.Sprintf("%d/%d connections", b.Conns, b.MaxConns)
+			if b.Rate > 0 {
+				text += fmt.Sprintf(" · %.1f MB/s", b.Rate)
+			}
+			if b.Articles > 0 {
+				text += fmt.Sprintf(" · %s articles/s", short(b.Articles))
+			}
 		}
 		if s.State == Waiting {
 			text = "waiting"
@@ -195,11 +224,11 @@ func (b *Board) Render(width int, st Style) []string {
 		if s != b.Owner {
 			continue
 		}
-		if d := b.Dates; d != nil {
-			out = append(out, b.renderDates(d, bar, st)...)
+		for _, d := range b.Dates {
+			out = append(out, b.renderDates(d, bar, st, compact)...)
 		}
 		if sc := b.Scan; sc != nil {
-			out = append(out, b.renderScan(sc, bar, st)...)
+			out = append(out, b.renderScan(sc, bar, st, compact)...)
 		}
 		if p := b.Post; p != nil {
 			out = append(out, renderPost(p, bar-46, st))
@@ -210,17 +239,26 @@ func (b *Board) Render(width int, st Style) []string {
 
 // renderDates: the probes over the whole group, the range that still holds the date in
 // normal weight, the rest grey; below, the range itself zoomed to the full width.
-func (b *Board) renderDates(d *Dates, bar int, st Style) []string {
+func (b *Board) renderDates(d *Dates, bar int, st Style, compact bool) []string {
 	head := fmt.Sprintf("   Dates   %s · %s", d.Group, d.Target)
 	switch {
 	case d.Note != "":
 		head += " · " + d.Note
+	case d.Done && d.Result != "":
+		head += " → " + d.Result
 	case d.Done:
 		head += fmt.Sprintf(" → article %s", group(d.Article))
-	default:
+	case d.Cached:
+		head += fmt.Sprintf(" · from the cache, %d probes, %d out", len(d.Probes), d.InFlight)
+	case d.Round > 0:
 		head += fmt.Sprintf(" · round %d, %d probes", d.Round, len(d.Probes))
+	default:
+		head += fmt.Sprintf(" · %d probes, %d out", len(d.Probes), d.InFlight)
 	}
 	lines := []string{head}
+	if compact && d.Done {
+		return lines
+	}
 	whole := make([]string, bar)
 	for i := range whole {
 		x := (float64(i) + 0.5) / float64(bar)
@@ -236,16 +274,28 @@ func (b *Board) renderDates(d *Dates, bar int, st Style) []string {
 		zoom[i] = st.dim("·")
 	}
 	span := math.Max(d.Hi-d.Lo, 1e-12)
+	// several probes in one cell: the one that matters most is shown
+	rank := func(s ProbeState) int { return map[ProbeState]int{Far: 1, Asking: 2, Near: 3}[s] }
+	wr, zr := make([]int, bar), make([]int, zw)
 	for _, p := range d.Probes {
-		i := clamp(int(p.Pos*float64(bar)), bar)
-		whole[i] = probeMark(p.State, st)
+		r := rank(p.State)
+		if i := clamp(int(p.Pos*float64(bar)), bar); r > wr[i] {
+			whole[i], wr[i] = probeMark(p.State, st), r
+		}
 		if p.Pos >= d.Lo && p.Pos <= d.Hi {
-			zoom[clamp(int((p.Pos-d.Lo)/span*float64(zw)), zw)] = probeMark(p.State, st)
+			if i := clamp(int((p.Pos-d.Lo)/span*float64(zw)), zw); r > zr[i] {
+				zoom[i], zr[i] = probeMark(p.State, st), r
+			}
 		}
 	}
 	lines = append(lines, "  │"+strings.Join(whole, "")+"│")
 	if !d.Done && d.Note == "" {
-		lines = append(lines, "  "+st.dim("╰zoom")+" "+strings.Join(zoom, "")+" "+st.dim("╯"))
+		if !compact {
+			lines = append(lines, "  "+st.dim("╰zoom")+" "+strings.Join(zoom, "")+" "+st.dim("╯"))
+		}
+		if d.LoText != "" || d.HiText != "" {
+			lines = append(lines, pad("        "+st.hit("┃")+" "+d.LoText, d.HiText+" "+st.hit("┃")+" ", bar+4))
+		}
 	}
 	return lines
 }
@@ -264,15 +314,12 @@ func probeMark(s ProbeState, st Style) string {
 // renderScan: the whole window over the full width. Grey dots are not read yet; thin
 // marks are battleship samples (bold yellow when they hit the post); cyan is read by the
 // outward scan; the found parts of the post are thick yellow blocks. Below, the start.
-func (b *Board) renderScan(sc *Scan, bar int, st Style) []string {
+func (b *Board) renderScan(sc *Scan, bar int, st Style, compact bool) []string {
 	size := sc.Last - sc.First + 1
 	read := SpanTotal(append(append([]Span{}, sc.Read...), sc.Samples...), sc.First, sc.Last)
 	head := fmt.Sprintf("   Search  %s · %s articles · %d %% read", sc.Group, short(float64(size)), int(100*float64(read)/float64(max(size, 1))))
 	if n := len(sc.Samples); n > 0 {
 		head += fmt.Sprintf(" · %d samples, %d hit", n, countHits(sc.Samples, sc.Hits))
-	}
-	if sc.Note != "" {
-		head += " · " + sc.Note
 	}
 	cells := make([]string, bar)
 	per := float64(size) / float64(bar)
@@ -293,10 +340,10 @@ func (b *Board) renderScan(sc *Scan, bar int, st Style) []string {
 		}
 		frac := float64(SpanTotal(sc.Read, from, to)) / float64(to-from+1)
 		switch {
-		case hit && frac > 0.5:
-			cells[i] = st.hit("█")
 		case sampleHit:
-			cells[i] = st.hit("▌")
+			cells[i] = st.post("▌")
+		case hit:
+			cells[i] = st.post("█")
 		case frac >= 0.95:
 			cells[i] = st.scan("━")
 		case frac > 0.05:
@@ -313,10 +360,27 @@ func (b *Board) renderScan(sc *Scan, bar int, st Style) []string {
 		label = "date of the link"
 	}
 	marker := strings.Repeat(" ", at) + "▲ " + label
-	if at > bar-len(label)-3 {
-		marker = strings.Repeat(" ", max(at-len(label)-1, 0)) + label + " ▲"
+	if at > bar-len([]rune(label))-3 {
+		marker = strings.Repeat(" ", max(at-len([]rune(label))-1, 0)) + label + " ▲"
 	}
-	return []string{head, "  │" + strings.Join(cells, "") + "│", "   " + st.dim(marker)}
+	// a note goes on the side of the marker line that is free
+	if n := []rune(sc.Note); len(n) > 0 {
+		if room := bar - len([]rune(marker)) - 3; at < bar/2 && room >= len(n) {
+			marker += strings.Repeat(" ", room-len(n)+2) + sc.Note
+		} else if at >= bar/2 && at-len([]rune(label))-4 >= len(n) {
+			m := []rune(marker)
+			copy(m, n)
+			marker = string(m)
+		} else {
+			head += " · " + sc.Note
+		}
+	}
+	legend := st.post("█") + " post found  " + st.post("▌") + " sample hit  " + st.scan("━") + " read  " +
+		"╷ sample  " + st.dim("·") + " not read yet"
+	if compact {
+		return []string{head, "  │" + strings.Join(cells, "") + "│", "   " + st.dim(marker)}
+	}
+	return []string{head, "  │" + strings.Join(cells, "") + "│", "   " + st.dim(marker), "   " + legend}
 }
 
 // renderPost: one box per file (full, part, missing) and the segments.
@@ -347,14 +411,18 @@ func renderPost(p *Post, boxes int, st Style) string {
 		}
 		switch f {
 		case Complete:
-			b.WriteString(st.good("■"))
+			b.WriteString(st.post("■"))
 		case Partial:
-			b.WriteString(st.bold("◧"))
+			b.WriteString(st.part("◧"))
 		default:
 			b.WriteString(st.dim("□"))
 		}
 	}
-	return fmt.Sprintf("   Post    %s  %d/%d files · %s/%s segments", b.String(), done, len(p.Files), group(int64(p.Segments)), group(int64(p.Of)))
+	segs := group(int64(p.Segments)) + " segments"
+	if p.Of > 0 {
+		segs = group(int64(p.Segments)) + "/" + group(int64(p.Of)) + " segments"
+	}
+	return fmt.Sprintf("   Post    %s  %d/%d files complete · %s", b.String(), done, len(p.Files), segs)
 }
 
 // LogLines: the last n lines of the log.
@@ -509,4 +577,21 @@ func group(n int64) string {
 		b.WriteRune(r)
 	}
 	return b.String()
+}
+
+// Ago: a signed distance in time, short ("-2 h 19 min", "+41 min", "±0").
+func Ago(d time.Duration) string {
+	sign := "+"
+	if d < 0 {
+		sign, d = "-", -d
+	}
+	switch {
+	case d < time.Minute:
+		return "±0 min"
+	case d < time.Hour:
+		return fmt.Sprintf("%s%d min", sign, int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%s%d h %d min", sign, int(d.Hours()), int(d.Minutes())%60)
+	}
+	return fmt.Sprintf("%s%d days", sign, int(d.Hours()/24))
 }
