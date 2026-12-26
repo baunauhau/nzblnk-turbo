@@ -22,23 +22,37 @@ type Candidate struct {
 	Weak bool
 }
 
-// Candidates groups hits into posts, newest first.
+// Candidates groups hits into posts, newest first. A post known to the minute (found by
+// a search, or read by a crawl) is dated by that, not by the estimates of the same post.
 func Candidates(hits []Hit) []Candidate {
 	sorted := append([]Hit(nil), hits...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Time.Before(sorted[j].Time) })
+	var posts [][]Hit
+	for i, h := range sorted {
+		if i == 0 || h.Time.Sub(sorted[i-1].Time) > postSpan {
+			posts = append(posts, nil)
+		}
+		posts[len(posts)-1] = append(posts[len(posts)-1], h)
+	}
 	var out []Candidate
-	var last time.Time
-	for _, h := range sorted {
-		if len(out) == 0 || h.Time.Sub(last) > postSpan {
-			out = append(out, Candidate{Time: h.Time, Weak: true})
+	for _, hs := range posts {
+		c := Candidate{Time: hs[0].Time, Weak: true}
+		exact := false
+		for _, h := range hs {
+			if !containsString(c.Groups, h.Group) {
+				c.Groups = append(c.Groups, h.Group)
+			}
+			c.Weak = c.Weak && h.HashBits < MaxHashBits
+			if h.SlackHours <= 1 && !exact {
+				c.Time, c.SlackHours, exact = h.Time, h.SlackHours, true // the earliest exact one
+			}
 		}
-		c := &out[len(out)-1]
-		last = h.Time
-		if !containsString(c.Groups, h.Group) {
-			c.Groups = append(c.Groups, h.Group)
+		if !exact {
+			for _, h := range hs {
+				c.SlackHours = max(c.SlackHours, h.SlackHours)
+			}
 		}
-		c.SlackHours = max(c.SlackHours, h.SlackHours)
-		c.Weak = c.Weak && h.HashBits < MaxHashBits
+		out = append(out, c)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Time.After(out[j].Time) })
 	return out

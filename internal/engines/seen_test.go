@@ -42,8 +42,9 @@ func TestDirectTiles(t *testing.T) {
 	if n, err := d.Search(context.Background(), q); err != nil || n.Segments != 4 {
 		t.Fatalf("%v %+v", err, n)
 	}
+	// the post found is kept to the minute (its names in the scan only roughly)
 	seen := st.Seen("Tile Post", []string{g.Name})
-	if len(seen) != 1 || seen[0].Weak || seen[0].Time.Sub(posted).Abs() > time.Duration(seen[0].SlackHours*float64(time.Hour))+time.Minute {
+	if len(seen) != 1 || seen[0].Weak || seen[0].SlackHours != 0 || !seen[0].Time.Equal(posted.Truncate(time.Minute)) {
 		t.Fatalf("%+v (posted %s)", seen, posted)
 	}
 	// a time from the index far from the post: read there, then the link's window

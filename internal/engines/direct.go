@@ -93,6 +93,7 @@ func (d *Direct) Search(ctx context.Context, q Query) (*nzbparser.Nzb, error) {
 	var best *nzbparser.Nzb
 	for _, n := range res.NZBs {
 		if nzb.Complete(n) {
+			d.found(q.Header, n)
 			return n, nil
 		}
 		if best == nil || n.Segments > best.Segments {
@@ -100,10 +101,20 @@ func (d *Direct) Search(ctx context.Context, q Query) (*nzbparser.Nzb, error) {
 		}
 	}
 	if best != nil {
+		d.found(q.Header, best)
 		return best, nil // incomplete, but the caller decides
 	}
 	if err != nil {
 		return nil, err
 	}
 	return nil, ErrNotFound
+}
+
+// found tells the header index where the post is, if it keeps that (tiles: the exact time).
+func (d *Direct) found(header string, n *nzbparser.Nzb) {
+	if f, ok := d.Index.(interface {
+		Found(header string, n *nzbparser.Nzb)
+	}); ok {
+		f.Found(header, n)
+	}
 }

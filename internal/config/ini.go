@@ -120,7 +120,6 @@ func (r *reader) server(sec string, d *DirectSearch) {
 	r.int(sec, "forward_hours", &d.ForwardHours)
 	r.bool(sec, "date_cache", &d.DateCache)
 	r.bool(sec, "header_index", &d.HeaderIndex)
-	r.int(sec, "header_index_max_mb", &d.HeaderIndexMB)
 }
 
 func (r *reader) bool(sec, key string, dst *bool) {

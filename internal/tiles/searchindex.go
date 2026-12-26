@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Tensai75/nzbparser"
+
 	"github.com/baunauhau/nzblnk-turbo/internal/index"
 	"github.com/baunauhau/nzblnk-turbo/internal/search"
 )
@@ -104,6 +106,52 @@ func (x *SearchIndex) Collect(group string) (add func(num int, subject []byte), 
 		return firstErr
 	}
 	return add, flush
+}
+
+// Found keeps a post the search found under header (see Store.Found).
+func (x *SearchIndex) Found(header string, n *nzbparser.Nzb) {
+	if x.Store != nil {
+		x.Store.Found(header, n)
+	}
+}
+
+// Found keeps a post found under header, from any source: its name at the time of its
+// first file, in each of its groups (exact, unlike the names of a scan). Files dated over
+// more than three days are not one upload: nothing is kept then.
+func (s *Store) Found(header string, n *nzbparser.Nzb) {
+	if n == nil {
+		return
+	}
+	var first, last int
+	groups := map[string]bool{}
+	for _, f := range n.Files {
+		if f.Date > 0 && (first == 0 || f.Date < first) {
+			first = f.Date
+		}
+		last = max(last, f.Date)
+		for _, g := range f.Groups {
+			groups[strings.ToLower(g)] = true
+		}
+	}
+	if first == 0 || time.Duration(last-first)*time.Second > postSpan {
+		return
+	}
+	t := time.Unix(int64(first), 0).UTC()
+	month := MonthOf(t)
+	start, _ := MonthStart(month)
+	var recs []Record
+	for _, h := range index.NameHashes(header) {
+		recs = append(recs, Record{Hash: h, Minute: uint16(t.Sub(start) / time.Minute)})
+	}
+	for g := range groups {
+		if !safeGroup.MatchString(g) {
+			continue
+		}
+		if _, err := s.Put(Shard{Header: Header{Group: g, Month: month, HashBits: MaxHashBits, Source: SearchSource},
+			Records: recs}); err == nil {
+			s.Compact(g, month)
+		}
+	}
 }
 
 // Seen returns the posts the tiles know under header in the groups (all groups if none),

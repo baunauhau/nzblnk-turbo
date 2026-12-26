@@ -41,6 +41,8 @@ type JobSpec struct {
 	Kind  string `json:"kind"`
 	Group string `json:"group"`
 	Span  string `json:"span"`
+	// Spans: several at once (the page's "load all": every month not read yet)
+	Spans []string `json:"spans,omitempty"`
 }
 
 // Job is one step of the pipeline, as the page shows it.
@@ -125,6 +127,20 @@ func (c *Crawler) now() time.Time {
 // Add queues the jobs for a spec: a year becomes its months (up to the current one); only
 // days over (UTC) are read.
 func (c *Crawler) Add(s JobSpec) ([]Job, error) {
+	if len(s.Spans) > 0 {
+		if len(s.Spans) > 1000 {
+			return nil, errors.New("too many at once")
+		}
+		var all []Job
+		for _, sp := range s.Spans {
+			jobs, err := c.Add(JobSpec{Kind: s.Kind, Group: s.Group, Span: sp})
+			if err != nil {
+				return all, err
+			}
+			all = append(all, jobs...)
+		}
+		return all, nil
+	}
 	s.Group = strings.ToLower(strings.TrimSpace(s.Group))
 	if !safeGroup.MatchString(s.Group) {
 		return nil, errors.New("not a group name")

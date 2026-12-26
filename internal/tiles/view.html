@@ -15,6 +15,8 @@ button:hover:not(:disabled){border-color:#999}
 button:disabled{color:#666;border-color:#333;cursor:default}
 .box{border:1px solid #333;padding:8px;margin-top:10px;white-space:pre}
 </style></head><body>
+<pre id="gone" class="box bad" style="display:none">The index has stopped (its window was closed, or stop was pressed): this page does nothing any more.
+Start it again from the menu (nzblnk-turbo index) or with: nzblnk-turbo --index</pre>
 <pre id="top">loading …</pre>
 <pre class="box">find a header: <input id="q" size="60" placeholder="header from an nzblnk link"> <button id="go">look up</button>    add a group: <input id="ng" size="28" placeholder="alt.binaries.…"> <button id="add">map its months</button>
 <span id="hits" class="dim">Looks only in the tiles on this machine; nothing leaves it.</span></pre>
@@ -48,9 +50,14 @@ function render() {
   let bytes = 0, need = 0, all = 0, cov = 0;
   for (const g of V.groups) { bytes += sum(g.bytes); need += g.need; g.articles.forEach((a, i) => { all += a; cov += a * share(g, i); }); }
   $('top').innerHTML =
-`<b>nzblnk-turbo index</b>  <span class="dim">local tiles · no network yet</span>
+`<b>nzblnk-turbo index</b>  <span class="dim">local tiles · no network yet</span>  <button id="quit">stop the index</button>
 ${V.groups.length} groups · ${size(bytes)} of ~${size(need)} when complete · ${all ? (100 * cov / all).toFixed(2) : '0.00'} % of ~${num(all)} articles read · ` +
     (V.crawl ? `reading with <input id="conns" size="2" value="${V.connections}"> of ${V.max_conns} connections (~${V.rate} articles/s each)` : '<span class="bad">no news server set up: reading is off</span>');
+  $('quit').onclick = async () => {
+    if (J.some(j => j.state === 'running') && !confirm('A job is running: stop anyway? Days done are kept.')) return;
+    await post('api/quit', {});
+    stopped();
+  };
   if (V.crawl) $('conns').onchange = async e => { const n = await post('api/connections', {N: +e.target.value}); if (n) { V.connections = n; e.target.value = n; detail(); } };
   const yrs = Math.ceil(V.months / 12);
   let s = `<span class="dim">${''.padEnd(W)}   `;
@@ -87,6 +94,11 @@ N network: <span class="netdot">·</span> nothing known yet (no network yet)   l
   };
   detail();
 }
+// every month with articles not read completely, oldest first
+function loadAll(g) {
+  const months = [...Array(V.months).keys()].filter(i => g.articles[i] > 0 && share(g, i) < 1);
+  return act(`load all (${months.length} months)`, {kind: 'crawl', group: g.name, spans: months.map(ym)}, cost(g, months));
+}
 function act(label, spec, articles) {
   const est = articles > 0 ? ` ~${dur(articles / (V.connections * V.rate))}, ${size(articles * BYTES_PER_LINE)}` : ' complete';
   const dis = !V.crawl || articles <= 0 ? ' disabled' : '';
@@ -99,7 +111,7 @@ function detail() {
   if (sel.month === null) {
     d.innerHTML = `<b>${esc(g.name)}</b>   ~${num(sum(g.articles))} articles · ${sum(g.records)} names · ${size(sum(g.bytes))} of ~${size(g.need)} (${(g.names_per_article * 1000).toFixed(1)} names per 1,000 articles, ${g.names_per_article === 0.003 ? 'assumed' : 'measured'}) · read ${cover(g).toFixed(1)} %
 
-from your news server:  <button data-job='${esc(JSON.stringify({kind: 'map', group: g.name}))}'${V.crawl ? '' : ' disabled'}>map its months (article counts per month, a few minutes)</button>
+from your news server:  <button data-job='${esc(JSON.stringify({kind: 'map', group: g.name}))}'${V.crawl ? '' : ' disabled'}>map its months (article counts per month, a few minutes)</button>  ${loadAll(g)}
 from the network:       ${net}
 
 Click a month for month and year actions.`;
@@ -131,7 +143,7 @@ local: ${state} · ${g.records[m]} names · ${size(g.bytes[m])}
 days (UTC): ${strip}  <span class="dim">█ read  ▒ in the queue</span>
 
 from your news server:  ${randomBtn}  ${dayBtn}
-                        ${act(`load ${mo}`, {kind: 'crawl', group: g.name, span: mo}, cost(g, [m]))}  ${act(`load ${y}`, {kind: 'crawl', group: g.name, span: y}, cost(g, yearMonths))}
+                        ${act(`load ${mo}`, {kind: 'crawl', group: g.name, span: mo}, cost(g, [m]))}  ${act(`load ${y}`, {kind: 'crawl', group: g.name, span: y}, cost(g, yearMonths))}  ${loadAll(g)}
 from the network:       ${net}`;
   }
   const rnd = d.querySelector('#rnd');
@@ -207,5 +219,11 @@ $('go').onclick = async () => {
 };
 $('q').onkeydown = e => { if (e.key === 'Enter') $('go').click(); };
 $('add').onclick = async () => { const g = $('ng').value.trim(); if (g && await post('api/jobs', {kind: 'map', group: g})) { $('ng').value = ''; pollJobs(); } };
+function stopped() {
+  $('gone').style.display = '';
+  document.querySelectorAll('button, input').forEach(e => e.disabled = true);
+}
+// the index runs as long as its window: notice when it is gone
+setInterval(() => fetch('api/jobs').then(r => { if (!r.ok) throw 0; }).catch(stopped), 3000);
 load().then(pollJobs);
 </script></body></html>

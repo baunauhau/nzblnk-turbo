@@ -1,6 +1,8 @@
 package tiles
 
 import (
+	"github.com/Tensai75/nzbparser"
+
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -164,7 +166,7 @@ func TestViewAndHandler(t *testing.T) {
 	if g.Articles[0] != 0 {
 		t.Fatal("volume before the first point")
 	}
-	srv := httptest.NewServer(Handler(st, cache, nil))
+	srv := httptest.NewServer(Handler(st, cache, nil, nil))
 	defer srv.Close()
 	get := func(p string) string {
 		r, err := http.Get(srv.URL + p)
@@ -193,5 +195,26 @@ func TestViewAndHandler(t *testing.T) {
 	var vv View
 	if err := json.Unmarshal([]byte(get("/api/view")), &vv); err != nil || len(vv.Groups) != 1 {
 		t.Fatalf("%v", err)
+	}
+}
+
+// A post handed over is kept to the minute in its groups; files spread over weeks are not.
+func TestStoreFound(t *testing.T) {
+	st := NewStore(t.TempDir())
+	at := time.Date(2016, 8, 6, 15, 14, 30, 0, time.UTC)
+	n := &nzbparser.Nzb{Files: nzbparser.NzbFiles{
+		{Date: int(at.Unix()) + 600, Groups: []string{"alt.binaries.test", "alt.binaries.other"}},
+		{Date: int(at.Unix()), Groups: []string{"alt.binaries.test"}},
+	}}
+	st.Found("Garden.Photos.2016", n)
+	st.Found("Garden.Photos.2016", n) // the same again: still one post
+	c := st.Seen("Garden.Photos.2016", nil)
+	if len(c) != 1 || !c[0].Time.Equal(at.Truncate(time.Minute)) || len(c[0].Groups) != 2 || c[0].Weak {
+		t.Fatalf("%+v", c)
+	}
+	n.Files[0].Date += 30 * 86400
+	st.Found("Spread", n)
+	if c := st.Seen("Spread", nil); len(c) != 0 {
+		t.Fatalf("%+v", c)
 	}
 }

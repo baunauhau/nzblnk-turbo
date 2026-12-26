@@ -144,7 +144,6 @@ func Import(path string) (c Config, notes []string, err error) {
 	r.int("directsearch", "forward_hours", &d.ForwardHours)
 	r.bool("directsearch", "date_cache", &d.DateCache)
 	r.bool("directsearch", "header_index", &d.HeaderIndex)
-	r.int("directsearch", "header_index_max_mb", &d.HeaderIndexMB)
 	if r.err != nil {
 		return Config{}, notes, fmt.Errorf("%s: %w", path, r.err)
 	}

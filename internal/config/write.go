@@ -102,10 +102,10 @@ connections = %d
 # Searched before and after the date of the link
 hours = %d
 forward_hours = %d
-# Remember article numbers per day and where post names were seen (faster next time)
+# Remember article numbers per day, and where and when post names were seen (the local
+# index, also shown by nzblnk-turbo --index): faster next time
 date_cache = %s
 header_index = %s
-header_index_max_mb = %d
 %s`, q(c.General.Target), c.General.SuccessWait, c.General.ErrorWait, b(c.General.Debug),
 		b(c.General.ChooseCategory), c.General.ChooseSeconds,
 		q(c.Folder.Path), b(c.Folder.CategoryFolder), b(c.Folder.PasswordInName),
@@ -119,7 +119,7 @@ header_index_max_mb = %d
 		q(strings.Join(c.Sources, ", ")),
 		q(c.DirectSearch.Host), c.DirectSearch.Port, b(c.DirectSearch.SSL), q(c.DirectSearch.Username), q(c.DirectSearch.Password),
 		c.DirectSearch.Connections, c.DirectSearch.Hours, c.DirectSearch.ForwardHours,
-		b(c.DirectSearch.DateCache), b(c.DirectSearch.HeaderIndex), c.DirectSearch.HeaderIndexMB,
+		b(c.DirectSearch.DateCache), b(c.DirectSearch.HeaderIndex),
 		c.moreServersText())
 }
 
@@ -158,8 +158,8 @@ func (c Config) moreServersText() string {
 		fmt.Fprintf(&b, "\n# searched only when the sources before it found no complete NZB\n[%s]\n", d.Source)
 		fmt.Fprintf(&b, "host = %s\nport = %d\nssl = %t\nusername = %s\npassword = %s\nconnections = %d\n",
 			q(d.Host), d.Port, d.SSL, q(d.Username), q(d.Password), d.Connections)
-		fmt.Fprintf(&b, "hours = %d\nforward_hours = %d\ndate_cache = %t\nheader_index = %t\nheader_index_max_mb = %d\n",
-			d.Hours, d.ForwardHours, d.DateCache, d.HeaderIndex, d.HeaderIndexMB)
+		fmt.Fprintf(&b, "hours = %d\nforward_hours = %d\ndate_cache = %t\nheader_index = %t\n",
+			d.Hours, d.ForwardHours, d.DateCache, d.HeaderIndex)
 	}
 	return b.String()
 }

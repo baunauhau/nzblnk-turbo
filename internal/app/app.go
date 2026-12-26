@@ -368,6 +368,11 @@ func (a *App) Run(ctx context.Context, l link.Link) (Result, error) {
 		a.UI.Warn("The NZB is probably incomplete")
 	}
 	n := best.NZB
+	if f, ok := a.Seen.(interface {
+		Found(header string, n *nzbparser.Nzb)
+	}); ok && a.Seen != nil {
+		f.Found(l.Header, n) // the local index learns where it is, to the minute
+	}
 	n.Comment = fmt.Sprintf("Found by %s with nzblnk-turbo %s", best.Engine, a.Version)
 	if n.Meta == nil {
 		n.Meta = map[string]string{}

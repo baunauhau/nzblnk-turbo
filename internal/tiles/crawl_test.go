@@ -319,3 +319,11 @@ func TestCrawlGivesWay(t *testing.T) {
 		t.Fatal("index still says it reads")
 	}
 }
+
+func TestCrawlSpans(t *testing.T) {
+	cr, _ := crawlServer(t)
+	jobs, err := cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Spans: []string{"2016-07", "2016-08"}})
+	if err != nil || len(jobs) != 2 || jobs[0].Month != "2016-07" || jobs[1].Month != "2016-08" {
+		t.Fatalf("%v %+v", err, jobs)
+	}
+}

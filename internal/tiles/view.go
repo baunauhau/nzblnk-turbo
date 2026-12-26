@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -14,7 +13,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/baunauhau/nzblnk-turbo/internal/index"
@@ -204,16 +202,15 @@ func writeJSON(w http.ResponseWriter, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
-// Handler serves the page and its data; cr (nil = no news server) runs the jobs.
-func Handler(st *Store, cacheDir string, cr *Crawler) http.Handler {
+// Handler serves the page and its data; cr (nil = no news server) runs the jobs, quit (if
+// set) ends the program (the page's stop button).
+func Handler(st *Store, cacheDir string, cr *Crawler, quit func()) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write(viewHTML)
 	})
-	fresh := &reimport{st: st, cache: cacheDir}
 	mux.HandleFunc("GET /api/view", func(w http.ResponseWriter, r *http.Request) {
-		fresh.check() // names from searches since the start
 		conns, maxConns := 10, 0
 		var live map[string][]search.DatePoint
 		if cr != nil {
@@ -289,6 +286,14 @@ func Handler(st *Store, cacheDir string, cr *Crawler) http.Handler {
 			writeJSON(w, cr.Jobs())
 		})
 	}
+	mux.HandleFunc("POST /api/quit", func(w http.ResponseWriter, r *http.Request) {
+		if quit == nil {
+			http.Error(w, "not here", http.StatusNotFound)
+			return
+		}
+		writeJSON(w, true)
+		go func() { time.Sleep(200 * time.Millisecond); quit() }()
+	})
 	mux.HandleFunc("POST /api/connections", func(w http.ResponseWriter, r *http.Request) {
 		var v struct{ N int }
 		if cr == nil || json.NewDecoder(io.LimitReader(r.Body, 256)).Decode(&v) != nil {
@@ -298,42 +303,6 @@ func Handler(st *Store, cacheDir string, cr *Crawler) http.Handler {
 		writeJSON(w, cr.SetConnections(v.N))
 	})
 	return localOnly(mux)
-}
-
-// reimport imports the local header index again when it has changed (searches from
-// links add names to it while the page runs); checked at most every 10 s.
-type reimport struct {
-	st      *Store
-	cache   string
-	mu      sync.Mutex
-	checked time.Time
-	seen    time.Time
-}
-
-func (x *reimport) check() {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	if time.Since(x.checked) < 10*time.Second {
-		return
-	}
-	x.checked = time.Now()
-	var newest time.Time
-	filepath.WalkDir(filepath.Join(x.cache, "headers"), func(_ string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() {
-			if fi, err := d.Info(); err == nil && fi.ModTime().After(newest) {
-				newest = fi.ModTime()
-			}
-		}
-		return nil
-	})
-	if x.seen.IsZero() {
-		x.seen = newest // imported at the start
-		return
-	}
-	if newest.After(x.seen) {
-		x.seen = newest
-		ImportCache(x.cache, x.st)
-	}
 }
 
 // Serve runs the page on 127.0.0.1 (port 0 = any free one) until ctx ends; ready gets the

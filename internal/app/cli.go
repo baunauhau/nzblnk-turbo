@@ -350,7 +350,7 @@ func Main(ctx context.Context, env Env, args []string) int {
 		}
 		log.Info("server", "source", d.Source, "server", net.JoinHostPort(d.Host, strconv.Itoa(d.Port)), "ssl", d.SSL,
 			"connections", d.Connections, "hours", d.Hours, "forward_hours", d.ForwardHours,
-			"date_cache", d.DateCache, "header_index", d.HeaderIndex, "header_index_max_mb", d.HeaderIndexMB)
+			"date_cache", d.DateCache, "header_index", d.HeaderIndex)
 	}
 	log.Info("rerun", "command", Rerun(l))
 	for _, w := range cfg.Warnings {
@@ -941,18 +941,17 @@ func copyExe(src, dst string) error {
 	return os.Rename(tmp.Name(), dst)
 }
 
-// indexView imports the local header index into tiles and serves the index page on
-// 127.0.0.1 until ctx ends.
+// indexView serves the index page on 127.0.0.1 until ctx ends or the page's stop button;
+// an old header index is converted first (once).
 func (env Env) indexView(ctx context.Context, cfgPath string, port int) int {
 	u := env.UI
+	ctx, quit := context.WithCancel(ctx)
+	defer quit()
 	st := tiles.NewStore(filepath.Join(env.Dirs.Cache, "tiles"))
-	rep, err := tiles.ImportCache(env.Dirs.Cache, st)
-	if err != nil {
-		u.Error("Importing the names of your searches: %v", err)
-		return 1
+	if rep, ok := convertHeaderIndex(env.Dirs.Cache, st, logging.Discard()); ok {
+		u.Info("Converted the old header index: %d names of %d groups (%d left out: no date known near them)",
+			rep.Names, rep.Groups, rep.Undated)
 	}
-	u.Info("Imported %d names of %d groups from your searches (%d left out: no date known near them)",
-		rep.Names, rep.Groups, rep.Undated)
 	// reading from the news server: the first server of the direct search
 	var cr *tiles.Crawler
 	if cfg, err := config.Load(cfgPath); err == nil && cfg.DirectSearch.Host != "" {
@@ -967,8 +966,8 @@ func (env Env) indexView(ctx context.Context, cfgPath string, port int) int {
 	} else {
 		u.Warn("No news server in the configuration: the index can only be looked at, not filled")
 	}
-	err = tiles.Serve(ctx, port, tiles.Handler(st, env.Dirs.Cache, cr), func(url string) {
-		u.Info("The index is at %s (Ctrl+C ends)", url)
+	err := tiles.Serve(ctx, port, tiles.Handler(st, env.Dirs.Cache, cr, quit), func(url string) {
+		u.Info("The index is at %s (closing this window or Ctrl+C ends it)", url)
 		if err := env.sys().Open(url, false); err != nil {
 			u.Warn("Opening the browser: %v", err)
 		}
@@ -982,20 +981,21 @@ func (env Env) indexView(ctx context.Context, cfgPath string, port int) int {
 
 // convertHeaderIndex imports the old header index (cache/headers) into the tiles once;
 // the direct search writes tiles since. A marker file records the conversion.
-func convertHeaderIndex(cache string, st *tiles.Store, log *slog.Logger) {
+func convertHeaderIndex(cache string, st *tiles.Store, log *slog.Logger) (tiles.ImportReport, bool) {
 	dir := filepath.Join(cache, "headers")
 	marker := filepath.Join(dir, "CONVERTED-TO-TILES")
 	if _, err := os.Stat(dir); err != nil {
-		return
+		return tiles.ImportReport{}, false
 	}
 	if _, err := os.Stat(marker); err == nil {
-		return
+		return tiles.ImportReport{}, false
 	}
 	rep, err := tiles.ImportCache(cache, st)
 	if err != nil {
 		log.Warn("header index: conversion to tiles failed", "err", err)
-		return
+		return rep, false
 	}
 	os.WriteFile(marker, []byte("The names of this header index are in ../tiles (imported once); it is no longer written.\n"), 0o644)
 	log.Info("header index converted to tiles", "names", rep.Names, "undated", rep.Undated, "shards", rep.Shards)
+	return rep, true
 }

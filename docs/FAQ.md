@@ -25,7 +25,7 @@ aber viel gezielter:
   früh getroffen.
 - **Hängende Anfragen übernimmt eine andere Verbindung.**
 - **Es merkt sich**, wo in einer Gruppe welcher Tag beginnt (Datums-Cache) und wo
-  Postnamen schon gesehen wurden (Header-Index). Die nächste Suche in derselben Gruppe
+  und wann Postnamen schon gesehen wurden (lokaler Index). Die nächste Suche in derselben Gruppe
   ist deshalb noch schneller.
 - **Es prüft die NZB** auf Vollständigkeit und nimmt die beste aller Quellen, auf Wunsch
   von mehreren Servern.
@@ -135,7 +135,7 @@ Programm. Konfiguration, Caches und Logs bleiben. Mehr in [INSTALL.md](INSTALL.m
 3. **Sonst die Direktsuche auf dem Server:**
    - Das Datum wird in eine Artikelnummer umgerechnet: einige Sekunden, mit Datums-Cache
      fast sofort.
-   - Kennt der Header-Index den Postnamen, wird zuerst dort geschaut.
+   - Kennt der lokale Index den Postnamen, werden zuerst die Stunden um diese Zeit gelesen.
    - Die Gruppen werden nacheinander gelesen, die kleinste zuerst: Crossposts sind
      dieselben Artikel, und in der kleinsten Gruppe ist ein Post am schnellsten komplett.
    - Gelesen wird vom Datum nach außen; ein großes Fenster wird zuerst grob abgetastet.
@@ -180,7 +180,7 @@ getroffen, egal wo er liegt.
 Beispiel: ein Post mit 8.790 Teilen, in 89 Sekunden hochgeladen, Link nur mit Tag,
 abends gepostet, 27,7 Millionen Artikel im Fenster. Das grobe Raster hat ihn verfehlt,
 das feinere nach 74 Sekunden getroffen, die Suche dauerte mit 25 Verbindungen 91 s. Ein
-zweites Mal gesucht: 5 s, denn dann weiß der Header-Index, wo der Post liegt.
+zweites Mal gesucht: 5 s, denn dann weiß der lokale Index, wann der Post kam.
 
 **Wie lange bleibt das Fenster offen?** Nach Erfolg `success_wait` Sekunden (Standard 3),
 nach einem Fehler `error_wait` (Standard 10), beides unter `[general]`.
@@ -212,9 +212,9 @@ die Ausgabe nicht in ein Terminal geht, und unter Windows außerhalb von Windows
 | `NZBIndex: nothing found` | Die Suchmaschine kennt den Post nicht. Ganz normal. | Nichts, die Direktsuche übernimmt. |
 | `No date in the link. Approximate posting date? …` | Der Link hat kein `d=`. | Datum eingeben oder 5 Sekunden warten. |
 | `No date: searching back from now` | Kein Datum eingegeben: es werden die letzten 72 Stunden gelesen. | Bei einem älteren Post: neu starten und ein Datum eingeben. |
-| `Header index: post confirmed in … inside the time window` | Der Postname war schon bekannt, die Stelle stimmt. Sehr schnell. | – |
-| `Header index: post confirmed in … outside the time window` | Der Post liegt außerhalb des Fensters um das Link-Datum: das Datum im Link stimmt vermutlich nicht. Gesucht wird an der bekannten Stelle. | – |
-| `Header index: the post is not at the remembered position … searching normally` | Die Erinnerung passt nicht mehr, etwa weil der Post entfernt wurde. | – |
+| `Local index: seen … in …` | Der Postname wurde schon gesehen (von einer Suche oder beim Einlesen mit `--index`): die Direktsuche liest zuerst die Stunden um diese Zeit. Bei mehreren Posts unter dem Namen den nächsten am Link-Datum. | – |
+| `Local index: … none near the link's date` | Der Name ist bekannt, aber von anderen Tagen (ein Repost): gesucht wird im Fenster des Links. | – |
+| `Not where the local index saw it: reading …` | Der Post war nicht zur bekannten Zeit da: das normale Fenster des Links wird zusätzlich gelesen, ohne das schon Gelesene. | – |
 | `Search order: … next (… articles)` | Welche Gruppe als nächste gelesen wird und wie groß ihr Fenster ist. | – |
 | `Searching alt.binaries.x: articles A to B (N), starting at C` | Das Fenster dieser Gruppe in Artikelnummern; C entspricht dem Datum des Links. | – |
 | `Complete post found in …: skipping the remaining groups` | Fertig, die übrigen Gruppen werden nicht mehr gelesen. | – |
@@ -545,7 +545,7 @@ header_index = true
 ```
 
 Alte Posts findet die Direktsuche genauso schnell, wenn der Link ein Datum hat; Datums-Cache
-und Header-Index machen die zweite Suche in derselben Gruppe noch schneller. Fehlt das
+und lokaler Index machen die zweite Suche in derselben Gruppe noch schneller. Fehlt das
 Datum, fragt das Programm 5 Sekunden lang danach (`24.12.2019`, `2019-12-24`, `3d`); ohne
 Eingabe sucht es die letzten 72 Stunden. Ein ungefähres Datum lohnt sich fast immer: ohne
 Datum ein Jahre altes Archiv zu durchsuchen dauert sehr lange. Findet NZBIndex, Binsearch
@@ -595,14 +595,14 @@ username = "meinname"
 password = "geheim"
 date_cache = true
 header_index = true
-header_index_max_mb = 200
 ```
 
-Der Datums-Cache ist winzig (unter 1 KB je Gruppe) und sollte an bleiben. Der Header-Index
-merkt sich, wo Postnamen gesehen wurden, und wächst bis `header_index_max_mb` je Server
-(Standard 500); danach kommt nichts mehr dazu, das Vorhandene bleibt nutzbar. Wer neu
-anfangen will, löscht den Ordner `headers` im Cache-Ordner. `header_index = false` schaltet ihn ab;
-die Suche wird dadurch nicht falsch, nur bei Wiederholungen langsamer. Die Caches liegen
+Der Datums-Cache ist winzig (unter 1 KB je Gruppe) und sollte an bleiben. Der lokale Index
+merkt sich zu den Postnamen, die eine Suche gelesen hat, Gruppe und Minute: 10 Byte je
+Name, nach vielen Suchen ein paar MB (Ordner `tiles` im Cache-Ordner; ein älterer
+Header-Index im Ordner `headers` wird einmal übernommen und kann danach gelöscht werden).
+`header_index = false` nimmt keine Namen mehr auf; die Suche wird dadurch nicht falsch, nur
+bei Wiederholungen langsamer. Die Caches liegen
 im Cache-Ordner (`--paths` zeigt ihn) und dürfen jederzeit gelöscht werden.
 
 ### Fenster länger offen, immer ein Debug-Log
@@ -701,8 +701,7 @@ Standardwert. Texte in Anführungszeichen, Zahlen und `true`/`false` ohne.
 | `connections` | `20` | höchstens so viele Verbindungen; nicht mehr, als der Tarif erlaubt |
 | `hours`, `forward_hours` | `72`, `72` | Stunden vor bzw. nach dem Datum des Links |
 | `date_cache` | `true` | merkt sich, wo in einer Gruppe welcher Tag beginnt |
-| `header_index` | `true` | merkt sich, wo Postnamen gesehen wurden |
-| `header_index_max_mb` | `500` | Höchstgröße des Header-Index je Server |
+| `header_index` | `true` | nimmt die Postnamen, die eine Suche liest, in den lokalen Index auf |
 
 Ein weiterer Server übernimmt alles außer `host`, `username` und `password` aus
 `[directsearch]`, siehe [Mehrere Server](#mehrere-server).
@@ -716,7 +715,7 @@ Beliebig viele Server sind möglich.
 
 **Was muss in der Sektion stehen?** `host`, und meist `username` und `password`. Alles
 andere übernimmt sie aus `[directsearch]`: `port`, `ssl`, `connections`, `hours`,
-`forward_hours`, `date_cache`, `header_index`, `header_index_max_mb`. Was der Server anders
+`forward_hours`, `date_cache`, `header_index`. Was der Server anders
 braucht, schreibst du in seine Sektion. Benutzername und Passwort werden bewusst *nicht*
 übernommen: sie gehören zum jeweiligen Anbieter.
 
@@ -760,9 +759,10 @@ Programm wie gewohnt an, das doppelt so große Fenster zu durchsuchen.
 unvollständig, dann die mit den wenigsten fehlenden Teilen. Die Teile verschiedener Server
 werden (noch) nicht zu einer NZB zusammengefügt.
 
-**Was passiert mit Datums-Cache und Header-Index?** Beide gelten pro Server (nach
-`host`), denn die Artikelnummern sind bei jedem Anbieter anders. Zwei Accounts beim selben
-Anbieter mit demselben `host` teilen sie sich, das ist richtig so.
+**Was passiert mit Datums-Cache und lokalem Index?** Der Datums-Cache gilt pro Server (nach
+`host`), denn die Artikelnummern sind bei jedem Anbieter anders; zwei Accounts beim selben
+Anbieter mit demselben `host` teilen ihn, das ist richtig so. Der lokale Index kennt
+Zeiten, keine Artikelnummern: er gilt für jeden Server.
 
 **Der Server meldet zu viele Verbindungen.** Am Ende steht dann zum Beispiel: „The server
 of [directsearch.block] allowed only 8 of the 10 configured connections“. Setze
