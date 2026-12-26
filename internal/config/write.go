@@ -83,6 +83,9 @@ oldest_result = %s
 # An NZB counts as complete with at most this much missing
 max_missing_segments_percent = %s
 max_missing_files = %d
+# Several sources found parts of a post: put them together into one NZB (only the same
+# articles, or whole files of the same post; parts of two uploads are never mixed)
+merge = %s
 
 [sources]
 # Tried in this order until a complete NZB is found: nzbindex, binsearch, easynews, directsearch,
@@ -112,7 +115,7 @@ header_index_max_mb = %d
 		q(c.NZBGet.BasePath), q(c.NZBGet.Category), b(c.NZBGet.AddPaused), c.NZBGet.Priority,
 		q(c.Easynews.Username), q(c.Easynews.Password), b(c.Easynews.SubjectOnly), b(c.Easynews.Oldest),
 		c.categoriesText(),
-		strconv.FormatFloat(c.Check.MaxMissingSegmentsPercent, 'f', -1, 64), c.Check.MaxMissingFiles,
+		strconv.FormatFloat(c.Check.MaxMissingSegmentsPercent, 'f', -1, 64), c.Check.MaxMissingFiles, b(c.Check.Merge),
 		q(strings.Join(c.Sources, ", ")),
 		q(c.DirectSearch.Host), c.DirectSearch.Port, b(c.DirectSearch.SSL), q(c.DirectSearch.Username), q(c.DirectSearch.Password),
 		c.DirectSearch.Connections, c.DirectSearch.Hours, c.DirectSearch.ForwardHours,

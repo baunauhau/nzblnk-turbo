@@ -365,7 +365,8 @@ func Main(ctx context.Context, env Env, args []string) int {
 	}
 	a := &App{Target: buildTarget(cfg), UI: u, Log: log, Version: env.Version, DryRun: dryRun,
 		DateTimeout: 5 * time.Second, WidenTimeout: 5 * time.Second,
-		Limits: Limits{MaxMissingFiles: cfg.Check.MaxMissingFiles, MaxMissingSegmentsPercent: cfg.Check.MaxMissingSegmentsPercent}}
+		Limits: Limits{MaxMissingFiles: cfg.Check.MaxMissingFiles, MaxMissingSegmentsPercent: cfg.Check.MaxMissingSegmentsPercent},
+		Merge:  cfg.Check.Merge}
 	if live != nil {
 		a.Board = live
 	}

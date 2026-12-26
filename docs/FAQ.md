@@ -146,7 +146,9 @@ Programm. Konfiguration, Caches und Logs bleiben. Mehr in [INSTALL.md](INSTALL.m
    einmal, ob es ein doppelt so großes Fenster durchsuchen soll. Enter oder 5 Sekunden
    Warten heißt Ja, `n` heißt Nein. Gelesen werden dann nur die neuen Ränder.
 6. **Prüfen und abliefern:** Es gewinnt die beste NZB, vollständig vor unvollständig,
-   dann die mit den wenigsten fehlenden Teilen. Fehlt mehr, als `[check]` erlaubt
+   dann die mit den wenigsten fehlenden Teilen. Haben mehrere Quellen je einen Teil
+   desselben Posts gefunden, setzt das Programm sie zu einer NZB zusammen (siehe
+   [Teile zusammensetzen](#teile-zusammensetzen)); ist sie damit vollständig, ist Schluss. Fehlt mehr, als `[check]` erlaubt
    (Standard: 1 % der Segmente oder 1 Datei), wird nichts abgeliefert. Sonst geht die NZB
    in den Ordner (Dateiname = Titel, mit `{{Passwort}}` dahinter, wenn
    `password_in_name = true`), an SABnzbd oder an NZBGet.
@@ -253,6 +255,7 @@ nur einmal: Zeilen aus einem Beispiel kommen in die vorhandene Sektion.
 | wenige Verbindungen oder eine langsame Leitung | [Kleiner Tarif](#kleiner-tarif-oder-langsame-leitung) |
 | oft alte Posts oder Links ohne Datum | [Alte Posts](#alte-posts-und-links-ohne-datum) |
 | strenger oder großzügiger prüfen, was „vollständig“ ist | [Prüfung](#strengere-oder-großzügigere-prüfung) |
+| Teile aus mehreren Quellen zusammensetzen oder nicht | [Teile zusammensetzen](#teile-zusammensetzen) |
 | Plattenplatz der Caches begrenzen | [Caches](#caches-begrenzen-oder-abschalten) |
 | das Fenster länger offen, immer ein Debug-Log | [Fenster und Log](#fenster-länger-offen-immer-ein-debug-log) |
 
@@ -562,6 +565,27 @@ par2-Dateien dabei sind. Mit `0` und `0` gilt nur eine NZB ohne jede Lücke als 
 dann sucht das Programm öfter weiter (weitere Quellen, weitere Server). Großzügiger, etwa
 `5` und `3`, liefert eher eine NZB ab, die dann womöglich nicht reparierbar ist.
 
+### Teile zusammensetzen
+
+```ini
+[check]
+merge = true
+```
+
+Kennt etwa NZBIndex 120 von 125 Dateien und Easynews die übrigen, setzt das Programm beide
+zu einer NZB zusammen (Standard). Es nimmt dabei nur, was sicher passt:
+
+- **dieselben Artikel** (gleiche Message-ID): Lücken einer Datei werden aufgefüllt;
+- **ganze Dateien desselben Posts**, die der einen Quelle fehlen;
+- eine Datei aus **einem anderen Upload** (andere Message-IDs) nur ganz, wenn sie dort
+  vollständiger ist; Teile zweier Uploads werden nie gemischt, weil sie nicht dieselben
+  Bytes abdecken müssen.
+
+Gar nichts zusammengesetzt wird, wenn die Funde nicht zu einem Post gehören: andere
+Dateizahl, andere Teilezahl einer Datei, eine andere Datei unter derselben Nummer. Das
+Fenster zeigt dann nur die bessere NZB, das Log nennt den Grund. In der NZB steht, aus
+welchen Quellen sie stammt („Found by NZBIndex + Easynews“). `merge = false` schaltet es ab.
+
 ### Caches begrenzen oder abschalten
 
 ```ini
@@ -659,6 +683,7 @@ Standardwert. Texte in Anführungszeichen, Zahlen und `true`/`false` ohne.
 |---|---|---|
 | `max_missing_segments_percent` | `1` | so viel Prozent der Segmente dürfen fehlen |
 | `max_missing_files` | `1` | so viele Dateien dürfen fehlen |
+| `merge` | `true` | Teile eines Posts aus mehreren Quellen zusammensetzen |
 
 **`[sources]`**
 

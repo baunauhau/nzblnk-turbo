@@ -12,6 +12,7 @@ import (
 
 	"github.com/baunauhau/nzblnk-turbo/internal/engines"
 	"github.com/baunauhau/nzblnk-turbo/internal/link"
+	"github.com/baunauhau/nzblnk-turbo/internal/nzb"
 	"github.com/baunauhau/nzblnk-turbo/internal/targets"
 )
 
@@ -63,6 +64,8 @@ type App struct {
 	WidenTimeout time.Duration
 	// Category for the target ("" = the target's own)
 	Category string
+	// Merge: put the parts of a post several sources found together (nzb.Merge)
+	Merge bool
 }
 
 // Result is the outcome of a request.
@@ -163,6 +166,31 @@ func (a *App) notePost(q *engines.Query, n *nzbparser.Nzb) {
 	a.Log.Info("post dated by a source", "from", from, "to", to)
 }
 
+// merge puts the NZBs of two sources together, the better one as the base; the result
+// replaces best when it is better.
+func (a *App) merge(x, y *Result, best **Result) {
+	if better(y.Check, x.Check) {
+		x, y = y, x
+	}
+	m, info := nzb.Merge(x.NZB, y.NZB)
+	if info.Refused != "" {
+		a.Log.Info("not merged", "base", x.Engine, "other", y.Engine, "why", info.Refused)
+		return
+	}
+	if !info.Changed() {
+		return
+	}
+	c := a.Limits.Evaluate(m)
+	a.Log.Info("merged", "base", x.Engine, "other", y.Engine, "added_files", info.AddedFiles,
+		"filled_segments", info.FilledSegments, "replaced_files", info.ReplacedFiles, "files", c.Files, "segments", c.Segments)
+	if !better(c, (*best).Check) {
+		return
+	}
+	a.UI.Info("Put together from %s and %s: %d/%d files, %d/%d segments (%.2f %% missing)", x.Engine, y.Engine,
+		c.Files, c.TotalFiles, c.Segments, c.TotalSegments, c.MissingSegmentsPercent)
+	*best = &Result{Engine: x.Engine + " + " + y.Engine, NZB: m, Check: c}
+}
+
 // Run handles one link: the sources in order until a complete NZB, then the best one goes
 // to the target.
 func (a *App) Run(ctx context.Context, l link.Link) (Result, error) {
@@ -230,10 +258,14 @@ func (a *App) Run(ctx context.Context, l link.Link) (Result, error) {
 			res += fmt.Sprintf(", %.2f %% missing", c.MissingSegmentsPercent)
 		}
 		shown(e, res, true)
+		prev := best
 		if best == nil || better(c, best.Check) {
 			best = &Result{Engine: e.Name(), NZB: n, Check: c}
 		}
-		return c.Complete, windowed && !c.Complete
+		if a.Merge && prev != nil && !best.Check.Complete {
+			a.merge(prev, &Result{Engine: e.Name(), NZB: n, Check: c}, &best)
+		}
+		return best.Check.Complete, windowed && !best.Check.Complete
 	}
 	// run tries the engines in order until one has a complete post; it returns those whose
 	// time window held no complete post, for a wider search

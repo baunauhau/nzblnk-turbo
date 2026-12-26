@@ -105,6 +105,8 @@ func (c Config) CategoryFor(title string) Category {
 type Check struct {
 	MaxMissingSegmentsPercent float64
 	MaxMissingFiles           int
+	// Merge: put the parts of a post that several sources found together into one NZB
+	Merge bool
 }
 
 // DirectSearch is a Usenet server for the direct search.
@@ -161,7 +163,7 @@ func Default() Config {
 		Folder:  Folder{Path: filepath.Join(home(), "Downloads", "nzb"), PasswordInName: true},
 		SABnzbd: SABnzbd{Host: "localhost", Port: 8080},
 		NZBGet:  NZBGet{Host: "localhost", Port: 6789},
-		Check:   Check{MaxMissingSegmentsPercent: 1, MaxMissingFiles: 1},
+		Check:   Check{MaxMissingSegmentsPercent: 1, MaxMissingFiles: 1, Merge: true},
 		Sources: []string{"nzbindex", "binsearch", "directsearch"},
 		DirectSearch: DirectSearch{Source: "directsearch", Port: 563, SSL: true, Connections: 20, Hours: 72, ForwardHours: 72,
 			DateCache: true, HeaderIndex: true, HeaderIndexMB: 500},
@@ -245,6 +247,7 @@ func Load(path string) (Config, error) {
 		c.Check.MaxMissingSegmentsPercent = p
 	}
 	r.int("check", "max_missing_files", &c.Check.MaxMissingFiles)
+	r.bool("check", "merge", &c.Check.Merge)
 	r.server("directsearch", &c.DirectSearch)
 	// further servers: what a section leaves out comes from [directsearch], except the
 	// host and the login, which belong to the server

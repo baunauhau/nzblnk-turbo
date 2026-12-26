@@ -142,7 +142,9 @@ and logs stay. More in [INSTALL.md](INSTALL.md#uninstall).
    whether to search a window twice as large. Enter or waiting 5 seconds means yes, `n`
    means no. Only the new edges are read.
 6. **Checking and delivering:** the best NZB wins, complete before incomplete, then the
-   one with the fewest missing parts. If more is missing than `[check]` allows (default:
+   one with the fewest missing parts. When several sources each found part of the same
+   post, the program puts them together into one NZB (see
+   [Putting parts together](#putting-parts-together)); if that is complete, it stops. If more is missing than `[check]` allows (default:
    1 % of the segments or 1 file), nothing is delivered. Otherwise the NZB goes to the
    folder (file name = title, followed by `{{password}}` with `password_in_name = true`),
    to SABnzbd or to NZBGet.
@@ -247,6 +249,7 @@ from an example go into the section you already have.
 | few connections or a slow line | [Small plan](#small-plan-or-slow-line) |
 | often old posts or links without a date | [Old posts](#old-posts-and-links-without-a-date) |
 | check "complete" more strictly or more loosely | [Check](#a-stricter-or-looser-check) |
+| put parts from several sources together, or not | [Putting parts together](#putting-parts-together) |
 | limit the disk space of the caches | [Caches](#limit-or-turn-off-the-caches) |
 | keep the window open longer, always a debug log | [Window and log](#window-open-longer-always-a-debug-log) |
 
@@ -550,6 +553,26 @@ files. With `0` and `0` only an NZB without any gap counts as complete; the prog
 searches on more often (further sources, further servers). Looser, say `5` and `3`, delivers
 an NZB sooner that may then not be repairable.
 
+### Putting parts together
+
+```ini
+[check]
+merge = true
+```
+
+When, say, NZBIndex knows 120 of 125 files and Easynews the rest, the program puts both
+together into one NZB (the default). It takes only what surely fits:
+
+- **the same articles** (same message-id): gaps in a file are filled;
+- **whole files of the same post** that one source lacks;
+- a file of **another upload** (other message-ids) only whole, when it is more complete
+  there; parts of two uploads are never mixed, as they need not cover the same bytes.
+
+Nothing is put together when the finds are not of one post: another number of files,
+another number of parts of a file, another file under the same number. The window then
+shows only the better NZB, the log says why. The NZB names its sources ("Found by
+NZBIndex + Easynews"). `merge = false` turns it off.
+
 ### Limit or turn off the caches
 
 ```ini
@@ -647,6 +670,7 @@ numbers and `true`/`false` without.
 |---|---|---|
 | `max_missing_segments_percent` | `1` | this many percent of the segments may be missing |
 | `max_missing_files` | `1` | this many files may be missing |
+| `merge` | `true` | put the parts of a post from several sources together |
 
 **`[sources]`**
 

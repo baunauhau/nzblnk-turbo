@@ -367,3 +367,43 @@ func TestRunWidenAllServers(t *testing.T) {
 		t.Fatalf("widen %d %d", d1.q.Widen, d2.q.Widen)
 	}
 }
+
+// postFiles makes an NZB like post, with only files from to to of the post.
+func postFiles(files, from, to, segs int) *nzbparser.Nzb {
+	n := post(files, to, segs, segs)
+	n.Files = n.Files[from-1:]
+	nzbparser.ScanNzbFile(n)
+	return n
+}
+
+func TestRunMerge(t *testing.T) {
+	// A knows files 1-6 of 10, B files 5-10: together the post is complete, C is not asked
+	a1 := &fakeEngine{name: "A", n: postFiles(10, 1, 6, 2)}
+	a2 := &fakeEngine{name: "B", n: postFiles(10, 5, 10, 2)}
+	a3 := &fakeEngine{name: "C", n: post(10, 10, 2, 2)}
+	a, tg, u := newApp(a1, a2, a3)
+	a.Merge = true
+	res, err := a.Run(context.Background(), link.Link{Header: "Post", Title: "t"})
+	if err != nil || res.Engine != "A + B" || !res.Check.Complete || a3.calls != 0 {
+		t.Fatalf("%v %+v %v", err, res.Check, u.lines)
+	}
+	if !strings.Contains(strings.Join(u.lines, "\n"), "Put together from A and B: 10/10 files") ||
+		!strings.Contains(string(tg.got), "Found by A + B") {
+		t.Fatalf("%v", u.lines)
+	}
+	if a1.n.Files.Len() != 6 || a2.n.Files.Len() != 6 {
+		t.Fatal("source NZBs changed")
+	}
+	// off: the better one alone, and the next source is asked
+	a1.calls, a3.calls = 0, 0
+	a, _, _ = newApp(a1, a2, a3)
+	if res, _ := a.Run(context.Background(), link.Link{Header: "Post", Title: "t"}); res.Engine != "C" || a3.calls != 1 {
+		t.Fatalf("%+v", res)
+	}
+	// another upload (other number of parts): not put together
+	a, _, u = newApp(&fakeEngine{name: "A", n: postFiles(10, 1, 9, 2)}, &fakeEngine{name: "B", n: postFiles(10, 9, 10, 3)})
+	a.Merge = true
+	if res, _ := a.Run(context.Background(), link.Link{Header: "Post", Title: "t"}); res.Engine != "A" || res.Check.Files != 9 {
+		t.Fatalf("%+v %v", res, u.lines)
+	}
+}
