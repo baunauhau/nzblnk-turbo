@@ -206,17 +206,27 @@ func menuEntries(m string, d Dirs, exe string) []shortcut {
 // oldShortcuts: the names of 1.3 and 1.4, removed when the entries are written again.
 var oldShortcuts = []string{"nzblnk-turbo settings.lnk", "Uninstall nzblnk-turbo.lnk"}
 
-// shortcutScript writes the shortcuts given as JSON in NZBLNK_SHORTCUTS.
+// shortcutScript writes the shortcuts given as JSON in NZBLNK_SHORTCUTS. The list goes
+// into a variable first: Windows PowerShell 5.1 hands a JSON array on as one object, and
+// $x.Path would then be all paths in one string ("path too long"). Errors are written as
+// plain text (no progress records, no CLIXML).
 const shortcutScript = `$ErrorActionPreference = 'Stop'
-$w = New-Object -ComObject WScript.Shell
-foreach ($x in @($env:NZBLNK_SHORTCUTS | ConvertFrom-Json)) {
-  $s = $w.CreateShortcut($x.Path)
-  $s.TargetPath = $x.Target
-  $s.Arguments = $x.Args
-  if ($x.Dir) { $s.WorkingDirectory = $x.Dir }
-  if ($x.Icon) { $s.IconLocation = $x.Icon }
-  $s.Description = $x.Desc
-  $s.Save()
+$ProgressPreference = 'SilentlyContinue'
+try {
+  $list = ConvertFrom-Json $env:NZBLNK_SHORTCUTS
+  $w = New-Object -ComObject WScript.Shell
+  foreach ($x in $list) {
+    $s = $w.CreateShortcut([string]$x.Path)
+    $s.TargetPath = $x.Target
+    $s.Arguments = $x.Args
+    if ($x.Dir) { $s.WorkingDirectory = $x.Dir }
+    if ($x.Icon) { $s.IconLocation = $x.Icon }
+    $s.Description = $x.Desc
+    $s.Save()
+  }
+} catch {
+  [Console]::Error.WriteLine($_.Exception.Message)
+  exit 1
 }`
 
 // AddEntries puts the program into the Start menu (config, logs, uninstall) and into
@@ -245,7 +255,7 @@ func AddEntries(d Dirs, exe, version string) (string, error) {
 			for i, c := range u {
 				b[2*i], b[2*i+1] = byte(c), byte(c>>8)
 			}
-			cmd := exec.Command(ps, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+			cmd := exec.Command(ps, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-OutputFormat", "Text",
 				"-EncodedCommand", base64.StdEncoding.EncodeToString(b))
 			cmd.Env = append(os.Environ(), "NZBLNK_SHORTCUTS="+string(js))
 			if out, perr := cmd.CombinedOutput(); perr != nil {
