@@ -111,9 +111,10 @@ func better(a, b Check) bool {
 }
 
 // Limits for dating a post by the files a source found: files spread over more than
-// postSpanMax are not one upload (often single files posted again much later, to fill
-// gaps), and files further than linkDateSlack from the date of the link belong to another
-// upload than the one the link means. Their dates are not used then.
+// postSpanMax were not dated by one upload, and files further than linkDateSlack from the
+// date of the link belong to another upload, or their dates are not the posting dates (a
+// search engine had the articles of a 2016 post with the dates it indexed them, spread
+// over two months of 2026). Their dates are not used then.
 const (
 	postSpanMax   = 72 * time.Hour
 	linkDateSlack = 7 * 24 * time.Hour

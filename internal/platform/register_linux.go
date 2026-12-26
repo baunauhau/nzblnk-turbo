@@ -44,6 +44,8 @@ func Register(d Dirs, exe string, args ...string) (string, error) {
 		if err := savePrevious(d, prev); err != nil {
 			return "", err
 		}
+	} else if saved, err := loadPrevious(d); err == nil {
+		prev = saved // set up again: name the handler kept from the first time, not this one
 	}
 	entry := fmt.Sprintf(`[Desktop Entry]
 Type=Application

@@ -40,9 +40,9 @@ func TestRegisterLinux(t *testing.T) {
 	if !strings.Contains(string(b), `Exec="/opt/my dir/nzblnk-turbo" %u`) || !strings.Contains(string(b), "x-scheme-handler/nzblnk;") {
 		t.Fatalf("%s", b)
 	}
-	// registering again keeps the first earlier handler
-	if _, err := Register(d, "/x", "--debug"); err != nil {
-		t.Fatal(err)
+	// registering again keeps the first earlier handler, and names it
+	if msg, err := Register(d, "/x", "--debug"); err != nil || !strings.Contains(msg, "(earlier handler: nzblnk.desktop)") {
+		t.Fatalf("%q %v", msg, err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(data, "applications", desktopName)); !strings.Contains(string(b), `Exec="/x" --debug %u`) {
 		t.Fatalf("%s", b)
