@@ -330,3 +330,84 @@ func TestDoubleClickOffersInstall(t *testing.T) {
 		t.Fatal("offered again")
 	}
 }
+
+// TestMainTwoServers: the first server has only part of the post, a further server
+// ([directsearch.second]) has all of it and reads only around the files found before.
+func TestMainTwoServers(t *testing.T) {
+	base := time.Date(2026, 12, 1, 0, 0, 0, 0, time.Local)
+	group := func(files int) testkit.Group {
+		return testkit.Group{Name: "alt.binaries.test", First: 1, Last: 50_000, Article: func(n int) testkit.Article {
+			a := testkit.DefaultArticle(n)
+			a.Date = base.Add(time.Duration(n) * 5 * time.Second)
+			if n >= 20_000 && n < 20_000+2*files {
+				f := (n-20_000)/2 + 1
+				a.Subject = fmt.Sprintf(`Two Post [%d/3] - "t%d.rar" yEnc (%d/2)`, f, f, (n-20_000)%2+1)
+				a.MessageID = fmt.Sprintf("<t%d@testkit>", n)
+			}
+			return a
+		}}
+	}
+	s1 := testkit.Start(t, testkit.Options{User: "firstuser", Pass: "FirstSecret1", Groups: []testkit.Group{group(2)}, MaxConns: 8})
+	s2 := testkit.Start(t, testkit.Options{User: "seconduser", Pass: "SecondSecret2", Groups: []testkit.Group{group(3)}, MaxConns: 4})
+	h1, p1, _ := strings.Cut(s1.Addr(), ":")
+	h2, p2, _ := strings.Cut(s2.Addr(), ":")
+	env, u := testEnv(t)
+	out := filepath.Join(t.TempDir(), "nzb")
+	os.MkdirAll(env.Dirs.Config, 0o700)
+	os.WriteFile(filepath.Join(env.Dirs.Config, "nzblnk-turbo.conf"), []byte(fmt.Sprintf(`[general]
+success_wait = 0
+error_wait = 0
+[folder]
+path = "%s"
+[sources]
+order = directsearch, directsearch.second
+[directsearch]
+host = %s
+port = %s
+ssl = false
+username = firstuser
+password = FirstSecret1
+connections = 8
+hours = 12
+forward_hours = 12
+[directsearch.second]
+host = %s
+port = %s
+username = seconduser
+password = SecondSecret2
+connections = 4
+`, out, h1, p1, h2, p2)), 0o600)
+	date := fmt.Sprint(base.Add(100_000 * time.Second).Unix())
+	if code := Main(context.Background(), env, []string{"--debug", "nzblnk:?t=Two&h=Two%20Post&g=a.b.test&d=" + date}); code != 0 {
+		t.Fatalf("exit %d\n%s", code, u.text())
+	}
+	text := u.text()
+	for _, want := range []string{"Searching Direct search ...", "Direct search: 2/3 files", "Searching Direct search (second) ...",
+		"Direct search (second): 3/3 files", "from Direct search (second)"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("%q missing:\n%s", want, text)
+		}
+	}
+	if s2.Count("AUTHINFO") == 0 {
+		t.Fatal("second server not used")
+	}
+	files, _ := filepath.Glob(filepath.Join(out, "*.nzb"))
+	if len(files) != 1 {
+		t.Fatalf("%v", files)
+	}
+	if b, _ := os.ReadFile(files[0]); strings.Count(string(b), "<segment ") != 6 {
+		t.Fatalf("%s", b)
+	}
+	logs, _ := filepath.Glob(filepath.Join(env.Dirs.Logs, "*.log"))
+	lb, _ := os.ReadFile(logs[0])
+	for _, secret := range []string{"firstuser", "FirstSecret1", "seconduser", "SecondSecret2"} {
+		if strings.Contains(string(lb), secret) {
+			t.Fatalf("%s in the log", secret)
+		}
+	}
+	for _, want := range []string{"Reading only around the files found before", "source=directsearch.second", "post dated by a source"} {
+		if !strings.Contains(string(lb), want) {
+			t.Fatalf("%q missing in the log:\n%s", want, lb)
+		}
+	}
+}

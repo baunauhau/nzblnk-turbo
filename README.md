@@ -20,6 +20,8 @@ double-click the program (Windows), or drag the app from the disk image to Appli
 and open it (macOS). It replaces an earlier nzblnk handler such as nzb-monkey-go and takes
 over its settings; `--uninstall` brings the earlier handler back. Details, and how to
 send a debug log: [docs/INSTALL.md](docs/INSTALL.md). Which links it reads: [docs/links.md](docs/links.md).
+Questions and configuration examples, also for several servers: [FAQ (Deutsch)](docs/FAQ.md) ·
+[FAQ (English)](docs/FAQ.en.md).
 
 ## How fast?
 
@@ -114,6 +116,11 @@ stated with its case, and otherwise estimates for a typical search.
    complete post, the program offers once to search a window twice as large (yes after 5
    seconds) and then reads only the new edges. *Measured: 361,000 instead of 1.14 M
    articles, 18.8 s instead of 38.8 s.*
+9. **Several servers.** Further servers (`[directsearch.<name>]`, for example a block
+   account) are searched one after the other, in the order you set, only while nothing
+   complete was found. When a source before found part of the post, the next one reads
+   only around the time its files were posted, not the whole window.
+   Examples: [docs/FAQ.en.md](docs/FAQ.en.md).
 
 It also adapts to the provider: if the server refuses connections (because another
 program uses some, or the configured number is above the plan), it uses only as many as

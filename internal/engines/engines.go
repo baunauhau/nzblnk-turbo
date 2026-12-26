@@ -23,6 +23,9 @@ type Query struct {
 	Exact bool
 	// Widen multiplies the time window of engines that search one (0 or 1 = as configured)
 	Widen int
+	// PostFrom, PostTo: an earlier source found part of the post, its files dated in this
+	// span (zero = none): a direct search reads only around it (PostMargin), unless widened
+	PostFrom, PostTo time.Time
 	// Progress, if set, gets short status messages
 	Progress func(string)
 	// Detail, if set, gets details for the debug log
@@ -39,11 +42,18 @@ type Windowed interface {
 // ErrNotFound: the engine has no NZB for the header.
 var ErrNotFound = errors.New("not found")
 
+// PostMargin: how far a direct search reads before and after the files an earlier source
+// found (PostFrom, PostTo). Files missing there were mostly posted in the same hours.
+const PostMargin = 6 * time.Hour
+
 // Window is the time span the direct search covers for a query: hours before and fwd hours
 // after the date (a whole day adds 24 h at the end), center the most likely time. Without a
 // date: the last noDate hours before now.
 func Window(q Query, hours, fwd, noDate int, now time.Time) (from, to, center time.Time) {
 	h := func(n int) time.Duration { return time.Duration(n) * time.Hour }
+	if !q.PostFrom.IsZero() && q.Widen <= 1 {
+		return q.PostFrom.Add(-PostMargin), q.PostTo.Add(PostMargin), q.PostFrom
+	}
 	if q.Date.IsZero() {
 		return now.Add(-h(noDate)), now, now
 	}

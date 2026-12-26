@@ -14,7 +14,14 @@ type ini map[string]map[string]string
 // parseINI reads "[section]" and "key = value" lines; '#' and ';' start comments, values
 // may be quoted ("..." keeps '#' and ';' inside; no escapes).
 func parseINI(r io.Reader) (ini, error) {
+	out, _, err := parseINIOrder(r)
+	return out, err
+}
+
+// parseINIOrder is parseINI that also returns the sections in the order of the file.
+func parseINIOrder(r io.Reader) (ini, []string, error) {
 	out := ini{}
+	var order []string
 	sec := ""
 	sc := bufio.NewScanner(r)
 	for n := 1; sc.Scan(); n++ {
@@ -28,14 +35,18 @@ func parseINI(r io.Reader) (ini, error) {
 		if l[0] == '[' {
 			end := strings.IndexByte(l, ']')
 			if end < 0 {
-				return nil, fmt.Errorf("line %d: unclosed section", n)
+				return nil, nil, fmt.Errorf("line %d: unclosed section", n)
 			}
 			sec = strings.ToLower(strings.TrimSpace(l[1:end]))
+			if out[sec] == nil {
+				out[sec] = map[string]string{}
+				order = append(order, sec)
+			}
 			continue
 		}
 		k, v, ok := strings.Cut(l, "=")
 		if !ok {
-			return nil, fmt.Errorf("line %d: expected key = value", n)
+			return nil, nil, fmt.Errorf("line %d: expected key = value", n)
 		}
 		v = strings.TrimSpace(v)
 		if strings.HasPrefix(v, `"`) {
@@ -43,7 +54,7 @@ func parseINI(r io.Reader) (ini, error) {
 			// backslashes, a quote inside a value stays)
 			end := strings.LastIndexByte(v, '"')
 			if end == 0 {
-				return nil, fmt.Errorf("line %d: unclosed quote", n)
+				return nil, nil, fmt.Errorf("line %d: unclosed quote", n)
 			}
 			v = v[1:end]
 		} else if i := strings.IndexAny(v, "#;"); i >= 0 {
@@ -54,7 +65,7 @@ func parseINI(r io.Reader) (ini, error) {
 		}
 		out[sec][strings.ToLower(strings.TrimSpace(k))] = v
 	}
-	return out, sc.Err()
+	return out, order, sc.Err()
 }
 
 // reader reads typed values and collects the first error.
@@ -81,6 +92,21 @@ func (r *reader) int(sec, key string, dst *int) {
 	if err == nil {
 		*dst = n
 	}
+}
+
+// server reads the keys of a direct search server section.
+func (r *reader) server(sec string, d *DirectSearch) {
+	r.str(sec, "host", &d.Host)
+	r.int(sec, "port", &d.Port)
+	r.bool(sec, "ssl", &d.SSL)
+	r.str(sec, "username", &d.Username)
+	r.str(sec, "password", &d.Password)
+	r.int(sec, "connections", &d.Connections)
+	r.int(sec, "hours", &d.Hours)
+	r.int(sec, "forward_hours", &d.ForwardHours)
+	r.bool(sec, "date_cache", &d.DateCache)
+	r.bool(sec, "header_index", &d.HeaderIndex)
+	r.int(sec, "header_index_max_mb", &d.HeaderIndexMB)
 }
 
 func (r *reader) bool(sec, key string, dst *bool) {

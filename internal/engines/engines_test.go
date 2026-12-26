@@ -159,6 +159,17 @@ func TestWindow(t *testing.T) {
 	if !from.Equal(now.Add(-72*time.Hour)) || !to.Equal(now) || !c.Equal(now) {
 		t.Fatalf("no date: %v %v %v", from, to, c)
 	}
+	// an earlier source found files of the post: only around them, unless widened
+	pf, pt := day.Add(30*time.Hour), day.Add(33*time.Hour)
+	q := Query{Date: day, PostFrom: pf, PostTo: pt}
+	from, to, c = Window(q, 12, 6, 72, now)
+	if !from.Equal(pf.Add(-PostMargin)) || !to.Equal(pt.Add(PostMargin)) || !c.Equal(pf) {
+		t.Fatalf("post: %v %v %v", from, to, c)
+	}
+	q.Widen = 2
+	if from, _, _ = Window(q, 24, 12, 72, now); !from.Equal(day.Add(-24 * time.Hour)) {
+		t.Fatalf("widened: %v", from)
+	}
 }
 
 func TestDirect(t *testing.T) {

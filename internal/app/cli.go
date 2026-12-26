@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -240,29 +241,49 @@ func Main(ctx context.Context, env Env, args []string) int {
 			u.Info("Debug log: %s", path)
 		}
 	}
-	d := cfg.DirectSearch
 	log.Info("start", "version", env.Version, "os", runtime.GOOS, "arch", runtime.GOARCH, "go", runtime.Version(),
-		"config", cfgPath, "target", cfg.General.Target, "sources", cfg.Sources,
-		"check", cfg.Check, "server", net.JoinHostPort(d.Host, strconv.Itoa(d.Port)), "ssl", d.SSL,
-		"connections", d.Connections, "hours", d.Hours, "forward_hours", d.ForwardHours,
-		"date_cache", d.DateCache, "header_index", d.HeaderIndex, "header_index_max_mb", d.HeaderIndexMB)
+		"config", cfgPath, "target", cfg.General.Target, "sources", cfg.Sources, "check", cfg.Check)
+	for _, d := range cfg.Servers() {
+		if !slices.Contains(cfg.Sources, d.Source) {
+			continue
+		}
+		log.Info("server", "source", d.Source, "server", net.JoinHostPort(d.Host, strconv.Itoa(d.Port)), "ssl", d.SSL,
+			"connections", d.Connections, "hours", d.Hours, "forward_hours", d.ForwardHours,
+			"date_cache", d.DateCache, "header_index", d.HeaderIndex, "header_index_max_mb", d.HeaderIndexMB)
+	}
 	log.Info("rerun", "command", Rerun(l))
+	for _, w := range cfg.Warnings {
+		u.Warn("Configuration: %s", w)
+	}
 
 	a := &App{Target: buildTarget(cfg), UI: u, Log: log, Version: env.Version,
 		DateTimeout: 5 * time.Second, WidenTimeout: 5 * time.Second,
 		Limits: Limits{MaxMissingFiles: cfg.Check.MaxMissingFiles, MaxMissingSegmentsPercent: cfg.Check.MaxMissingSegmentsPercent}}
-	var p *pool.Pool
+	type server struct {
+		d config.DirectSearch
+		p *pool.Pool
+	}
+	var servers []server
 	for _, s := range cfg.Sources {
-		switch s {
-		case "nzbindex":
+		switch {
+		case s == "nzbindex":
 			a.Engines = append(a.Engines, engines.NZBIndex())
-		case "binsearch":
+		case s == "binsearch":
 			a.Engines = append(a.Engines, engines.Binsearch())
-		case "directsearch":
-			p = pool.New(pool.Config{MaxConns: d.Connections, AbortGrace: 3 * time.Second, NNTP: nntp.Config{Addr: net.JoinHostPort(d.Host, strconv.Itoa(d.Port)),
+		case config.IsServer(s):
+			d, _ := cfg.Server(s)
+			// a pool of its own: each server has its own connection limit; the servers
+			// are searched one after the other, never at the same time
+			p := pool.New(pool.Config{MaxConns: d.Connections, AbortGrace: 3 * time.Second, NNTP: nntp.Config{Addr: net.JoinHostPort(d.Host, strconv.Itoa(d.Port)),
 				TLS: d.SSL, User: d.Username, Pass: d.Password, Compress: true, DialTimeout: 20 * time.Second}})
 			defer p.Close()
-			de := &engines.Direct{Pool: p, Workers: d.Connections, Hours: d.Hours, Forward: d.ForwardHours, NoDate: 72}
+			servers = append(servers, server{d, p})
+			de := &engines.Direct{Label: strings.TrimPrefix(s, config.ServerPrefix), Pool: p, Workers: d.Connections,
+				Hours: d.Hours, Forward: d.ForwardHours, NoDate: 72}
+			if s == "directsearch" {
+				de.Label = ""
+			}
+			// caches per host: two accounts on one server share them
 			cache := filepath.Join(env.Dirs.Cache)
 			if d.DateCache {
 				dc := index.NewDateCache(filepath.Join(cache, "dates"), d.Host)
@@ -277,16 +298,16 @@ func Main(ctx context.Context, env Env, args []string) int {
 	}
 	t0 := time.Now()
 	res, err := a.Run(ctx, l)
-	if p != nil {
-		s := p.Stats()
+	for _, sv := range servers {
+		s, d := sv.p.Stats(), sv.d
 		if s.Settling > 0 {
-			log.Info("connections refused right after own cut connections (server still counted them)", "refused", s.Settling)
+			log.Info("connections refused right after own cut connections (server still counted them)", "source", d.Source, "refused", s.Settling)
 		}
 		if s.Refused > 0 {
-			log.Info("connections refused", "refused", s.Refused, "allowed", s.Lowest, "configured", cfg.DirectSearch.Connections)
-			u.Warn("The server allowed only %d of the %d configured connections (%d refused). Another program "+
-				"may use some; if not, your plan allows fewer: set connections = %d in %s",
-				s.Lowest, cfg.DirectSearch.Connections, s.Refused, s.Lowest, cfgPath)
+			log.Info("connections refused", "source", d.Source, "refused", s.Refused, "allowed", s.Lowest, "configured", d.Connections)
+			u.Warn("The server of [%s] allowed only %d of the %d configured connections (%d refused). Another program "+
+				"may use some; if not, your plan allows fewer: set connections = %d in [%s] of %s",
+				d.Source, s.Lowest, d.Connections, s.Refused, s.Lowest, d.Source, cfgPath)
 		}
 	}
 	log.Info("end", "took", time.Since(t0).Round(time.Millisecond), "err", err)

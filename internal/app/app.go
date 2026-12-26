@@ -93,6 +93,32 @@ func better(a, b Check) bool {
 	return a.Files > b.Files
 }
 
+// notePost: the files of a partly found post tell the later direct searches where to read
+// (Query.PostFrom, PostTo), and give a link without a date one.
+func (a *App) notePost(q *engines.Query, n *nzbparser.Nzb) {
+	var from, to time.Time
+	for _, f := range n.Files {
+		if f.Date <= 0 {
+			continue
+		}
+		t := time.Unix(int64(f.Date), 0)
+		if from.IsZero() || t.Before(from) {
+			from = t
+		}
+		if t.After(to) {
+			to = t
+		}
+	}
+	if from.IsZero() {
+		return
+	}
+	q.PostFrom, q.PostTo = from, to
+	if q.Date.IsZero() {
+		q.Date, q.Exact = from, true
+	}
+	a.Log.Info("post dated by a source", "from", from, "to", to)
+}
+
 // Run handles one link: the sources in order until a complete NZB, then the best one goes
 // to the target.
 func (a *App) Run(ctx context.Context, l link.Link) (Result, error) {
@@ -131,6 +157,9 @@ func (a *App) Run(ctx context.Context, l link.Link) (Result, error) {
 			return false, false
 		}
 		c := a.Limits.Evaluate(n)
+		if best == nil || better(c, best.Check) {
+			a.notePost(&q, n)
+		}
 		a.UI.Info("%s: %d/%d files, %d/%d segments (%.2f %% missing)", e.Name(), c.Files, c.TotalFiles,
 			c.Segments, c.TotalSegments, c.MissingSegmentsPercent)
 		if best == nil || better(c, best.Check) {

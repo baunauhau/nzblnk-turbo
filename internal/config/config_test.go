@@ -149,3 +149,121 @@ func TestPath(t *testing.T) {
 		t.Fatalf("%q %v", p, err)
 	}
 }
+
+// TestMoreServers: [directsearch.<name>] sections, what they take from [directsearch],
+// the order and the checks.
+func TestMoreServers(t *testing.T) {
+	main := "[directsearch]\nhost = news.example.com\nport = 443\nusername = mainuser\npassword = mainpass\nconnections = 40\nhours = 48\n"
+	p := write(t, main+"[DirectSearch.Block]\nhost = block.example.com\nusername = blockuser\npassword = blockpass\nconnections = 8\n"+
+		"[directsearch.third]\nhost = third.example.com\nssl = false\n"+
+		"[sources]\norder = directsearch.block, nzbindex, directsearch\n")
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(c.Sources, []string{"directsearch.block", "nzbindex", "directsearch"}) {
+		t.Fatalf("order %v", c.Sources)
+	}
+	if len(c.MoreServers) != 2 {
+		t.Fatalf("servers %+v", c.MoreServers)
+	}
+	b, ok := c.Server("directsearch.block")
+	if !ok || b.Host != "block.example.com" || b.Username != "blockuser" || b.Connections != 8 ||
+		b.Port != 443 || b.Hours != 48 || !b.SSL || !b.DateCache { // port, hours, ssl from [directsearch]
+		t.Fatalf("block %+v", b)
+	}
+	third := c.MoreServers[1]
+	if third.Source != "directsearch.third" || third.SSL || third.Username != "" || third.Password != "" || third.Connections != 40 {
+		t.Fatalf("third %+v (login must not come from [directsearch])", third)
+	}
+	if len(c.Warnings) != 1 || !strings.Contains(c.Warnings[0], "[directsearch.third] is not in [sources] order") {
+		t.Fatalf("warnings %v", c.Warnings)
+	}
+	for _, s := range []string{"mainuser", "mainpass", "blockuser", "blockpass"} {
+		if !contains(c.Secrets(), s) {
+			t.Errorf("secret %s not masked", s)
+		}
+	}
+
+	// without an order: the defaults, then the servers in the order of the file
+	c, err = Load(write(t, main+"[directsearch.b]\nhost = b.example.com\n[directsearch.a]\nhost = a.example.com\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"nzbindex", "binsearch", "directsearch", "directsearch.b", "directsearch.a"}; !reflect.DeepEqual(c.Sources, want) || len(c.Warnings) > 0 {
+		t.Fatalf("order %v warnings %v", c.Sources, c.Warnings)
+	}
+
+	// written and read again: the same servers
+	c2, err := Load(write(t, c.Text()))
+	if err != nil || !reflect.DeepEqual(c2.MoreServers, c.MoreServers) || !reflect.DeepEqual(c2.Sources, c.Sources) {
+		t.Fatalf("round trip %v\n%+v\n%+v", err, c2.MoreServers, c.MoreServers)
+	}
+
+	for text, want := range map[string]string{
+		main + "[sources]\norder = directsearch, directsearch.missing\n":                                     "there is no section [directsearch.missing]",
+		main + "[directsearch.x]\nconnections = 8\n":                                                         "[directsearch.x] host and port are needed",
+		main + "[directsearch.x]\nhost = x.example.com\nconnections = 0\n":                                   "[directsearch.x] connections must be 1 to 200",
+		main + "[directsearch.]\nhost = x.example.com\n":                                                     "may only have letters",
+		main + "[directsearch.a.b]\nhost = x.example.com\n":                                                  "may only have letters",
+		main + "[directsearch.x]\nhost = x.example.com\n[sources]\norder = directsearch.x, directsearch.x\n": "listed twice",
+	} {
+		if _, err := Load(write(t, text)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v, want %q", text, err, want)
+		}
+	}
+	// a server that is not used is not checked
+	if _, err := Load(write(t, main+"[directsearch.off]\nconnections = 8\n[sources]\norder = directsearch\n")); err != nil {
+		t.Errorf("unused server checked: %v", err)
+	}
+}
+
+// TestTemplateExample: a new configuration shows how to add a further server, and the
+// example, with the # signs removed, is a working configuration.
+func TestTemplateExample(t *testing.T) {
+	text := Default().Text()
+	if !strings.Contains(text, "#[directsearch.block]") {
+		t.Fatal("no example in the template")
+	}
+	text = strings.ReplaceAll(text, "#[directsearch.block]", "[directsearch.block]")
+	text = strings.ReplaceAll(text, `#host = "news.other-provider.example"`, `host = "news.other-provider.example"`)
+	text = strings.Replace(text, `host = ""`, `host = "news.example.com"`, 1) // [directsearch]
+	c, err := Load(write(t, text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.MoreServers) != 1 || c.MoreServers[0].Host != "news.other-provider.example" {
+		t.Fatalf("%+v", c.MoreServers)
+	}
+}
+
+// TestFAQExamples: every complete example in docs/FAQ.md and docs/FAQ.en.md (one with a
+// [directsearch] section) is a valid configuration, and its servers are all in the order.
+func TestFAQExamples(t *testing.T) {
+	for _, doc := range []string{"../../docs/FAQ.md", "../../docs/FAQ.en.md"} {
+		b, err := os.ReadFile(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parts := strings.Split(string(b), "```ini\n")
+		n := 0
+		for _, p := range parts[1:] {
+			ex, _, _ := strings.Cut(p, "```")
+			if !strings.Contains(ex, "[directsearch]") {
+				continue
+			}
+			n++
+			c, err := Load(write(t, ex))
+			if err != nil {
+				t.Errorf("%s example %d: %v\n%s", doc, n, err, ex)
+				continue
+			}
+			if len(c.Warnings) > 0 {
+				t.Errorf("%s example %d: %v", doc, n, c.Warnings)
+			}
+		}
+		if n != 3 {
+			t.Errorf("%s: %d complete examples, want 3", doc, n)
+		}
+	}
+}

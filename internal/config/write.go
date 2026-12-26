@@ -49,7 +49,8 @@ max_missing_segments_percent = %s
 max_missing_files = %d
 
 [sources]
-# Tried in this order until a complete NZB is found: nzbindex, binsearch, directsearch
+# Tried in this order until a complete NZB is found: nzbindex, binsearch, directsearch,
+# and further servers as directsearch.<name> (see [directsearch.<name>] below)
 order = %s
 
 [directsearch]
@@ -66,7 +67,7 @@ forward_hours = %d
 date_cache = %s
 header_index = %s
 header_index_max_mb = %d
-`, q(c.General.Target), c.General.SuccessWait, c.General.ErrorWait, b(c.General.Debug),
+%s`, q(c.General.Target), c.General.SuccessWait, c.General.ErrorWait, b(c.General.Debug),
 		q(c.Folder.Path), b(c.Folder.CategoryFolder), b(c.Folder.PasswordInName),
 		q(c.SABnzbd.Host), c.SABnzbd.Port, b(c.SABnzbd.SSL), b(c.SABnzbd.SkipCheck), q(c.SABnzbd.APIKey),
 		q(c.SABnzbd.BasicAuthUser), q(c.SABnzbd.BasicAuthPass), q(c.SABnzbd.BasePath), q(c.SABnzbd.Category), b(c.SABnzbd.AddPaused),
@@ -74,7 +75,37 @@ header_index_max_mb = %d
 		q(strings.Join(c.Sources, ", ")),
 		q(c.DirectSearch.Host), c.DirectSearch.Port, b(c.DirectSearch.SSL), q(c.DirectSearch.Username), q(c.DirectSearch.Password),
 		c.DirectSearch.Connections, c.DirectSearch.Hours, c.DirectSearch.ForwardHours,
-		b(c.DirectSearch.DateCache), b(c.DirectSearch.HeaderIndex), c.DirectSearch.HeaderIndexMB)
+		b(c.DirectSearch.DateCache), b(c.DirectSearch.HeaderIndex), c.DirectSearch.HeaderIndexMB,
+		c.moreServersText())
+}
+
+// moreServersText: the further servers, or a commented example when there are none.
+func (c Config) moreServersText() string {
+	if len(c.MoreServers) == 0 {
+		return `
+# A further server (for example a block account): searched only when the sources before
+# it found no complete NZB. Remove the # signs, choose a name after "directsearch." and
+# add it to [sources] order, for example: order = "nzbindex, binsearch, directsearch,
+# directsearch.block". Keys it leaves out come from [directsearch] (not host and login).
+# Any number of servers, each with a name of its own. Examples:
+# https://github.com/baunauhau/nzblnk-turbo/blob/main/docs/FAQ.en.md (Deutsch: FAQ.md)
+#[directsearch.block]
+#host = "news.other-provider.example"
+#username = ""
+#password = ""
+#connections = 10
+`
+	}
+	q := func(s string) string { return `"` + s + `"` }
+	var b strings.Builder
+	for _, d := range c.MoreServers {
+		fmt.Fprintf(&b, "\n# searched only when the sources before it found no complete NZB\n[%s]\n", d.Source)
+		fmt.Fprintf(&b, "host = %s\nport = %d\nssl = %t\nusername = %s\npassword = %s\nconnections = %d\n",
+			q(d.Host), d.Port, d.SSL, q(d.Username), q(d.Password), d.Connections)
+		fmt.Fprintf(&b, "hours = %d\nforward_hours = %d\ndate_cache = %t\nheader_index = %t\nheader_index_max_mb = %d\n",
+			d.Hours, d.ForwardHours, d.DateCache, d.HeaderIndex, d.HeaderIndexMB)
+	}
+	return b.String()
 }
 
 // Write saves c to path (0600: it holds passwords); an existing file is not overwritten.

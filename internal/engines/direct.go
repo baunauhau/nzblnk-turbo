@@ -3,6 +3,7 @@ package engines
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -15,6 +16,8 @@ import (
 
 // Direct searches the Usenet headers on the server itself.
 type Direct struct {
+	// Label tells servers apart in messages: "" for the main one, else its name
+	Label   string
 	Pool    *pool.Pool
 	Workers int
 	// Hours before and Forward hours after the date of the link; NoDate hours back from now
@@ -33,7 +36,12 @@ type Direct struct {
 // ErrNoGroups: the direct search needs the groups of the link.
 var ErrNoGroups = errors.New("the link names no groups")
 
-func (d *Direct) Name() string { return "Direct search" }
+func (d *Direct) Name() string {
+	if d.Label != "" {
+		return "Direct search (" + d.Label + ")"
+	}
+	return "Direct search"
+}
 
 // TimeWindow: the direct search reads a time window around the date of the post.
 func (d *Direct) TimeWindow() bool { return true }
@@ -49,6 +57,10 @@ func (d *Direct) Search(ctx context.Context, q Query) (*nzbparser.Nzb, error) {
 	}
 	w := max(q.Widen, 1)
 	from, to, center := Window(q, d.Hours*w, d.Forward*w, d.NoDate*w, now)
+	if !q.PostFrom.IsZero() && w <= 1 && q.Progress != nil {
+		q.Progress(fmt.Sprintf("Reading only around the files found before (%s to %s)",
+			from.Format("2006-01-02 15:04"), to.Format("2006-01-02 15:04")))
+	}
 	freq := search.FindRequest{Header: q.Header, Groups: q.Groups,
 		From: from, To: to, Center: center, Workers: d.Workers, StopWhenComplete: true, Probing: true,
 		Dates: d.Dates, Index: d.Index, Log: q.Progress, Detail: q.Detail, DateMinSpan: d.DateMinSpan}

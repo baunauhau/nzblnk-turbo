@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,8 +17,12 @@ type Config struct {
 	Folder       Folder
 	SABnzbd      SABnzbd
 	Check        Check
-	Sources      []string // in this order: nzbindex, binsearch, directsearch
+	Sources      []string // in this order: nzbindex, binsearch, directsearch, directsearch.<name>
 	DirectSearch DirectSearch
+	// MoreServers: the sections [directsearch.<name>], in the order of the file
+	MoreServers []DirectSearch
+	// Warnings: things in the file that are allowed but probably not meant
+	Warnings []string
 }
 
 // General settings.
@@ -55,8 +60,11 @@ type Check struct {
 	MaxMissingFiles           int
 }
 
-// DirectSearch is the Usenet server for the direct search.
+// DirectSearch is a Usenet server for the direct search.
 type DirectSearch struct {
+	// Source is its name in [sources] order: directsearch, or directsearch.<name> for a
+	// further server
+	Source        string
 	Host          string
 	Port          int
 	SSL           bool
@@ -70,8 +78,34 @@ type DirectSearch struct {
 	HeaderIndexMB int
 }
 
-// Sources known to this version.
+// Sources known to this version; further servers are directsearch.<name>.
 var Sources = []string{"nzbindex", "binsearch", "directsearch"}
+
+// ServerPrefix starts the section and source name of a further direct search server.
+const ServerPrefix = "directsearch."
+
+// validName: the part after directsearch. (sections are read in lower case)
+var validName = regexp.MustCompile(`^[a-z0-9_-]+$`)
+
+// Servers returns every direct search server, the main one first.
+func (c Config) Servers() []DirectSearch {
+	return append([]DirectSearch{c.DirectSearch}, c.MoreServers...)
+}
+
+// Server returns the server of a source name (directsearch or directsearch.<name>).
+func (c Config) Server(source string) (DirectSearch, bool) {
+	for _, s := range c.Servers() {
+		if s.Source == source {
+			return s, true
+		}
+	}
+	return DirectSearch{}, false
+}
+
+// IsServer: the source is a direct search server.
+func IsServer(source string) bool {
+	return source == "directsearch" || strings.HasPrefix(source, ServerPrefix)
+}
 
 // Default returns the configuration used for keys a file does not set.
 func Default() Config {
@@ -81,7 +115,7 @@ func Default() Config {
 		SABnzbd: SABnzbd{Host: "localhost", Port: 8080},
 		Check:   Check{MaxMissingSegmentsPercent: 1, MaxMissingFiles: 1},
 		Sources: []string{"nzbindex", "binsearch", "directsearch"},
-		DirectSearch: DirectSearch{Port: 563, SSL: true, Connections: 20, Hours: 72, ForwardHours: 72,
+		DirectSearch: DirectSearch{Source: "directsearch", Port: 563, SSL: true, Connections: 20, Hours: 72, ForwardHours: 72,
 			DateCache: true, HeaderIndex: true, HeaderIndexMB: 500},
 	}
 }
@@ -110,7 +144,7 @@ func Load(path string) (Config, error) {
 		return Config{}, err
 	}
 	defer f.Close()
-	in, err := parseINI(f)
+	in, sections, err := parseINIOrder(f)
 	if err != nil {
 		return Config{}, fmt.Errorf("%s: %w", path, err)
 	}
@@ -142,21 +176,30 @@ func Load(path string) (Config, error) {
 		c.Check.MaxMissingSegmentsPercent = p
 	}
 	r.int("check", "max_missing_files", &c.Check.MaxMissingFiles)
+	r.server("directsearch", &c.DirectSearch)
+	// further servers: what a section leaves out comes from [directsearch], except the
+	// host and the login, which belong to the server
+	for _, sec := range sections {
+		if !strings.HasPrefix(sec, ServerPrefix) {
+			continue
+		}
+		s := c.DirectSearch
+		s.Source, s.Host, s.Username, s.Password = sec, "", "", ""
+		r.server(sec, &s)
+		c.MoreServers = append(c.MoreServers, s)
+	}
 	if v, ok := in["sources"]["order"]; ok {
 		c.Sources = splitList(v)
+		for _, s := range c.MoreServers {
+			if !contains(c.Sources, s.Source) {
+				c.Warnings = append(c.Warnings, fmt.Sprintf("[%s] is not in [sources] order: not used", s.Source))
+			}
+		}
+	} else {
+		for _, s := range c.MoreServers { // without an order: after the main server
+			c.Sources = append(c.Sources, s.Source)
+		}
 	}
-	d := &c.DirectSearch
-	r.str("directsearch", "host", &d.Host)
-	r.int("directsearch", "port", &d.Port)
-	r.bool("directsearch", "ssl", &d.SSL)
-	r.str("directsearch", "username", &d.Username)
-	r.str("directsearch", "password", &d.Password)
-	r.int("directsearch", "connections", &d.Connections)
-	r.int("directsearch", "hours", &d.Hours)
-	r.int("directsearch", "forward_hours", &d.ForwardHours)
-	r.bool("directsearch", "date_cache", &d.DateCache)
-	r.bool("directsearch", "header_index", &d.HeaderIndex)
-	r.int("directsearch", "header_index_max_mb", &d.HeaderIndexMB)
 	if r.err != nil {
 		return Config{}, fmt.Errorf("%s: %w", path, r.err)
 	}
@@ -203,30 +246,51 @@ func (c Config) Validate() error {
 	}
 	seen := map[string]bool{}
 	for _, s := range c.Sources {
-		if !contains(Sources, s) {
-			bad("[sources] unknown source %q (known: %s)", s, strings.Join(Sources, ", "))
+		_, isServer := c.Server(s)
+		switch {
+		case contains(Sources, s) || isServer:
+		case strings.HasPrefix(s, ServerPrefix):
+			bad("[sources] %s: there is no section [%s]", s, s)
+		default:
+			bad("[sources] unknown source %q (known: %s)", s, strings.Join(c.known(), ", "))
 		}
 		if seen[s] {
 			bad("[sources] %s listed twice", s)
 		}
 		seen[s] = true
 	}
-	if seen["directsearch"] {
-		d := c.DirectSearch
+	for _, d := range c.MoreServers {
+		if !validName.MatchString(strings.TrimPrefix(d.Source, ServerPrefix)) {
+			bad("[%s]: the name after %s may only have letters, digits, - and _", d.Source, ServerPrefix)
+		}
+	}
+	for _, d := range c.Servers() {
+		if !seen[d.Source] {
+			continue
+		}
 		if d.Host == "" || d.Port <= 0 || d.Port > 65535 {
-			bad("[directsearch] host and port are needed")
+			bad("[%s] host and port are needed", d.Source)
 		}
 		if d.Connections < 1 || d.Connections > 200 {
-			bad("[directsearch] connections must be 1 to 200")
+			bad("[%s] connections must be 1 to 200", d.Source)
 		}
 		if d.Hours < 1 || d.ForwardHours < 0 {
-			bad("[directsearch] hours must be at least 1, forward_hours at least 0")
+			bad("[%s] hours must be at least 1, forward_hours at least 0", d.Source)
 		}
 	}
 	if c.Check.MaxMissingSegmentsPercent < 0 || c.Check.MaxMissingFiles < 0 {
 		bad("[check] limits must not be negative")
 	}
 	return errors.Join(errs...)
+}
+
+// known: the source names this configuration allows.
+func (c Config) known() []string {
+	out := append([]string{}, Sources...)
+	for _, s := range c.MoreServers {
+		out = append(out, s.Source)
+	}
+	return out
 }
 
 func contains(list []string, s string) bool {
@@ -240,9 +304,12 @@ func contains(list []string, s string) bool {
 
 // Secrets returns the values a log must never contain.
 func (c Config) Secrets() []string {
+	all := []string{c.SABnzbd.APIKey, c.SABnzbd.BasicAuthUser, c.SABnzbd.BasicAuthPass}
+	for _, d := range c.Servers() {
+		all = append(all, d.Username, d.Password)
+	}
 	var out []string
-	for _, s := range []string{c.DirectSearch.Username, c.DirectSearch.Password,
-		c.SABnzbd.APIKey, c.SABnzbd.BasicAuthUser, c.SABnzbd.BasicAuthPass} {
+	for _, s := range all {
 		if len(s) >= 3 { // shorter values would mask ordinary text
 			out = append(out, s)
 		}

@@ -280,3 +280,38 @@ func TestRerun(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// TestRunPostDates: a source that found part of the post tells the later ones when it was
+// posted; a link without a date then needs no date prompt.
+func TestRunPostDates(t *testing.T) {
+	part := post(10, 6, 2, 2) // files dated 1700000000
+	web := &fakeEngine{name: "web", n: part}
+	d1 := &fakeEngine{name: "D1", n: post(10, 8, 2, 2), windowed: true}
+	d2 := &fakeEngine{name: "D2", n: post(10, 10, 2, 2), windowed: true}
+	a, _, u := newApp(web, d1, d2)
+	a.DateTimeout = time.Second
+	res, err := a.Run(context.Background(), link.Link{Header: "Post", Groups: []string{"a.b.t"}})
+	if err != nil || res.Engine != "D2" {
+		t.Fatalf("%v %+v %v", err, res, u.lines)
+	}
+	at := time.Unix(1700000000, 0)
+	if u.asked != 0 || !d1.q.PostFrom.Equal(at) || !d1.q.PostTo.Equal(at) || !d1.q.Date.Equal(at) || !d1.q.Exact {
+		t.Fatalf("asked %d, query %+v", u.asked, d1.q)
+	}
+	if !d2.q.PostFrom.Equal(at) {
+		t.Fatalf("second server query %+v", d2.q)
+	}
+	// a link with a date keeps it; only the post span is added
+	day := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	d1.calls = 0
+	a.Run(context.Background(), link.Link{Header: "Post", Groups: []string{"a.b.t"}, Date: day})
+	if !d1.q.Date.Equal(day) || d1.q.Exact || !d1.q.PostFrom.Equal(at) {
+		t.Fatalf("dated link: %+v", d1.q)
+	}
+	// nothing found before: no span
+	web.n, web.err = nil, engines.ErrNotFound
+	a.Run(context.Background(), link.Link{Header: "Post", Groups: []string{"a.b.t"}, Date: day})
+	if !d1.q.PostFrom.IsZero() {
+		t.Fatalf("span without a find: %+v", d1.q)
+	}
+}
