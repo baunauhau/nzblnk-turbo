@@ -85,7 +85,7 @@ func TestCrawl(t *testing.T) {
 	// the rest of the month: the other days only
 	cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016-08"})
 	jobs := waitJobs(t, cr)
-	if j := jobs[1]; j.State != StateDone || j.Read < 95_000 || j.Read > 97_000 || j.Note == "" {
+	if j := jobs[1]; j.State != StateDone || j.Read < 95_000 || j.Read > 120_000 || j.Note == "" {
 		t.Fatalf("month: %+v", j)
 	}
 	if d := DaysRead(st, "alt.binaries.test", "2016-08"); d != AllDays("2016-08") {
@@ -162,13 +162,30 @@ func TestCrawlSlowParts(t *testing.T) {
 		asked[first]++
 		return asked[first]
 	}
-	const hang, slow = 40_001, 60_001 // parts of 20,000 (the month starts at article 1)
+	// the parts (a day each here) holding these articles hang or are slow the first time
+	hang, slow := -1, -1
 	cr, st := crawlServer(t, testkit.Faults{
 		Stall: func(cmd string, first, last int) (int, bool) {
-			return 10, cmd == "XOVER" && first == hang && count(first) == 1
+			if cmd != "XOVER" || first > 45_000 || last < 45_000 {
+				return 0, false
+			}
+			mu.Lock()
+			if hang < 0 {
+				hang = first
+			}
+			mu.Unlock()
+			return 10, count(first) == 1
 		},
 		DelayFor: func(group, cmd string, first, last int) time.Duration {
-			if cmd == "XOVER" && first == slow && count(first) == 1 {
+			if cmd != "XOVER" || first > 65_000 || last < 65_000 {
+				return 0
+			}
+			mu.Lock()
+			if slow < 0 {
+				slow = first
+			}
+			mu.Unlock()
+			if count(first) == 1 {
 				return 8 * time.Second
 			}
 			return 0
@@ -180,7 +197,7 @@ func TestCrawlSlowParts(t *testing.T) {
 	go cr.Run(ctx)
 	cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016-08"})
 	j := waitJobs(t, cr)[0]
-	if j.State != StateDone || j.Read < 100_000 || j.Read > 100_100 {
+	if j.State != StateDone || j.Read < 100_000 || j.Read > 125_000 {
 		t.Fatalf("%+v", j)
 	}
 	mu.Lock()
@@ -211,5 +228,46 @@ func TestOnDays(t *testing.T) {
 		if onDays(c.t, start, days) != c.ok {
 			t.Errorf("%s: %v", c.t, !c.ok)
 		}
+	}
+}
+
+// A paused read keeps the days it has done; resumed, it reads the rest. The day shards
+// end up as one.
+func TestCrawlPauseResume(t *testing.T) {
+	cr, st := crawlServer(t, testkit.Faults{DelayFor: func(group, cmd string, first, last int) time.Duration {
+		if cmd == "XOVER" && last-first > 1_000 {
+			return 150 * time.Millisecond
+		}
+		return 0
+	}})
+	cr.SetConnections(1)
+	cr.Hedge = Hedge{After: time.Minute}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go cr.Run(ctx)
+	jobs, _ := cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016-08"})
+	id := jobs[0].ID
+	deadline := time.Now().Add(20 * time.Second)
+	for DayCount(DaysRead(st, "alt.binaries.test", "2016-08")) < 3 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	cr.Pause(id)
+	for cr.Jobs()[0].State != StatePaused && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	got := DaysRead(st, "alt.binaries.test", "2016-08")
+	if j := cr.Jobs()[0]; j.State != StatePaused || DayCount(got) < 3 || got == AllDays("2016-08") {
+		t.Fatalf("%+v days %b", j, got)
+	}
+	cr.Resume(id)
+	j := waitJobs(t, cr)[0]
+	if j.State != StateDone || DaysRead(st, "alt.binaries.test", "2016-08") != AllDays("2016-08") {
+		t.Fatalf("%+v", j)
+	}
+	if sfs, _ := st.shards("alt.binaries.test"); len(sfs) != 1 {
+		t.Fatalf("%d shards", len(sfs))
+	}
+	if hits, _ := st.Lookup("Garden.Photos.2016"); len(hits) != 1 {
+		t.Fatalf("%+v", hits)
 	}
 }

@@ -270,6 +270,21 @@ func Handler(st *Store, cacheDir string, cr *Crawler) http.Handler {
 		cr.Cancel(id)
 		writeJSON(w, cr.Jobs())
 	})
+	for _, act := range []string{"pause", "resume"} {
+		mux.HandleFunc("POST /api/jobs/{id}/"+act, func(w http.ResponseWriter, r *http.Request) {
+			id, err := strconv.Atoi(r.PathValue("id"))
+			if err != nil || cr == nil {
+				http.Error(w, "no such job", http.StatusNotFound)
+				return
+			}
+			if act == "pause" {
+				cr.Pause(id)
+			} else {
+				cr.Resume(id)
+			}
+			writeJSON(w, cr.Jobs())
+		})
+	}
 	mux.HandleFunc("POST /api/connections", func(w http.ResponseWriter, r *http.Request) {
 		var v struct{ N int }
 		if cr == nil || json.NewDecoder(io.LimitReader(r.Body, 256)).Decode(&v) != nil {

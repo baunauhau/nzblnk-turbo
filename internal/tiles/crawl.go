@@ -27,6 +27,7 @@ const (
 // Job states.
 const (
 	StateQueued    = "queued"
+	StatePaused    = "paused"
 	StateRunning   = "running"
 	StateDone      = "done"
 	StateCancelled = "cancelled"
@@ -56,6 +57,7 @@ type Job struct {
 	Error   string    `json:"error,omitempty"`
 	Started time.Time `json:"started,omitzero"`
 	Ended   time.Time `json:"ended,omitzero"`
+	pausing bool
 }
 
 // Crawler runs jobs one after another against one news server.
@@ -193,6 +195,41 @@ func (c *Crawler) Jobs() []Job {
 	return out
 }
 
+// Pause stops a running job (the days it has read are kept) or holds a queued one.
+func (c *Crawler) Pause(id int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, j := range c.jobs {
+		if j.ID != id {
+			continue
+		}
+		switch j.State {
+		case StateQueued:
+			j.State = StatePaused
+		case StateRunning:
+			j.pausing = true
+			if c.cancel != nil {
+				c.cancel()
+			}
+		}
+	}
+}
+
+// Resume queues a paused job again: it reads the days not read yet.
+func (c *Crawler) Resume(id int) {
+	c.mu.Lock()
+	for _, j := range c.jobs {
+		if j.ID == id && j.State == StatePaused {
+			j.State, j.Note = StateQueued, ""
+		}
+	}
+	c.mu.Unlock()
+	select {
+	case c.wake <- struct{}{}:
+	default:
+	}
+}
+
 // Cancel stops a running job or drops a queued one; id 0 cancels all.
 func (c *Crawler) Cancel(id int) {
 	c.mu.Lock()
@@ -202,9 +239,10 @@ func (c *Crawler) Cancel(id int) {
 			continue
 		}
 		switch j.State {
-		case StateQueued:
+		case StateQueued, StatePaused:
 			j.State, j.Ended = StateCancelled, c.now()
 		case StateRunning:
+			j.pausing = false
 			if c.cancel != nil {
 				c.cancel()
 			}
@@ -241,6 +279,9 @@ func (c *Crawler) Run(ctx context.Context) {
 		c.cancel = nil
 		j.Ended, j.Note = c.now(), note
 		switch {
+		case j.pausing && errors.Is(err, context.Canceled):
+			j.State, j.pausing, j.Ended = StatePaused, false, time.Time{}
+			j.Note = "paused: the days done are in the index"
 		case err == nil:
 			j.State = StateDone
 		case errors.Is(err, context.Canceled):
@@ -370,39 +411,79 @@ func (c *Crawler) crawl(ctx context.Context, pl *pool.Pool, dc search.DateCache,
 		}
 		return info.Last
 	}
-	var ranges []nntp.Range // in pieces of 20,000 for the workers
-	var mask uint64
-	for i := 0; i < len(want); {
-		k := i
-		for k+1 < len(want) && want[k+1] == want[k]+1 {
-			k++
+	// each day is read in pieces of 20,000 and written to the index as soon as all its
+	// pieces are in, so a pause or a cancel keeps the days done (a day read on its own
+	// reads a few hundred articles around its edges twice)
+	var ranges []nntp.Range
+	var owner []int
+	pending := map[int]int{}
+	var empty uint64
+	for _, d := range want {
+		a0, a1 := from(day(d)), upto(day(d+1))
+		if a1 < a0 {
+			empty |= 1 << (d - 1)
+			continue
 		}
-		a0, a1 := from(day(want[i])), upto(day(want[k]+1))
 		for a := a0; a <= a1; a += 20_000 {
 			ranges = append(ranges, nntp.Range{First: a, Last: min(a+19_999, a1)})
+			owner = append(owner, d)
+			pending[d]++
 		}
-		for _, d := range want[i : k+1] {
-			mask |= 1 << (d - 1)
-		}
-		i = k + 1
 	}
 	var total int64
 	for _, r := range ranges {
 		total += int64(r.Last - r.First + 1)
 	}
 	p.total.Store(total)
-	names := newNames(p)
-	if err := readChunks(ctx, pl, j.Group, ranges, conns, names, p, c.hedge()); err != nil {
+	put := func(days uint64, articles int64, recs []Record) error {
+		_, err := c.Store.Put(Shard{Header: Header{Group: j.Group, Month: j.Month, HashBits: MaxHashBits, Days: days,
+			Articles: articles, Source: CrawlSource}, Records: recs})
+		return err
+	}
+	if empty != 0 {
+		if err := put(empty, 0, nil); err != nil {
+			return "", err
+		}
+	}
+	var mu sync.Mutex
+	perDay := map[int]*names{}
+	articles := map[int]int64{}
+	var done uint64
+	var kept int64
+	var putErr error
+	commit := func(d int, lines []seenLine, n int64) {
+		mu.Lock()
+		defer mu.Unlock()
+		x := perDay[d]
+		if x == nil {
+			x = newNames(p)
+			perDay[d] = x
+		}
+		for _, l := range lines {
+			x.add(l.hashes, l.date)
+		}
+		articles[d] += n
+		if pending[d]--; pending[d] > 0 {
+			return
+		}
+		recs := x.records(start, 1<<(d-1))
+		if err := put(1<<(d-1), articles[d], recs); err != nil && putErr == nil {
+			putErr = err
+		}
+		delete(perDay, d)
+		done |= 1 << (d - 1)
+		kept += int64(len(recs))
+		p.names.Store(kept)
+	}
+	err = readChunks(ctx, pl, j.Group, ranges, owner, conns, p, c.hedge(), commit)
+	c.Store.Compact(j.Group, j.Month) // the day shards of the month as one
+	if err != nil {
 		return "", err
 	}
-	recs := names.records(start, mask)
-	if _, err := c.Store.Put(Shard{Header: Header{Group: j.Group, Month: j.Month, HashBits: MaxHashBits, Days: mask,
-		Articles: p.read.Load(), Source: CrawlSource}, Records: recs}); err != nil {
-		return "", err
+	if putErr != nil {
+		return "", putErr
 	}
-	p.names.Store(int64(len(recs)))
-	what := dayList(mask)
-	return fmt.Sprintf("%s: %d names from %s articles", what, len(recs), short(int(p.read.Load()))), nil
+	return fmt.Sprintf("%s: %d names from %s articles", dayList(done|empty), kept, short(int(p.read.Load()))), nil
 }
 
 // names collects the names of a read: only names seen at least twice are kept (single
@@ -442,7 +523,6 @@ func (x *names) add(hs []uint64, date time.Time) {
 		if s.n >= 2 {
 			x.kept[h] = s.first
 			delete(x.seen, h)
-			x.p.names.Store(int64(len(x.kept)))
 			continue
 		}
 		x.seen[h] = s

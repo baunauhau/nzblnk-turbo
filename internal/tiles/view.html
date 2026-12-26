@@ -135,8 +135,8 @@ function bar(f, w = 24) { const n = Math.round(Math.max(0, Math.min(1, f)) * w);
 function renderJobs() {
   const el = $('jobs');
   if (!J.length) { el.innerHTML = '<span class="dim">Pipeline: nothing queued. Jobs run one after another; Ctrl+C in the terminal ends the program.</span>'; return; }
-  const active = J.filter(j => j.state === 'queued' || j.state === 'running').length;
-  let s = `<b>Pipeline</b>  ${active} waiting or running  ${active ? '<button data-cancel="0">cancel all</button>' : ''}\n`;
+  const active = J.filter(j => j.state === 'queued' || j.state === 'running').length, paused = J.filter(j => j.state === 'paused').length;
+  let s = `<b>Pipeline</b>  ${active} waiting or running${paused ? `, ${paused} paused` : ''}  ${active + paused ? '<button data-cancel="0">cancel all</button>' : ''}  <span class="dim">each day is written to the index when it is done: a pause or cancel keeps the days done</span>\n`;
   for (const j of J.slice(-30).reverse()) {
     const what = j.kind === 'map' ? `map months  ${j.group}` : `read ${j.day ? `${j.month}-${String(j.day).padStart(2, '0')}` : j.month}  ${j.group}`;
     let line = esc(what.padEnd(48));
@@ -144,9 +144,11 @@ function renderJobs() {
       const secs = (Date.now() - Date.parse(j.started)) / 1000, rate = j.read / Math.max(1, secs);
       if (j.kind === 'map') line += `${bar(j.read / Math.max(1, j.total))} ${j.read}/${j.total} months placed`;
       else line += j.total ? `${bar(j.read / j.total)} ${(100 * j.read / j.total).toFixed(0).padStart(3)} %  ${num(j.read)}/${num(j.total)}  ${num(rate)}/s  ${j.names} names  ~${dur((j.total - j.read) / Math.max(1, rate))} left` : 'looking up where the month starts …';
-      line += `  <button data-cancel="${j.id}">cancel</button>`;
+      line += `  <button data-act="pause" data-id="${j.id}">pause</button> <button data-cancel="${j.id}">cancel</button>`;
     } else if (j.state === 'queued') {
-      line += `<span class="dim">queued</span>  <button data-cancel="${j.id}">cancel</button>`;
+      line += `<span class="dim">queued</span>  <button data-act="pause" data-id="${j.id}">pause</button> <button data-cancel="${j.id}">cancel</button>`;
+    } else if (j.state === 'paused') {
+      line += `<span class="part">paused</span>  <button data-act="resume" data-id="${j.id}">resume</button> <button data-cancel="${j.id}">cancel</button>  <span class="dim">${esc(j.note || '')}</span>`;
     } else {
       const c = j.state === 'done' ? 'full' : j.state === 'failed' ? 'bad' : 'dim';
       line += `<span class="${c}">${j.state}</span>  ${esc(j.note || j.error || '')}`;
@@ -154,6 +156,7 @@ function renderJobs() {
     s += line + '\n';
   }
   el.innerHTML = s;
+  el.querySelectorAll('button[data-act]').forEach(b => b.onclick = async () => { await post(`api/jobs/${b.dataset.id}/${b.dataset.act}`, {}); pollJobs(); });
   el.querySelectorAll('button[data-cancel]').forEach(b => b.onclick = async () => { await post(`api/jobs/${b.dataset.cancel}/cancel`, {}); pollJobs(); });
 }
 let timer = null;

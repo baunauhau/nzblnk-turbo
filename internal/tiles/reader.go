@@ -46,6 +46,7 @@ func (c *Crawler) hedge() Hedge {
 
 type part struct {
 	r        nntp.Range
+	owner    int
 	done     atomic.Int64 // most lines a copy has read (for the progress)
 	copies   int
 	tries    int
@@ -59,14 +60,15 @@ type seenLine struct {
 	date   time.Time
 }
 
-// readChunks reads the overview of the ranges with workers connections and gives the
-// names to names; a part's names count only when a copy has read it completely.
-func readChunks(ctx context.Context, pl *pool.Pool, group string, ranges []nntp.Range, workers int, names *names, p *progress, h Hedge) error {
+// readChunks reads the overview of the ranges with workers connections; commit gets a
+// part's lines (with its owner) once a copy has read it completely.
+func readChunks(ctx context.Context, pl *pool.Pool, group string, ranges []nntp.Range, owner []int, workers int, p *progress, h Hedge,
+	commit func(owner int, lines []seenLine, n int64)) error {
 	var mu sync.Mutex
 	cond := sync.NewCond(&mu)
 	todo := make([]*part, len(ranges))
 	for i, r := range ranges {
-		todo[i] = &part{r: r}
+		todo[i] = &part{r: r, owner: owner[i]}
 	}
 	running := map[*part]bool{}
 	left := len(todo)
@@ -210,9 +212,7 @@ func readChunks(ctx context.Context, pl *pool.Pool, group string, ranges []nntp.
 		cond.Broadcast()
 		mu.Unlock()
 		if won {
-			for _, l := range lines {
-				names.add(l.hashes, l.date)
-			}
+			commit(pt.owner, lines, n)
 		}
 	}
 	var wg sync.WaitGroup

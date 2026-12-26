@@ -132,6 +132,47 @@ func (s *Store) shards(group string) ([]shardFile, error) {
 	return out, nil
 }
 
+// Compact puts the crawl shards of a tile together into one (a read writes one per day).
+func (s *Store) Compact(group, month string) error {
+	sfs, err := s.shards(group)
+	if err != nil {
+		return err
+	}
+	var parts []shardFile
+	for _, sf := range sfs {
+		if sf.header.Month == month && sf.header.Source == CrawlSource && sf.header.HashBits == MaxHashBits {
+			parts = append(parts, sf)
+		}
+	}
+	if len(parts) < 2 {
+		return nil
+	}
+	all := Shard{Header: Header{Group: group, Month: month, HashBits: MaxHashBits, Source: CrawlSource}}
+	for _, sf := range parts {
+		data, err := os.ReadFile(sf.path)
+		if err != nil {
+			return err
+		}
+		sh, err := Decode(data)
+		if err != nil {
+			return err
+		}
+		all.Days |= sh.Days
+		all.Articles += sh.Articles
+		all.Records = append(all.Records, sh.Records...)
+	}
+	id, err := s.Put(all)
+	if err != nil {
+		return err
+	}
+	for _, sf := range parts {
+		if filepath.Base(sf.path) != id[:24]+ext {
+			os.Remove(sf.path)
+		}
+	}
+	return nil
+}
+
 // RemoveOld deletes shards of an earlier format (they cannot be read any more).
 func (s *Store) RemoveOld() (int, error) {
 	paths, err := filepath.Glob(filepath.Join(s.dir, "*", "*", "*"+ext))
