@@ -285,7 +285,14 @@ func TestFAQExamples(t *testing.T) {
 		n := 0
 		for _, p := range parts[1:] {
 			ex, _, _ := strings.Cut(p, "```")
-			if !strings.Contains(ex, "[directsearch]") {
+			if !strings.Contains(ex, "[directsearch]") { // a part: on top of a server
+				base := "[directsearch]\nhost = news.example.com\n[directsearch.block]\nhost = block.example.com\n"
+				if strings.Contains(ex, "order =") && !strings.Contains(ex, "directsearch.block") {
+					base = "[directsearch]\nhost = news.example.com\n"
+				}
+				if _, err := Load(write(t, base+ex)); err != nil {
+					t.Errorf("%s part: %v\n%s", doc, err, ex)
+				}
 				continue
 			}
 			n++
@@ -298,8 +305,8 @@ func TestFAQExamples(t *testing.T) {
 				t.Errorf("%s example %d: %v", doc, n, c.Warnings)
 			}
 		}
-		if n != 4 {
-			t.Errorf("%s: %d complete examples, want 4", doc, n)
+		if n != 7 {
+			t.Errorf("%s: %d complete examples, want 7", doc, n)
 		}
 	}
 }

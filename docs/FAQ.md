@@ -7,6 +7,7 @@
 - [Wie läuft eine Suche ab?](#wie-läuft-eine-suche-ab)
 - [Meldungen und was sie bedeuten](#meldungen-und-was-sie-bedeuten)
 - [Konfiguration: Beispiele](#konfiguration-beispiele)
+- [Alle Einstellungen](#alle-einstellungen)
 - [Mehrere Server](#mehrere-server)
 - [Debug-Log und Datenschutz](#debug-log-und-datenschutz)
 
@@ -234,6 +235,29 @@ die Ausgabe nicht in ein Terminal geht, und unter Windows außerhalb von Windows
 
 ## Konfiguration: Beispiele
 
+**Welches Beispiel passt?** Die Beispiele zeigen nur die Zeilen, auf die es ankommt; alles
+andere bleibt, wie es in deiner Konfiguration steht. Eine Sektion wie `[sabnzbd]` gibt es
+nur einmal: Zeilen aus einem Beispiel kommen in die vorhandene Sektion.
+
+| Ich möchte … | Beispiel |
+|---|---|
+| einfach anfangen, ein Usenet-Server | [Ein Server](#ein-server-standard) |
+| die NZB an SABnzbd auf diesem Rechner schicken | [SABnzbd auf demselben Rechner](#sabnzbd-auf-demselben-rechner) |
+| SABnzbd auf dem NAS, mit HTTPS oder hinter einem Reverse-Proxy | [SABnzbd auf dem NAS](#sabnzbd-auf-dem-nas-oder-hinter-einem-reverse-proxy) |
+| die NZB an NZBGet schicken | [NZBGet als Ziel](#nzbget-als-ziel) |
+| die NZB in einen Ordner legen, den SABnzbd/NZBGet überwacht | [Überwachungsordner](#ordner-als-überwachungsordner) |
+| Kategorien automatisch nach dem Titel | [Kategorien](#kategorien) |
+| die Kategorie bei jedem Link selbst wählen | [Kategorie von Hand](#kategorie-bei-jedem-link-von-hand-wählen) |
+| einen Block-Account oder zweiten Anbieter dazunehmen | [Ein zweiter Server](#ein-zweiter-server-als-ausweichserver-z-b-ein-block-account), [Drei Server](#drei-server) |
+| Easynews nutzen | [Easynews als Quelle](#easynews-als-quelle) |
+| wenige Verbindungen oder eine langsame Leitung | [Kleiner Tarif](#kleiner-tarif-oder-langsame-leitung) |
+| oft alte Posts oder Links ohne Datum | [Alte Posts](#alte-posts-und-links-ohne-datum) |
+| strenger oder großzügiger prüfen, was „vollständig“ ist | [Prüfung](#strengere-oder-großzügigere-prüfung) |
+| Plattenplatz der Caches begrenzen | [Caches](#caches-begrenzen-oder-abschalten) |
+| das Fenster länger offen, immer ein Debug-Log | [Fenster und Log](#fenster-länger-offen-immer-ein-debug-log) |
+
+Alle Einstellungen mit Standardwerten: [Alle Einstellungen](#alle-einstellungen).
+
 ### Ein Server (Standard)
 
 ```ini
@@ -391,6 +415,272 @@ während die erste noch wartet: NZBGet behält nur die erste.
 [sources]
 order = "directsearch, directsearch.block"
 ```
+
+### SABnzbd auf demselben Rechner
+
+```ini
+[general]
+target = sabnzbd
+
+[sabnzbd]
+host = "localhost"
+port = 8080
+api_key = "0123456789abcdef0123456789abcdef"
+category = ""
+add_paused = false
+```
+
+Den API-Key findest du in SABnzbd unter Config, General, Security („API Key“). `category`
+leer lassen heißt: SABnzbd nimmt seine Standard-Kategorie, sofern `[categories]` nichts
+anderes wählt. Mit `add_paused = true` landet die NZB pausiert in der Warteschlange. Das
+Entpack-Passwort des Links geht automatisch mit.
+
+### SABnzbd auf dem NAS oder hinter einem Reverse-Proxy
+
+```ini
+[general]
+target = sabnzbd
+
+[sabnzbd]
+host = "nas.fritz.box"
+port = 9090
+ssl = true
+# eigenes (selbst signiertes) Zertifikat des NAS
+skip_check = true
+api_key = "0123456789abcdef0123456789abcdef"
+# erreichbar unter https://nas.fritz.box:9090/sabnzbd/
+basepath = "sabnzbd"
+# nur wenn der Proxy zusätzlich nach Benutzer und Passwort fragt
+basicauth_username = "proxyuser"
+basicauth_password = "proxypass"
+```
+
+`ssl = true`, wenn die Adresse mit `https://` beginnt. `skip_check = true` nur bei einem
+selbst signierten Zertifikat im eigenen Netz. `basepath` ist der Teil der Adresse nach dem
+Port, ohne Schrägstriche. Die Meldung „connection refused“ heißt meist: falscher Port, oder
+SABnzbd lässt nur Zugriffe vom selben Rechner zu (in SABnzbd: Config, General, „External
+internet access“).
+
+### Ordner als Überwachungsordner
+
+```ini
+[general]
+target = folder
+
+[folder]
+# Linux/macOS: "/home/name/Downloads/nzb"   Windows: "D:\Usenet\watch"
+path = "/home/name/Downloads/nzb"
+category_folder = true
+password_in_name = true
+```
+
+Die NZB heißt wie der Titel des Links. SABnzbd und NZBGet können einen Ordner überwachen
+und jede neue NZB selbst holen (SABnzbd: Config, Folders, „Watched Folder“; NZBGet:
+Settings, Paths, `NzbDir`). Mit `password_in_name = true` hängt das Programm das
+Entpack-Passwort als `{{Passwort}}` an den Dateinamen, so lesen es beide Programme. Mit
+`category_folder = true` kommt die NZB in einen Unterordner der Kategorie
+(`…/nzb/TV/Titel.nzb`); SABnzbd ordnet Unterordner des überwachten Ordners der
+gleichnamigen Kategorie zu. Unter Windows den Pfad in Anführungszeichen, Backslashes
+einfach so schreiben.
+
+### Kategorie bei jedem Link von Hand wählen
+
+```ini
+[general]
+choose_category = true
+choose_category_seconds = 20
+
+[categories]
+TV = "s\d{1,2}e\d{1,3}|\bs\d{2}\b|season|staffel"
+Movies = "\b(19|20)\d{2}\b.*\b(480p|720p|1080p|2160p|uhd|bluray|web-?dl|webrip|dvdrip|remux)\b"
+```
+
+Das Fenster zeigt dann vor der Suche die Kategorien deines SABnzbd bzw. NZBGet, die
+passende aus `[categories]` ist vorgewählt:
+
+```
+   Category?
+      1  movies  <-
+      2  tv
+      3  audio
+      0  none (SABnzbd takes software)
+   Number [Enter or 20 s = movies]:
+```
+
+Nummer oder Namen tippen, `0` für keine; Enter oder 20 Sekunden ohne Eingabe nimmt die
+vorgewählte. `[categories]` ist dafür nicht nötig, ohne ist einfach nichts vorgewählt.
+
+### Kleiner Tarif oder langsame Leitung
+
+```ini
+[directsearch]
+host = "news.example.com"
+username = "meinname"
+password = "geheim"
+connections = 8
+hours = 48
+forward_hours = 48
+```
+
+Weniger Verbindungen machen die Direktsuche langsamer, aber nicht unzuverlässiger. Ein
+kleineres Zeitfenster spart Zeit nur, wenn der Post *nicht* gefunden wird; liegt das Datum
+im Link richtig, ist der Post auch in einem großen Fenster schnell da. Lädt nebenher
+SABnzbd, lass ihm ein paar Verbindungen übrig: Meldet der Server „zu viele Verbindungen“,
+wartet das Programm und sucht mit den verfügbaren weiter.
+
+### Alte Posts und Links ohne Datum
+
+```ini
+[directsearch]
+host = "news.example.com"
+username = "meinname"
+password = "geheim"
+hours = 96
+forward_hours = 96
+date_cache = true
+header_index = true
+```
+
+Alte Posts findet die Direktsuche genauso schnell, wenn der Link ein Datum hat; Datums-Cache
+und Header-Index machen die zweite Suche in derselben Gruppe noch schneller. Fehlt das
+Datum, fragt das Programm 5 Sekunden lang danach (`24.12.2019`, `2019-12-24`, `3d`); ohne
+Eingabe sucht es die letzten 72 Stunden. Ein ungefähres Datum lohnt sich fast immer: ohne
+Datum ein Jahre altes Archiv zu durchsuchen dauert sehr lange. Findet NZBIndex, Binsearch
+oder Easynews einen Teil des Posts, kennt das Programm danach dessen Datum und liest nur
+noch dort.
+
+### Strengere oder großzügigere Prüfung
+
+```ini
+[check]
+max_missing_segments_percent = 0
+max_missing_files = 0
+```
+
+Standard ist 1 % fehlende Segmente oder 1 fehlende Datei: Das reicht, wenn genug
+par2-Dateien dabei sind. Mit `0` und `0` gilt nur eine NZB ohne jede Lücke als vollständig;
+dann sucht das Programm öfter weiter (weitere Quellen, weitere Server). Großzügiger, etwa
+`5` und `3`, liefert eher eine NZB ab, die dann womöglich nicht reparierbar ist.
+
+### Caches begrenzen oder abschalten
+
+```ini
+[directsearch]
+host = "news.example.com"
+username = "meinname"
+password = "geheim"
+date_cache = true
+header_index = true
+header_index_max_mb = 200
+```
+
+Der Datums-Cache ist winzig (unter 1 KB je Gruppe) und sollte an bleiben. Der Header-Index
+merkt sich, wo Postnamen gesehen wurden, und wächst bis `header_index_max_mb` je Server
+(Standard 500); danach kommt nichts mehr dazu, das Vorhandene bleibt nutzbar. Wer neu
+anfangen will, löscht den Ordner `headers` im Cache-Ordner. `header_index = false` schaltet ihn ab;
+die Suche wird dadurch nicht falsch, nur bei Wiederholungen langsamer. Die Caches liegen
+im Cache-Ordner (`--paths` zeigt ihn) und dürfen jederzeit gelöscht werden.
+
+### Fenster länger offen, immer ein Debug-Log
+
+```ini
+[general]
+success_wait = 10
+error_wait = 60
+debug = true
+```
+
+`success_wait` und `error_wait` sind die Sekunden, die das Fenster nach Erfolg bzw. Fehler
+offen bleibt (`0` = sofort zu). Mit `debug = true` schreibt jede Suche ein Debug-Log in den
+Log-Ordner, ohne Passwörter; praktisch, um eine lange Suche später nachzuvollziehen.
+
+## Alle Einstellungen
+
+Schlüssel, Standardwert und Bedeutung. Fehlt ein Schlüssel in der Datei, gilt der
+Standardwert. Texte in Anführungszeichen, Zahlen und `true`/`false` ohne.
+
+**`[general]`**
+
+| Schlüssel | Standard | Bedeutung |
+|---|---|---|
+| `target` | `folder` | wohin die NZB geht: `folder`, `sabnzbd` oder `nzbget` |
+| `success_wait` | `3` | Sekunden, die das Fenster nach Erfolg offen bleibt |
+| `error_wait` | `10` | … nach einem Fehler |
+| `debug` | `false` | jede Suche schreibt ein Debug-Log (ohne Passwörter) |
+| `choose_category` | `false` | bei jedem Link die Kategorien des Ziels zur Wahl anbieten |
+| `choose_category_seconds` | `20` | so lange wartet die Wahl, dann gilt die vorgewählte (`0` = ohne Limit) |
+
+**`[folder]`** (für `target = folder`)
+
+| Schlüssel | Standard | Bedeutung |
+|---|---|---|
+| `path` | `~/Downloads/nzb` | Ordner für die NZB; wird angelegt, wenn er fehlt |
+| `category_folder` | `false` | Unterordner je Kategorie |
+| `password_in_name` | `true` | Entpack-Passwort als `{{Passwort}}` an den Dateinamen |
+
+**`[sabnzbd]`** (für `target = sabnzbd`)
+
+| Schlüssel | Standard | Bedeutung |
+|---|---|---|
+| `host`, `port` | `localhost`, `8080` | Adresse von SABnzbd |
+| `ssl` | `false` | `https://` statt `http://` |
+| `skip_check` | `false` | Zertifikat nicht prüfen (selbst signiert) |
+| `api_key` | – | API-Key aus SABnzbd (Config, General) |
+| `basicauth_username`, `basicauth_password` | – | nur hinter einem Proxy mit Anmeldung |
+| `basepath` | – | Pfad nach dem Port, z. B. `sabnzbd` |
+| `category` | – | Kategorie, wenn `[categories]` keine wählt (leer = die von SABnzbd) |
+| `add_paused` | `false` | pausiert hinzufügen |
+
+**`[nzbget]`** (für `target = nzbget`)
+
+| Schlüssel | Standard | Bedeutung |
+|---|---|---|
+| `host`, `port` | `localhost`, `6789` | Adresse von NZBGet |
+| `ssl`, `skip_check` | `false` | wie bei SABnzbd |
+| `username`, `password` | – | `ControlUsername`/`ControlPassword`, oder besser `AddUsername`/`AddPassword` |
+| `basepath` | – | Pfad nach dem Port |
+| `category` | – | Kategorie, wenn `[categories]` keine wählt |
+| `add_paused` | `false` | pausiert hinzufügen |
+| `priority` | `0` | -100 sehr niedrig … 100 sehr hoch, 900 erzwingen |
+
+**`[easynews]`** (für die Quelle `easynews`)
+
+| Schlüssel | Standard | Bedeutung |
+|---|---|---|
+| `username`, `password` | – | Zugang der Easynews-Websuche |
+| `subject_search_only` | `false` | nur im Betreff suchen statt in den Stichworten |
+| `oldest_result` | `false` | mehrere Posts, kein Datum: den ältesten statt den neuesten |
+
+**`[categories]`**: je Zeile `Name = "Muster"`, siehe [Kategorien](#kategorien).
+
+**`[check]`**
+
+| Schlüssel | Standard | Bedeutung |
+|---|---|---|
+| `max_missing_segments_percent` | `1` | so viel Prozent der Segmente dürfen fehlen |
+| `max_missing_files` | `1` | so viele Dateien dürfen fehlen |
+
+**`[sources]`**
+
+| Schlüssel | Standard | Bedeutung |
+|---|---|---|
+| `order` | `nzbindex, binsearch, directsearch` | Quellen in dieser Reihenfolge; dazu `easynews` und weitere Server als `directsearch.<name>` |
+
+**`[directsearch]`** und **`[directsearch.<name>]`** (Usenet-Server)
+
+| Schlüssel | Standard | Bedeutung |
+|---|---|---|
+| `host`, `port` | –, `563` | Server deines Anbieters |
+| `ssl` | `true` | verschlüsselt (Port meist 563); `false` meist mit Port 119 |
+| `username`, `password` | – | Zugang beim Anbieter (wird für weitere Server *nicht* übernommen) |
+| `connections` | `20` | höchstens so viele Verbindungen; nicht mehr, als der Tarif erlaubt |
+| `hours`, `forward_hours` | `72`, `72` | Stunden vor bzw. nach dem Datum des Links |
+| `date_cache` | `true` | merkt sich, wo in einer Gruppe welcher Tag beginnt |
+| `header_index` | `true` | merkt sich, wo Postnamen gesehen wurden |
+| `header_index_max_mb` | `500` | Höchstgröße des Header-Index je Server |
+
+Ein weiterer Server übernimmt alles außer `host`, `username` und `password` aus
+`[directsearch]`, siehe [Mehrere Server](#mehrere-server).
 
 ## Mehrere Server
 
