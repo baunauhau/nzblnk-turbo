@@ -107,7 +107,36 @@ func (e *Easynews) Search(ctx context.Context, q Query) (*nzbparser.Nzb, error) 
 	if n.Files.Len() == 0 {
 		return nil, fmt.Errorf("Easynews: the NZB is empty")
 	}
+	dateFiles(n, files)
 	return n, nil
+}
+
+// dateFiles fills in the dates Easynews leaves empty in its NZB, from the times of the
+// search answer: by subject, else the earliest time of the post. A part of a post found
+// here then tells a later direct search where to read, as one from NZBIndex does.
+func dateFiles(n *nzbparser.Nzb, files []easynewsFile) {
+	bySubject := map[string]int{}
+	earliest := 0
+	for _, f := range files {
+		t := f.time()
+		if t.IsZero() {
+			continue
+		}
+		bySubject[html.UnescapeString(f.Subject)] = int(t.Unix())
+		if earliest == 0 || int(t.Unix()) < earliest {
+			earliest = int(t.Unix())
+		}
+	}
+	for i := range n.Files {
+		if n.Files[i].Date > 0 {
+			continue
+		}
+		if t, ok := bySubject[n.Files[i].Subject]; ok {
+			n.Files[i].Date = t
+		} else {
+			n.Files[i].Date = earliest
+		}
+	}
 }
 
 // pick chooses one post (the files of one set; Easynews lists one row per file): among

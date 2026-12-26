@@ -319,7 +319,9 @@ mehrere Posts, nimmt das Programm einen aus den Gruppen des Links, vollständige
 unvollständigen, dann den zeitlich nächsten am Datum des Links (ohne Datum den neuesten,
 mit `oldest_result = true` den ältesten). Fehlen Easynews Dateien des Posts, sucht das
 Programm bei der nächsten Quelle weiter. `subject_search_only = true` sucht nur im
-Betreff statt in den Stichworten. Aus nzb-monkey-go übernommen: `[EASYNEWS]`.
+Betreff statt in den Stichworten. Aus nzb-monkey-go übernommen: `[EASYNEWS]`. Testergebnisse
+und was das Programm bei Easynews anders macht als nzb-monkey-go:
+[docs/easynews.md](easynews.md) (englisch).
 
 ### Kategorien
 

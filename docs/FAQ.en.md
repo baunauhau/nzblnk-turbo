@@ -311,7 +311,9 @@ several posts, the program takes one from the groups of the link, complete ones 
 incomplete ones, then the one closest to the date of the link (without a date the newest,
 with `oldest_result = true` the oldest). When Easynews lacks files of the post, the
 program goes on with the next source. `subject_search_only = true` searches the subject
-only instead of the keywords. Taken over from nzb-monkey-go: `[EASYNEWS]`.
+only instead of the keywords. Taken over from nzb-monkey-go: `[EASYNEWS]`. Test results
+and what the program does differently from nzb-monkey-go with Easynews:
+[docs/easynews.md](easynews.md).
 
 ### Categories
 

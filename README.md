@@ -20,7 +20,7 @@ unzip into a folder of your choice and double-click the program there (Windows; 
 nzb-monkey-go, all its files stay in that folder), or drag the app from the disk image to Applications
 and open it (macOS). It replaces an earlier nzblnk handler such as nzb-monkey-go and takes
 over its settings; `--uninstall` brings the earlier handler back. Details, and how to
-send a debug log: [docs/INSTALL.md](docs/INSTALL.md). Which links it reads: [docs/links.md](docs/links.md).
+send a debug log: [docs/INSTALL.md](docs/INSTALL.md). Which links it reads: [docs/links.md](docs/links.md). Easynews as a source: [docs/easynews.md](docs/easynews.md).
 Questions and configuration examples, also for several servers: [FAQ (Deutsch)](docs/FAQ.md) ·
 [FAQ (English)](docs/FAQ.en.md).
 

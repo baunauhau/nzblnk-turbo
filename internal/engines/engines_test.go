@@ -292,6 +292,9 @@ func TestEasynews(t *testing.T) {
 	if err != nil || n.Files.Len() != 1 {
 		t.Fatalf("%v %v", n, err)
 	}
+	if got := time.Unix(int64(n.Files[0].Date), 0); !got.Equal(day.Add(13 * time.Hour)) { // the NZB had no date
+		t.Fatalf("date %s", got)
+	}
 	if !strings.Contains(query, "gps=Test+Post") || !strings.Contains(query, "s1=dtime") {
 		t.Fatalf("query %s", query)
 	}
