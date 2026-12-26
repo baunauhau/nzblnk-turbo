@@ -35,6 +35,7 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -81,6 +82,10 @@ type DateOptions struct {
 	Window func(min, max int)
 	// Cap, if set and above 0, lowers Workers while Dates runs (another search started).
 	Cap *atomic.Int32
+	// Late, if set, counts the probes still out when Dates returns: their answers go to
+	// the cache, and the caller waits for them before it ends (else a probe may write the
+	// cache after the program, or a test, is done with its folder)
+	Late *sync.WaitGroup
 	// tuning for tests
 	hedgeAfter time.Duration
 	Now        func() time.Time // nil = time.Now
@@ -304,7 +309,13 @@ func (d *dateSearch) launch(ctx context.Context, n, a, b int, check bool) {
 	id := d.nextID
 	d.flight[id] = flying{n, time.Now(), check}
 	d.stats.Probes++
+	if d.o.Late != nil {
+		d.o.Late.Add(1)
+	}
 	go func() {
+		if d.o.Late != nil {
+			defer d.o.Late.Done()
+		}
 		var dates []time.Time
 		err := d.fetch(ctx, a, b, func(_ int, v []byte) {
 			if t, err := nzb.ParseDate(string(v)); err == nil {

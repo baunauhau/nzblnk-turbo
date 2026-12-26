@@ -69,6 +69,7 @@ type FindRequest struct {
 	// number of probes once a search runs
 	dateWindow func(group string, min, max int)
 	dateCap    *atomic.Int32
+	dateLate   *sync.WaitGroup // Find waits for late date probes (see DateOptions.Late)
 }
 
 // Plan is the search range of one group.
@@ -195,6 +196,7 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 	}
 	dcap := &atomic.Int32{}
 	dreq.dateCap = dcap
+	dreq.dateLate = &wg // the lookups run inside wg, so Add never races with Wait
 	plans := make([]*Plan, n)
 	ready := make([]chan struct{}, n)
 	for i, g := range req.Groups {
@@ -449,6 +451,7 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 		}
 		nreq := req
 		nreq.Workers = max(2, req.Workers/4/max(1, len(rest)))
+		nreq.dateLate = &wg
 		from, to, center := postSpan[0].Add(-narrowMargin), postSpan[1].Add(narrowMargin), postSpan[0]
 		for _, i := range rest {
 			if narrowed[i] != nil || rangeErrs[i] != nil {
@@ -545,7 +548,7 @@ func planGroup(ctx context.Context, p *pool.Pool, req FindRequest, group string,
 		return pl
 	}
 	o := DateOptions{Group: group, First: r[0], Last: r[1], Workers: req.Workers, Tolerance: dateTolerance,
-		MinSpan: req.DateMinSpan, Cache: req.Dates, Cap: req.dateCap}
+		MinSpan: req.DateMinSpan, Cache: req.Dates, Cap: req.dateCap, Late: req.dateLate}
 	if req.dateWindow != nil {
 		o.Window = func(mn, mx int) { req.dateWindow(group, mn, mx) }
 	}
