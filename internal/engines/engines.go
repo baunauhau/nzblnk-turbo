@@ -28,6 +28,10 @@ type Query struct {
 	// PostFrom, PostTo: an earlier source found part of the post, its files dated in this
 	// span (zero = none): a direct search reads only around it (PostMargin), unless widened
 	PostFrom, PostTo time.Time
+	// Seen: PostFrom, PostTo come from the local index (where the header was seen), not
+	// from files found: if the post is not there (a re-post under the same name), the
+	// direct search reads the link's own window as well
+	Seen bool
 	// Progress, if set, gets short status messages
 	Progress func(string)
 	// Detail, if set, gets details for the debug log

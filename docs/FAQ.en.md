@@ -24,8 +24,8 @@ server much more selectively:
 - **Large windows are sampled coarsely first** ("battleship"), so large posts are hit
   early.
 - **A stalled request is taken over by another connection.**
-- **It remembers** where each day starts in a group (date cache) and where post names were
-  seen (header index), so the next search in the same group is faster still.
+- **It remembers** where each day starts in a group (date cache) and where and when post
+  names were seen (local index), so the next search in the same group is faster still.
 - **It checks the NZB** for completeness and takes the best of all sources, from several
   servers if you like.
 
@@ -131,7 +131,7 @@ and logs stay. More in [INSTALL.md](INSTALL.md#uninstall).
 3. **Otherwise the direct search on the server:**
    - The date is turned into an article number: a few seconds, almost at once with the
      date cache.
-   - If the header index knows the post name, that place is looked at first.
+   - If the local index knows the post name, the hours around that time are read first.
    - The groups are read one after the other, the smallest first: crossposts are the same
      articles, and in the smallest group a post is complete soonest.
    - Reading goes outward from the date; a large window is sampled coarsely first.
@@ -175,7 +175,7 @@ hit in the first round, wherever it lies.
 Example: a post of 8,790 parts uploaded in 89 seconds, link with the day only, posted in
 the evening, 27.7 million articles in the window. The coarse grid missed it, the finer
 grid hit it after 74 seconds, the search took 91 s with 25 connections. Searched again it
-took 5 s: the header index then knows where the post lies.
+took 5 s: the local index then knows when the post was made.
 
 **What does the live board show?** In a terminal the program shows what is running at
 the top and the messages below, as before. At the end the last picture and all messages
@@ -206,9 +206,9 @@ the output is not a terminal, and on Windows outside Windows Terminal.
 | `NZBIndex: nothing found` | The search engine does not know the post. Quite normal. | Nothing, the direct search takes over. |
 | `No date in the link. Approximate posting date? …` | The link has no `d=`. | Enter a date or wait 5 seconds. |
 | `No date: searching back from now` | No date entered: the last 72 hours are read. | For an older post: start again and enter a date. |
-| `Header index: post confirmed in … inside the time window` | The post name was known, and the place is right. Very fast. | – |
-| `Header index: post confirmed in … outside the time window` | The post is outside the window around the link's date: the date in the link is probably wrong. The known place is searched. | – |
-| `Header index: the post is not at the remembered position … searching normally` | The memory no longer fits, for example because the post was removed. | – |
+| `Local index: seen … in …` | The post name was seen before (by a search, or by reading in `--index`): the direct search reads the hours around that time first. With several posts under the name, the one nearest the link's date. | – |
+| `Local index: … none near the link's date` | The name is known, but from other days (a re-post): the link's window is searched. | – |
+| `Not where the local index saw it: reading …` | The post was not at the known time: the link's normal window is read as well, without what was read already. | – |
 | `Search order: … next (… articles)` | Which group is read next, and the size of its window. | – |
 | `Searching alt.binaries.x: articles A to B (N), starting at C` | The window of this group in article numbers; C is the date of the link. | – |
 | `Complete post found in …: skipping the remaining groups` | Done; the other groups are not read. | – |
@@ -534,7 +534,7 @@ header_index = true
 ```
 
 The direct search finds old posts just as fast when the link has a date; the date cache
-and the header index make the second search in the same group faster still. Without a
+and the local index make the second search in the same group faster still. Without a
 date the program asks for one for 5 seconds (`24.12.2019`, `2019-12-24`, `3d`); without an
 answer it searches the last 72 hours. An approximate date is nearly always worth it:
 searching an archive of years without one takes very long. When NZBIndex, Binsearch or
@@ -582,14 +582,14 @@ username = "myname"
 password = "secret"
 date_cache = true
 header_index = true
-header_index_max_mb = 200
 ```
 
-The date cache is tiny (under 1 KB per group) and should stay on. The header index
-remembers where post names were seen and grows up to `header_index_max_mb` per server
-(default 500); then nothing more is added, what is there stays in use. To start afresh,
-delete the folder `headers` in the cache folder. `header_index = false` turns it off;
-searches do not get wrong, only slower when repeated. The caches are in the cache folder
+The date cache is tiny (under 1 KB per group) and should stay on. The local index keeps,
+for the names of the posts a search read, the group and the minute they were seen: 10
+bytes a name, a few MB after many searches (folder `tiles` in the cache folder; an older
+header index in the folder `headers` is taken over once and can then be deleted).
+`header_index = false` stops adding names; searches do not get wrong, only slower when
+repeated. The caches are in the cache folder
 (`--paths` shows it) and may be deleted at any time.
 
 ### Window open longer, always a debug log
@@ -688,8 +688,7 @@ numbers and `true`/`false` without.
 | `connections` | `20` | at most this many connections; no more than your plan allows |
 | `hours`, `forward_hours` | `72`, `72` | hours before and after the date of the link |
 | `date_cache` | `true` | remembers where each day starts in a group |
-| `header_index` | `true` | remembers where post names were seen |
-| `header_index_max_mb` | `500` | largest size of the header index per server |
+| `header_index` | `true` | adds the post names a search reads to the local index |
 
 A further server takes everything but `host`, `username` and `password` from
 `[directsearch]`, see [Several servers](#several-servers).
@@ -702,7 +701,7 @@ in the messages: "Searching Direct search (block) …". Any number of servers is
 
 **What goes into the section?** `host`, and usually `username` and `password`. Everything
 else comes from `[directsearch]`: `port`, `ssl`, `connections`, `hours`, `forward_hours`,
-`date_cache`, `header_index`, `header_index_max_mb`. Whatever the server needs differently
+`date_cache`, `header_index`. Whatever the server needs differently
 goes into its section. User name and password are deliberately *not* taken over: they
 belong to each provider.
 
@@ -745,9 +744,10 @@ nothing complete either, the program offers, as usual, to search a window twice 
 then the one with the fewest missing parts. Parts from different servers are not (yet)
 merged into one NZB.
 
-**What about the date cache and the header index?** Both are kept per server (by `host`),
-because article numbers differ between providers. Two accounts with the same provider and
-the same `host` share them, which is correct.
+**What about the date cache and the local index?** The date cache is kept per server (by
+`host`), because article numbers differ between providers; two accounts with the same
+provider and the same `host` share it, which is correct. The local index knows times, not
+article numbers: it serves every server.
 
 **The server reports too many connections.** At the end you see, for example: "The server
 of [directsearch.block] allowed only 8 of the 10 configured connections". Set

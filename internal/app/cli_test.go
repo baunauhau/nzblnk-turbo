@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -115,9 +116,12 @@ forward_hours = 12
 	if !strings.Contains(u.text(), "run again with --debug") {
 		t.Fatalf("no hint how to report:\n%s", u.text())
 	}
-	// more connections configured than the server allows: found anyway, with a hint
+	// more connections configured than the server allows: found anyway, with a hint (the
+	// caches forgotten: with them the post is found at once, with few connections)
+	os.RemoveAll(filepath.Join(env.Dirs.Cache, "tiles"))
+	os.RemoveAll(filepath.Join(env.Dirs.Cache, "dates"))
 	b, _ = os.ReadFile(cfg)
-	os.WriteFile(cfg, []byte(strings.Replace(string(b), "connections = 8", "connections = 12", 1)), 0o600)
+	os.WriteFile(cfg, []byte(strings.NewReplacer("connections = 8", "connections = 12", "hours = 12", "hours = 100").Replace(string(b))), 0o600)
 	u.lines = nil
 	if code := Main(context.Background(), env, []string{"-s", "E2E Post", "-g", "a.b.test", "-d", fmt.Sprint(base.Add(100_000 * time.Second).Unix())}); code != 0 ||
 		!strings.Contains(u.text(), "of the 12 configured connections") {
@@ -783,5 +787,36 @@ forward_hours = 12
 	u.lines = nil
 	if Main(context.Background(), env, []string{"-c", "Other", link}) != 0 || strings.Contains(u.text(), "CHOOSE") {
 		t.Fatalf("-c:\n%s", u.text())
+	}
+}
+
+// TestIndexView: --index serves the page and opens it.
+func TestIndexView(t *testing.T) {
+	env, u := testEnv(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := (&fakeSys{}).sys()
+	page := make(chan string, 1)
+	s.Open = func(url string, _ bool) error {
+		go func() {
+			defer cancel()
+			r, err := http.Get(url)
+			if err != nil {
+				page <- err.Error()
+				return
+			}
+			defer r.Body.Close()
+			b, _ := io.ReadAll(r.Body)
+			page <- string(b)
+		}()
+		return nil
+	}
+	env.Sys = s
+	if code := Main(ctx, env, []string{"--index"}); code != 0 {
+		t.Fatalf("%d %s", code, u.text())
+	}
+	if p := <-page; !strings.Contains(p, "nzblnk-turbo index") ||
+		!strings.Contains(u.text(), "http://127.0.0.1:") {
+		t.Fatalf("%.200s\n%s", p, u.text())
 	}
 }

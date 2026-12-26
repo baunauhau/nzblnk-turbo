@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/Tensai75/nzbparser"
@@ -14,6 +15,7 @@ import (
 	"github.com/baunauhau/nzblnk-turbo/internal/link"
 	"github.com/baunauhau/nzblnk-turbo/internal/nzb"
 	"github.com/baunauhau/nzblnk-turbo/internal/targets"
+	"github.com/baunauhau/nzblnk-turbo/internal/tiles"
 )
 
 // UI is what the run shows and asks.
@@ -66,6 +68,11 @@ type App struct {
 	Category string
 	// Merge: put the parts of a post several sources found together (nzb.Merge)
 	Merge bool
+	// Seen, if set, is the local index (the tiles): where and when headers were seen. A
+	// direct search reads first around the time it knows.
+	Seen interface {
+		Seen(header string, groups []string) []tiles.Candidate
+	}
 }
 
 // Result is the outcome of a request.
@@ -159,11 +166,59 @@ func (a *App) notePost(q *engines.Query, n *nzbparser.Nzb) {
 			return
 		}
 	}
-	q.PostFrom, q.PostTo = from, to
+	q.PostFrom, q.PostTo, q.Seen = from, to, false
 	if q.Date.IsZero() {
 		q.Date, q.Exact = from, true
 	}
 	a.Log.Info("post dated by a source", "from", from, "to", to)
+}
+
+// useSeen looks the header up in the local index: of the posts under it, the one nearest
+// the link's date (within a week), else the newest, tells the direct search where to read
+// first (Query.Seen).
+func (a *App) useSeen(q *engines.Query) {
+	if a.Seen == nil {
+		return
+	}
+	cands := a.Seen.Seen(q.Header, q.Groups)
+	if len(cands) == 0 {
+		return
+	}
+	pick, ok := cands[0], true // newest
+	if !q.Date.IsZero() {
+		mid := q.Date
+		if !q.Exact {
+			mid = mid.Add(12 * time.Hour)
+		}
+		ok = false
+		for _, c := range cands {
+			d := c.Time.Sub(mid).Abs()
+			if d <= linkDateSlack && (!ok || d < pick.Time.Sub(mid).Abs()) {
+				pick, ok = c, true
+			}
+		}
+	}
+	day := func(t time.Time) string { return t.UTC().Format("02.01.2006 15:04") + " UTC" }
+	if !ok {
+		a.UI.Info("Local index: %d post(s) under this name, none near the link's date", len(cands))
+		a.Log.Info("local index: not near the link", "posts", len(cands), "newest", cands[0].Time)
+		return
+	}
+	slack := time.Duration(pick.SlackHours * float64(time.Hour))
+	q.PostFrom, q.PostTo, q.Seen = pick.Time.Add(-slack), pick.Time.Add(slack), true
+	if q.Date.IsZero() {
+		q.Date, q.Exact = pick.Time, true
+	}
+	more := ""
+	if len(cands) > 1 {
+		more = fmt.Sprintf(" (%d posts under this name: the one nearest the link's date)", len(cands))
+	}
+	sl := ""
+	if pick.SlackHours >= 1 {
+		sl = fmt.Sprintf(" ±%.0f h", pick.SlackHours)
+	}
+	a.UI.Info("Local index: seen %s%s in %s%s", day(pick.Time), sl, strings.Join(pick.Groups, ", "), more)
+	a.Log.Info("local index", "time", pick.Time, "slack_hours", pick.SlackHours, "groups", pick.Groups, "posts", len(cands), "weak", pick.Weak)
 }
 
 // merge puts the NZBs of two sources together, the better one as the base; the result
@@ -201,6 +256,7 @@ func (a *App) Run(ctx context.Context, l link.Link) (Result, error) {
 	}
 	q := engines.Query{Header: l.Header, Groups: l.Groups, Date: l.Date, Exact: l.Exact, Progress: a.UI.Progress,
 		Detail: func(m string) { log.Info("detail", "msg", m) }}
+	a.useSeen(&q)
 	asked := false
 	var best *Result
 	b := a.Board
@@ -312,6 +368,11 @@ func (a *App) Run(ctx context.Context, l link.Link) (Result, error) {
 		a.UI.Warn("The NZB is probably incomplete")
 	}
 	n := best.NZB
+	if f, ok := a.Seen.(interface {
+		Found(header string, n *nzbparser.Nzb)
+	}); ok && a.Seen != nil {
+		f.Found(l.Header, n) // the local index learns where it is, to the minute
+	}
 	n.Comment = fmt.Sprintf("Found by %s with nzblnk-turbo %s", best.Engine, a.Version)
 	if n.Meta == nil {
 		n.Meta = map[string]string{}

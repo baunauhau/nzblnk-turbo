@@ -25,7 +25,10 @@ import (
 	"github.com/baunauhau/nzblnk-turbo/internal/nntp"
 	"github.com/baunauhau/nzblnk-turbo/internal/platform"
 	"github.com/baunauhau/nzblnk-turbo/internal/pool"
+	"github.com/baunauhau/nzblnk-turbo/internal/search"
+	"github.com/baunauhau/nzblnk-turbo/internal/share"
 	"github.com/baunauhau/nzblnk-turbo/internal/targets"
+	"github.com/baunauhau/nzblnk-turbo/internal/tiles"
 	"github.com/baunauhau/nzblnk-turbo/internal/ui"
 	"github.com/baunauhau/nzblnk-turbo/internal/viz"
 )
@@ -150,6 +153,9 @@ const usage = `nzblnk-turbo %s - finds the NZB for an NZBLNK link
   --open-config          open the configuration in an editor (written first if there is none)
   --open-logs            open the folder of the debug logs
   --paths                show where the program, its configuration, caches and logs are
+  --index                take the names your searches saw into the local index and show it
+                         in the browser (on this machine only; Ctrl+C ends; first steps)
+  --index-port <n>       the port for --index (default: any free one)
   --import-config <file> convert an nzb-monkey-go configuration file
   --config <file>        use this configuration file
   -c, --category <name>  the category for the target in this run (instead of [categories])
@@ -197,7 +203,10 @@ func Main(ctx context.Context, env Env, args []string) int {
 	fs.BoolVar(&version, "version", false, "")
 	fs.BoolVar(&install, "install", false, "")
 	fs.BoolVar(&uninstall, "uninstall", false, "")
-	var openConfig, openLogs, paths bool
+	var openConfig, openLogs, paths, indexView bool
+	var indexPort int
+	fs.BoolVar(&indexView, "index", false, "")
+	fs.IntVar(&indexPort, "index-port", 0, "")
 	fs.BoolVar(&openConfig, "open-config", false, "")
 	fs.BoolVar(&openLogs, "open-logs", false, "")
 	fs.BoolVar(&paths, "paths", false, "")
@@ -212,7 +221,7 @@ func Main(ctx context.Context, env Env, args []string) int {
 	// started without anything (a double click): set up where it is (Windows, like
 	// nzb-monkey-go), else offer to install
 	if fs.NArg() == 0 && header == "" && importPath == "" && !version && !register && !unregister &&
-		!install && !uninstall && !openConfig && !openLogs && !paths && env.Wait {
+		!install && !uninstall && !openConfig && !openLogs && !paths && !indexView && env.Wait {
 		switch {
 		case env.Portable:
 			install = true
@@ -242,6 +251,8 @@ func Main(ctx context.Context, env Env, args []string) int {
 	case paths:
 		env.showPaths(cfgPath)
 		return 0
+	case indexView:
+		return env.indexView(ctx, cfgPath, indexPort)
 	case install:
 		return env.done(env.install(cfgPath, debug), 30)
 	case uninstall:
@@ -339,7 +350,7 @@ func Main(ctx context.Context, env Env, args []string) int {
 		}
 		log.Info("server", "source", d.Source, "server", net.JoinHostPort(d.Host, strconv.Itoa(d.Port)), "ssl", d.SSL,
 			"connections", d.Connections, "hours", d.Hours, "forward_hours", d.ForwardHours,
-			"date_cache", d.DateCache, "header_index", d.HeaderIndex, "header_index_max_mb", d.HeaderIndexMB)
+			"date_cache", d.DateCache, "header_index", d.HeaderIndex)
 	}
 	log.Info("rerun", "command", Rerun(l))
 	for _, w := range cfg.Warnings {
@@ -375,6 +386,19 @@ func Main(ctx context.Context, env Env, args []string) int {
 		p *pool.Pool
 	}
 	var servers []server
+	// a running index (--index) gives way while this search uses its servers
+	var hosts []string
+	for _, s := range cfg.Sources {
+		if d, ok := cfg.Server(s); ok && config.IsServer(s) {
+			hosts = append(hosts, d.Host)
+		}
+	}
+	searching := share.Search(env.Dirs.Cache, hosts...)
+	defer searching()
+	// the local index (tiles): looked up before the search, filled by the direct search
+	tileStore := tiles.NewStore(filepath.Join(env.Dirs.Cache, "tiles"))
+	convertHeaderIndex(env.Dirs.Cache, tileStore, log)
+	a.Seen = tileStore
 	for _, s := range cfg.Sources {
 		switch {
 		case s == "nzbindex":
@@ -387,12 +411,18 @@ func Main(ctx context.Context, env Env, args []string) int {
 		case config.IsServer(s):
 			d, _ := cfg.Server(s)
 			// a pool of its own: each server has its own connection limit; the servers
-			// are searched one after the other, never at the same time
-			p := pool.New(pool.Config{MaxConns: d.Connections, AbortGrace: 3 * time.Second, NNTP: nntp.Config{Addr: net.JoinHostPort(d.Host, strconv.Itoa(d.Port)),
+			// are searched one after the other, never at the same time; the few
+			// connections an index keeps reading with are not counted
+			conns := d.Connections
+			if n := share.Wait(ctx, env.Dirs.Cache, d.Host, 2, 3*time.Second); n > 0 {
+				conns = max(1, conns-n)
+				log.Info("an index reads from this server too", "source", d.Source, "its connections", n, "ours", conns)
+			}
+			p := pool.New(pool.Config{MaxConns: conns, AbortGrace: 3 * time.Second, NNTP: nntp.Config{Addr: net.JoinHostPort(d.Host, strconv.Itoa(d.Port)),
 				TLS: d.SSL, User: d.Username, Pass: d.Password, Compress: true, DialTimeout: 20 * time.Second}})
 			defer p.Close()
 			servers = append(servers, server{d, p})
-			de := &engines.Direct{Label: strings.TrimPrefix(s, config.ServerPrefix), Pool: p, Workers: d.Connections,
+			de := &engines.Direct{Label: strings.TrimPrefix(s, config.ServerPrefix), Pool: p, Workers: conns,
 				Hours: d.Hours, Forward: d.ForwardHours, NoDate: 72}
 			if s == "directsearch" {
 				de.Label = ""
@@ -403,9 +433,10 @@ func Main(ctx context.Context, env Env, args []string) int {
 				dc := index.NewDateCache(filepath.Join(cache, "dates"), d.Host)
 				dc.Err = func(err error) { log.Warn("date cache", "err", err) }
 				de.Dates = dc
-			}
-			if d.HeaderIndex {
-				de.Index = index.NewHeaderIndex(filepath.Join(cache, "headers"), d.Host, d.HeaderIndexMB)
+				if d.HeaderIndex {
+					// the names a scan reads go to the tiles, dated by the date points
+					de.Index = &tiles.SearchIndex{Store: tileStore, Dates: dc}
+				}
 			}
 			a.Engines = append(a.Engines, de)
 		}
@@ -413,6 +444,7 @@ func Main(ctx context.Context, env Env, args []string) int {
 	a.Category = chooseCategory(ctx, u, cfg, a.Target, l, category)
 	t0 := time.Now()
 	res, err := a.Run(ctx, l)
+	searching()
 	for _, sv := range servers {
 		s, d := sv.p.Stats(), sv.d
 		if s.Settling > 0 {
@@ -907,4 +939,63 @@ func copyExe(src, dst string) error {
 		return err
 	}
 	return os.Rename(tmp.Name(), dst)
+}
+
+// indexView serves the index page on 127.0.0.1 until ctx ends or the page's stop button;
+// an old header index is converted first (once).
+func (env Env) indexView(ctx context.Context, cfgPath string, port int) int {
+	u := env.UI
+	ctx, quit := context.WithCancel(ctx)
+	defer quit()
+	st := tiles.NewStore(filepath.Join(env.Dirs.Cache, "tiles"))
+	if rep, ok := convertHeaderIndex(env.Dirs.Cache, st, logging.Discard()); ok {
+		u.Info("Converted the old header index: %d names of %d groups (%d left out: no date known near them)",
+			rep.Names, rep.Groups, rep.Undated)
+	}
+	// reading from the news server: the first server of the direct search
+	var cr *tiles.Crawler
+	if cfg, err := config.Load(cfgPath); err == nil && cfg.DirectSearch.Host != "" {
+		d := cfg.DirectSearch
+		cr = tiles.NewCrawler(st, nntp.Config{Addr: net.JoinHostPort(d.Host, strconv.Itoa(d.Port)), TLS: d.SSL,
+			User: d.Username, Pass: d.Password, Compress: true, DialTimeout: 20 * time.Second}, d.Host, d.Connections,
+			func(server string) search.DateCache {
+				return index.NewDateCache(filepath.Join(env.Dirs.Cache, "dates"), server)
+			})
+		cr.Share = env.Dirs.Cache
+		go cr.Run(ctx)
+	} else {
+		u.Warn("No news server in the configuration: the index can only be looked at, not filled")
+	}
+	err := tiles.Serve(ctx, port, tiles.Handler(st, env.Dirs.Cache, cr, quit), func(url string) {
+		u.Info("The index is at %s (closing this window or Ctrl+C ends it)", url)
+		if err := env.sys().Open(url, false); err != nil {
+			u.Warn("Opening the browser: %v", err)
+		}
+	})
+	if err != nil {
+		u.Error("%v", err)
+		return 1
+	}
+	return 0
+}
+
+// convertHeaderIndex imports the old header index (cache/headers) into the tiles once;
+// the direct search writes tiles since. A marker file records the conversion.
+func convertHeaderIndex(cache string, st *tiles.Store, log *slog.Logger) (tiles.ImportReport, bool) {
+	dir := filepath.Join(cache, "headers")
+	marker := filepath.Join(dir, "CONVERTED-TO-TILES")
+	if _, err := os.Stat(dir); err != nil {
+		return tiles.ImportReport{}, false
+	}
+	if _, err := os.Stat(marker); err == nil {
+		return tiles.ImportReport{}, false
+	}
+	rep, err := tiles.ImportCache(cache, st)
+	if err != nil {
+		log.Warn("header index: conversion to tiles failed", "err", err)
+		return rep, false
+	}
+	os.WriteFile(marker, []byte("The names of this header index are in ../tiles (imported once); it is no longer written.\n"), 0o644)
+	log.Info("header index converted to tiles", "names", rep.Names, "undated", rep.Undated, "shards", rep.Shards)
+	return rep, true
 }

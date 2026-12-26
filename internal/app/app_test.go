@@ -15,6 +15,7 @@ import (
 	"github.com/baunauhau/nzblnk-turbo/internal/link"
 	"github.com/baunauhau/nzblnk-turbo/internal/logging"
 	"github.com/baunauhau/nzblnk-turbo/internal/targets"
+	"github.com/baunauhau/nzblnk-turbo/internal/tiles"
 )
 
 // post makes an NZB with files of segs segments each; have files and segments of them exist.
@@ -405,5 +406,35 @@ func TestRunMerge(t *testing.T) {
 	a.Merge = true
 	if res, _ := a.Run(context.Background(), link.Link{Header: "Post", Title: "t"}); res.Engine != "A" || res.Check.Files != 9 {
 		t.Fatalf("%+v %v", res, u.lines)
+	}
+}
+
+type fakeSeen []tiles.Candidate
+
+func (f fakeSeen) Seen(string, []string) []tiles.Candidate { return f }
+
+// The local index tells the direct search where to read: of several posts under the name
+// the one nearest the link's date, else the newest; none near the date changes nothing.
+func TestRunSeen(t *testing.T) {
+	d := &fakeEngine{name: "D", n: post(10, 10, 2, 2), windowed: true}
+	a, _, u := newApp(d)
+	old := time.Date(2016, 8, 6, 15, 14, 0, 0, time.UTC)
+	newer := time.Date(2026, 11, 21, 9, 0, 0, 0, time.UTC)
+	a.Seen = fakeSeen{{Time: newer, Groups: []string{"a.b.t"}}, {Time: old, Groups: []string{"a.b.t"}, SlackHours: 14}}
+	a.Run(context.Background(), link.Link{Header: "Post", Groups: []string{"a.b.t"}, Date: time.Date(2016, 8, 6, 0, 0, 0, 0, time.Local)})
+	if !d.q.Seen || !d.q.PostFrom.Equal(old.Add(-14*time.Hour)) || !d.q.PostTo.Equal(old.Add(14*time.Hour)) ||
+		!strings.Contains(strings.Join(u.lines, "\n"), "Local index: seen 06.08.2016 15:14 UTC ±14 h in a.b.t (2 posts") {
+		t.Fatalf("%+v\n%v", d.q, u.lines)
+	}
+	// no date: the newest, and its time dates the link
+	a.Run(context.Background(), link.Link{Header: "Post", Groups: []string{"a.b.t"}})
+	if !d.q.Seen || !d.q.PostFrom.Equal(newer) || !d.q.Date.Equal(newer) || !d.q.Exact || u.asked != 0 {
+		t.Fatalf("no date: %+v", d.q)
+	}
+	// a date far from all: the link's window
+	u.lines = nil
+	a.Run(context.Background(), link.Link{Header: "Post", Groups: []string{"a.b.t"}, Date: time.Date(2020, 1, 1, 0, 0, 0, 0, time.Local)})
+	if d.q.Seen || !d.q.PostFrom.IsZero() || !strings.Contains(strings.Join(u.lines, "\n"), "none near the link's date") {
+		t.Fatalf("far: %+v\n%v", d.q, u.lines)
 	}
 }

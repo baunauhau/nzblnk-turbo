@@ -113,18 +113,17 @@ type Check struct {
 type DirectSearch struct {
 	// Source is its name in [sources] order: directsearch, or directsearch.<name> for a
 	// further server
-	Source        string
-	Host          string
-	Port          int
-	SSL           bool
-	Username      string
-	Password      string
-	Connections   int
-	Hours         int // searched before the date of the link
-	ForwardHours  int // and after it
-	DateCache     bool
-	HeaderIndex   bool
-	HeaderIndexMB int
+	Source       string
+	Host         string
+	Port         int
+	SSL          bool
+	Username     string
+	Password     string
+	Connections  int
+	Hours        int // searched before the date of the link
+	ForwardHours int // and after it
+	DateCache    bool
+	HeaderIndex  bool
 }
 
 // Sources known to this version; further servers are directsearch.<name>.
@@ -166,7 +165,7 @@ func Default() Config {
 		Check:   Check{MaxMissingSegmentsPercent: 1, MaxMissingFiles: 1, Merge: true},
 		Sources: []string{"nzbindex", "binsearch", "directsearch"},
 		DirectSearch: DirectSearch{Source: "directsearch", Port: 563, SSL: true, Connections: 20, Hours: 72, ForwardHours: 72,
-			DateCache: true, HeaderIndex: true, HeaderIndexMB: 500},
+			DateCache: true, HeaderIndex: true},
 	}
 }
 
