@@ -83,6 +83,14 @@ unter Linux in `~/.local/bin`, unter Windows in `%LOCALAPPDATA%\Programs\nzblnk-
 unter macOS in `/Applications/nzblnk-turbo.app/Contents/Resources/`. Danach einen Link im
 Browser anklicken; der Browser fragt einmal, ob er nzblnk-turbo öffnen darf.
 
+**Welche Version läuft?** Die erste Zeile jeder Suche nennt sie, z. B. „nzblnk-turbo v1.1.2“.
+
+**macOS: Links öffnen eine alte Version.** macOS merkt sich jede Kopie der App, die es
+einmal gesehen hat: im Papierkorb, auf einem eingehängten Disk-Image, in Downloads.
+Welche die Links bekommt, entscheidet macOS. Hilfe: alte Kopien löschen, den Papierkorb
+leeren, Disk-Images auswerfen, dann die App in „Programme“ einmal öffnen. `--install`
+und `--uninstall` sagen, wenn eine andere Kopie die Links bekommt.
+
 **Wie bekomme ich eine neue Version?** Genauso installieren wie die erste.
 Konfiguration, Caches und Logs bleiben.
 

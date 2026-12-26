@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 const lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
@@ -38,7 +39,36 @@ func Register(d Dirs, exe string, args ...string) (string, error) {
 		return "", fmt.Errorf("lsregister: %v: %s", err, out)
 	}
 	_ = savePrevious(d, bundle)
+	// macOS keeps every copy it has seen (Trash, disk images, an older download) and may
+	// pick another one: then links would not open this app
+	if h := waitHandler(func(h string) bool { return h == bundle }); h != "" && h != bundle {
+		return "", fmt.Errorf("macOS opens nzblnk links with %s, not with %s. Delete that copy (and empty the Trash, "+
+			"eject a mounted nzblnk-turbo disk image), then run the install again", h, bundle)
+	}
 	return bundle, nil
+}
+
+// handler asks macOS which app opens nzblnk links now ("" if none or unknown; replaced in
+// tests).
+var handler = func() string {
+	out, err := exec.Command("osascript", "-l", "JavaScript", "-e", `ObjC.import("AppKit");
+var u = $.NSWorkspace.sharedWorkspace.URLForApplicationToOpenURL($.NSURL.URLWithString("nzblnk:?h=x"));
+u.isNil() ? "" : u.path.js`).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// waitHandler: LaunchServices takes a moment to update; the handler once done is true, or
+// after 3 s.
+func waitHandler(done func(string) bool) string {
+	h := handler()
+	for i := 0; i < 15 && !done(h); i++ {
+		time.Sleep(200 * time.Millisecond)
+		h = handler()
+	}
+	return h
 }
 
 // Unregister removes the bundle from LaunchServices (it names no earlier handler).
@@ -51,7 +81,8 @@ func Unregister(d Dirs) (string, error) {
 		return "", fmt.Errorf("lsregister: %v: %s", err, out)
 	}
 	os.Remove(statePath(d))
-	return "", nil // no earlier handler to name: macOS picks another registered app itself
+	// macOS picks another registered app itself: name it ("" = none)
+	return waitHandler(func(h string) bool { return h != bundle }), nil
 }
 
 // Ours: macOS keeps no single handler to compare with; without the saved bundle (no

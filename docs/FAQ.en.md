@@ -79,6 +79,14 @@ That searches as a click would, but neither saves nor sends the NZB. The program
 `/Applications/nzblnk-turbo.app/Contents/Resources/` on macOS. Then click a link in the
 browser; the browser asks once whether it may open nzblnk-turbo.
 
+**Which version is running?** The first line of every search names it, for example
+"nzblnk-turbo v1.1.2".
+
+**macOS: links open an old version.** macOS remembers every copy of the app it has seen:
+in the Trash, on a mounted disk image, in Downloads. Which one gets the links is up to
+macOS. To fix it: delete old copies, empty the Trash, eject disk images, then open the app
+in Applications once. `--install` and `--uninstall` say when another copy gets the links.
+
 **How do I get a new version?** Install it the same way as the first one. Configuration,
 caches and logs stay.
 

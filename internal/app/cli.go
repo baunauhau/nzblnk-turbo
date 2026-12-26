@@ -230,6 +230,10 @@ func Main(ctx context.Context, env Env, args []string) int {
 		return 2
 	}
 
+	// the version first: a report then says which one ran (the macOS app passes no
+	// options, so --version is not at hand there)
+	u.Info("nzblnk-turbo %s", env.Version)
+
 	// the debug log: never with secrets, nor a title that says more than the header
 	// (header, groups and date are all a report needs)
 	var mask logging.Masker
@@ -533,6 +537,10 @@ func (env Env) releaseHandler() bool {
 		u.Success("nzblnk links are no longer handled by nzblnk-turbo")
 	default:
 		u.Success("nzblnk links open %s again", prev)
+		if strings.Contains(prev, "nzblnk-turbo") && prev != env.Exe { // macOS: another copy took over
+			u.Warn("That is another copy of nzblnk-turbo. Delete it if you no longer need it (also from the Trash, " +
+				"and eject a mounted nzblnk-turbo disk image), or links keep opening it")
+		}
 	}
 	return true
 }

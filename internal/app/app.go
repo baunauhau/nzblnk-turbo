@@ -169,30 +169,36 @@ func (a *App) Run(ctx context.Context, l link.Link) (Result, error) {
 		}
 		return c.Complete, windowed && !c.Complete
 	}
-	var again engines.Engine // the engine whose window is worth widening
-	for _, e := range a.Engines {
-		if ctx.Err() != nil {
-			return Result{}, ctx.Err()
+	// run tries the engines in order until one has a complete post; it returns those whose
+	// time window held no complete post, for a wider search
+	run := func(list []engines.Engine) (again []engines.Engine, done bool) {
+		for _, e := range list {
+			if ctx.Err() != nil {
+				return nil, false
+			}
+			complete, widen := try(e)
+			if complete {
+				return nil, true
+			}
+			if widen {
+				again = append(again, e)
+			}
 		}
-		done, widen := try(e)
-		if done {
-			again = nil
-			break
-		}
-		if widen && again == nil {
-			again = e
-		}
+		return again, false
 	}
+	again, done := run(a.Engines)
 	if ctx.Err() != nil {
 		return Result{}, ctx.Err()
 	}
-	// once only: after that the link itself has to be checked (date, groups, header)
-	if again != nil && a.WidenTimeout > 0 && (best == nil || !best.Check.Complete) {
+	// once only: after that the link itself has to be checked (date, groups, header). The
+	// wider round treats every server alike, in the same order; each reads only what it
+	// has not read yet
+	if !done && len(again) > 0 && a.WidenTimeout > 0 {
 		yes := a.UI.Confirm("No complete post in the time window. Search again with a twice as wide window?", a.WidenTimeout)
-		log.Info("widen window", "yes", yes)
+		log.Info("widen window", "yes", yes, "engines", len(again))
 		if yes {
 			q.Widen = 2
-			try(again)
+			run(again)
 			if ctx.Err() != nil {
 				return Result{}, ctx.Err()
 			}

@@ -315,3 +315,24 @@ func TestRunPostDates(t *testing.T) {
 		t.Fatalf("span without a find: %+v", d1.q)
 	}
 }
+
+// TestRunWidenAllServers: the wider round asks every windowed engine again, in order,
+// and stops at the first complete post.
+func TestRunWidenAllServers(t *testing.T) {
+	web := &fakeEngine{name: "web", err: engines.ErrNotFound}
+	d1 := &fakeEngine{name: "D1", n: post(10, 8, 2, 2), windowed: true}
+	d2 := &fakeEngine{name: "D2", n: post(10, 9, 2, 2), windowed: true, wide: post(10, 10, 2, 2)}
+	d3 := &fakeEngine{name: "D3", err: engines.ErrNotFound, windowed: true, wide: post(10, 10, 2, 2)}
+	a, _, u := newApp(web, d1, d2, d3)
+	a.WidenTimeout, u.yes = time.Second, true
+	res, err := a.Run(context.Background(), link.Link{Header: "Post", Groups: []string{"a.b.t"}, Date: time.Now()})
+	if err != nil || res.Engine != "D2" || !res.Check.Complete {
+		t.Fatalf("%v %+v\n%s", err, res, strings.Join(u.lines, "\n"))
+	}
+	if u.confirmed != 1 || web.calls != 1 || d1.calls != 2 || d2.calls != 2 || d3.calls != 1 {
+		t.Fatalf("asked %d, calls web %d D1 %d D2 %d D3 %d", u.confirmed, web.calls, d1.calls, d2.calls, d3.calls)
+	}
+	if d1.q.Widen != 2 || d2.q.Widen != 2 {
+		t.Fatalf("widen %d %d", d1.q.Widen, d2.q.Widen)
+	}
+}

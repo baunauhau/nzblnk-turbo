@@ -293,6 +293,7 @@ func TestUnregister(t *testing.T) {
 		{"nzblnk.desktop", true, false, "nzblnk.desktop again"},
 		{"", true, true, "no longer handled by nzblnk-turbo"},
 		{"", false, false, "nothing to undo"},
+		{"/Volumes/nzblnk-turbo/nzblnk-turbo.app", true, false, "another copy of nzblnk-turbo"}, // macOS
 	} {
 		fs := &fakeSys{prev: tc.prev, ours: tc.ours}
 		env.Sys = fs.sys()
@@ -382,7 +383,7 @@ connections = 4
 		t.Fatalf("exit %d\n%s", code, u.text())
 	}
 	text := u.text()
-	for _, want := range []string{"Searching Direct search ...", "Direct search: 2/3 files", "Searching Direct search (second) ...",
+	for _, want := range []string{"nzblnk-turbo test", "Searching Direct search ...", "Direct search: 2/3 files", "Searching Direct search (second) ...",
 		"Direct search (second): 3/3 files", "from Direct search (second)"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("%q missing:\n%s", want, text)
