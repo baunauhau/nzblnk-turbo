@@ -85,6 +85,9 @@ func Unregister(d Dirs) (string, error) {
 	return waitHandler(func(h string) bool { return h != bundle }), nil
 }
 
+// Handler names the app that opens nzblnk links now ("" if none).
+func Handler() string { return handler() }
+
 // Ours: macOS keeps no single handler to compare with; without the saved bundle (no
 // earlier --register) there is nothing of this program to remove.
 func Ours(exe string) bool { return false }
@@ -115,8 +118,21 @@ func ProgramDirs(exe string) (Dirs, error) { return UserDirs() }
 // Earlier: nothing to take over from an earlier version (only Windows moved its files).
 func Earlier(d Dirs, exe string) (configs []string, copy string) { return nil, "" }
 
-// AddEntries: no menu entries beyond the link handler here.
+// AddEntries: none on macOS, the app itself offers settings and logs when opened.
 func AddEntries(d Dirs, exe, version string) (string, error) { return "", nil }
 
 // RemoveEntries: see AddEntries.
 func RemoveEntries() error { return nil }
+
+// Open shows a file in the default text editor (text) or a folder in the Finder.
+func Open(path string, text bool) error {
+	args := []string{path}
+	if text {
+		args = []string{"-t", path}
+	}
+	out, err := exec.Command("open", args...).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("open: %v %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}

@@ -65,9 +65,18 @@ double-click `nzblnk-turbo.exe` there once.
 
 **Where is the configuration?** `~/.config/nzblnk-turbo/nzblnk-turbo.conf` on Linux,
 `~/Library/Application Support/nzblnk-turbo/nzblnk-turbo.conf` on macOS and
-`nzblnk-turbo.conf` next to the program on Windows (Start menu: "nzblnk-turbo
-settings"). Any text editor will do; changes
+`nzblnk-turbo.conf` next to the program on Windows. Any text editor will do; changes
 apply from the next link on.
+
+**How do I open the configuration and the logs?** Without looking for the folders:
+- **Linux:** application menu, "nzblnk-turbo settings" and "nzblnk-turbo logs" (made by
+  `--install`; "Uninstall nzblnk-turbo" is there too).
+- **macOS:** open the app in Applications (double-click): a small menu offers "Open
+  settings", "Open log folder", "Set up again" and "Uninstall".
+- **Windows:** Start menu, folder "nzblnk-turbo".
+- **Everywhere:** `nzblnk-turbo --open-config` (writes a configuration first if there is
+  none), `--open-logs`, and `--paths` to show where the program, configuration, caches
+  and logs are and what opens nzblnk links.
 
 **What do I have to fill in?** At least:
 - under `[directsearch]` the server, user name, password and `connections`, no more than

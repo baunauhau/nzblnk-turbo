@@ -68,6 +68,12 @@ Terminal=true
 	return fmt.Sprintf("%s (earlier handler: %s)", file, orNone(prev)), nil
 }
 
+// Handler names what opens nzblnk links now: a desktop entry ("" if none).
+func Handler() string {
+	cur, _ := xdgMime("query", "default", "x-scheme-handler/"+Scheme)
+	return cur
+}
+
 // Ours: nzblnk links open this program's desktop entry now.
 func Ours(exe string) bool {
 	cur, err := xdgMime("query", "default", "x-scheme-handler/"+Scheme)
@@ -138,8 +144,73 @@ func ProgramDirs(exe string) (Dirs, error) { return UserDirs() }
 // Earlier: nothing to take over from an earlier version (only Windows moved its files).
 func Earlier(d Dirs, exe string) (configs []string, copy string) { return nil, "" }
 
-// AddEntries: no menu entries beyond the link handler here.
-func AddEntries(d Dirs, exe, version string) (string, error) { return "", nil }
+// menuEntry is one entry of the application menu: file, name, arguments, icon, terminal.
+type menuEntry struct {
+	file, name, comment, args, icon string
+	terminal                        bool
+}
 
-// RemoveEntries: see AddEntries.
-func RemoveEntries() error { return nil }
+var menuEntries = []menuEntry{
+	{"nzblnk-turbo-settings.desktop", "nzblnk-turbo settings", "Open the configuration of nzblnk-turbo", "--open-config",
+		"preferences-system", false},
+	{"nzblnk-turbo-logs.desktop", "nzblnk-turbo logs", "Open the folder with the debug logs of nzblnk-turbo", "--open-logs",
+		"folder", false},
+	{"nzblnk-turbo-uninstall.desktop", "Uninstall nzblnk-turbo", "Stop handling nzblnk links and remove nzblnk-turbo",
+		"--uninstall", "edit-delete", true},
+}
+
+// AddEntries puts settings, logs and uninstall into the application menu (desktop entries
+// of the current user); a second call updates them.
+func AddEntries(d Dirs, exe, version string) (string, error) {
+	apps, err := applications()
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(apps, 0o755); err != nil {
+		return "", err
+	}
+	for _, m := range menuEntries {
+		entry := fmt.Sprintf(`[Desktop Entry]
+Type=Application
+Name=%s
+Comment=%s
+Exec="%s" %s
+Icon=%s
+Terminal=%t
+Categories=Network;Utility;
+`, m.name, m.comment, strings.ReplaceAll(exe, `"`, `\"`), m.args, m.icon, m.terminal)
+		if err := os.WriteFile(filepath.Join(apps, m.file), []byte(entry), 0o644); err != nil {
+			return "", err
+		}
+	}
+	updateDB(apps)
+	return "Application menu: nzblnk-turbo settings, nzblnk-turbo logs, Uninstall nzblnk-turbo", nil
+}
+
+// RemoveEntries takes the entries of AddEntries out of the application menu.
+func RemoveEntries() error {
+	apps, err := applications()
+	if err != nil {
+		return err
+	}
+	var errs []string
+	for _, m := range menuEntries {
+		if err := os.Remove(filepath.Join(apps, m.file)); err != nil && !os.IsNotExist(err) {
+			errs = append(errs, err.Error())
+		}
+	}
+	updateDB(apps)
+	if len(errs) > 0 {
+		return fmt.Errorf("%s", strings.Join(errs, "; "))
+	}
+	return nil
+}
+
+// Open shows a file in the desktop's editor for it, or a folder in the file manager.
+func Open(path string, text bool) error {
+	out, err := exec.Command("xdg-open", path).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("xdg-open: %v %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}

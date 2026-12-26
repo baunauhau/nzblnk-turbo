@@ -196,6 +196,8 @@ type fakeSys struct {
 	ours      bool     // links open this program now
 	entries   []string // exe of each AddEntries
 	unlisted  bool     // RemoveEntries called
+	opened    []string // Open: path, with "text:" for a file
+	handler   string
 }
 
 func (f *fakeSys) sys() System {
@@ -217,6 +219,51 @@ func (f *fakeSys) sys() System {
 			return "entries for " + exe, nil
 		},
 		RemoveEntries: func() error { f.unlisted = true; return nil },
+		Open: func(path string, text bool) error {
+			if text {
+				path = "text:" + path
+			}
+			f.opened = append(f.opened, path)
+			return nil
+		},
+		Handler: func() string { return f.handler },
+	}
+}
+
+// TestOpenAndPaths: --open-config (writing the configuration first), --open-logs, --paths.
+func TestOpenAndPaths(t *testing.T) {
+	env, u := testEnv(t)
+	env.Exe = "/opt/nzblnk-turbo"
+	fs := &fakeSys{}
+	env.Sys = fs.sys()
+	cfg := filepath.Join(env.Dirs.Config, "nzblnk-turbo.conf")
+
+	if code := Main(context.Background(), env, []string{"--paths"}); code != 0 ||
+		!strings.Contains(u.text(), cfg+" (not written yet)") || !strings.Contains(u.text(), "nzblnk links:  nothing") {
+		t.Fatalf("%d\n%s", code, u.text())
+	}
+	if code := Main(context.Background(), env, []string{"--open-config"}); code != 0 || len(fs.opened) != 1 || fs.opened[0] != "text:"+cfg {
+		t.Fatalf("%d %v\n%s", code, fs.opened, u.text())
+	}
+	if _, err := os.Stat(cfg); err != nil {
+		t.Fatal("configuration not written before opening")
+	}
+	if code := Main(context.Background(), env, []string{"--open-logs"}); code != 0 || fs.opened[1] != env.Dirs.Logs {
+		t.Fatalf("%d %v", code, fs.opened)
+	}
+	if st, err := os.Stat(env.Dirs.Logs); err != nil || !st.IsDir() {
+		t.Fatal("logs folder not made")
+	}
+	u.lines, fs.handler = nil, "nzblnk-turbo.desktop"
+	if Main(context.Background(), env, []string{"--paths"}); strings.Contains(u.text(), "not written") ||
+		!strings.Contains(u.text(), "nzblnk links:  nzblnk-turbo.desktop") || !strings.Contains(u.text(), "Program:       /opt/nzblnk-turbo") {
+		t.Fatal(u.text())
+	}
+	// a double click with one of them does not install
+	env.Wait, env.Portable = true, true
+	fs.exe = ""
+	if Main(context.Background(), env, []string{"--paths"}); fs.exe != "" {
+		t.Fatal("installed")
 	}
 }
 

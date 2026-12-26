@@ -77,6 +77,10 @@ type System struct {
 	// AddEntries / RemoveEntries: Start menu and installed apps (Windows)
 	AddEntries    func(d platform.Dirs, exe, version string) (string, error)
 	RemoveEntries func() error
+	// Open shows a file in an editor (text) or a folder in the file manager
+	Open func(path string, text bool) error
+	// Handler names what opens nzblnk links now ("" = nothing)
+	Handler func() string
 }
 
 func (env Env) sys() System {
@@ -98,6 +102,12 @@ func (env Env) sys() System {
 	}
 	if s.RemoveEntries == nil {
 		s.RemoveEntries = platform.RemoveEntries
+	}
+	if s.Open == nil {
+		s.Open = platform.Open
+	}
+	if s.Handler == nil {
+		s.Handler = platform.Handler
 	}
 	return s
 }
@@ -137,6 +147,9 @@ const usage = `nzblnk-turbo %s - finds the NZB for an NZBLNK link
                          with --debug every run from a link writes a debug log)
   --unregister           make the earlier handler the default again (without one: stop
                          handling nzblnk links); the program stays
+  --open-config          open the configuration in an editor (written first if there is none)
+  --open-logs            open the folder of the debug logs
+  --paths                show where the program, its configuration, caches and logs are
   --import-config <file> convert an nzb-monkey-go configuration file
   --config <file>        use this configuration file
   --sources <list>       search only these sources, in this order, for this run (for
@@ -181,6 +194,10 @@ func Main(ctx context.Context, env Env, args []string) int {
 	fs.BoolVar(&version, "version", false, "")
 	fs.BoolVar(&install, "install", false, "")
 	fs.BoolVar(&uninstall, "uninstall", false, "")
+	var openConfig, openLogs, paths bool
+	fs.BoolVar(&openConfig, "open-config", false, "")
+	fs.BoolVar(&openLogs, "open-logs", false, "")
+	fs.BoolVar(&paths, "paths", false, "")
 	if err := fs.Parse(args); err != nil {
 		u.Error("%v", err)
 		u.Info(usage, env.Version)
@@ -192,7 +209,7 @@ func Main(ctx context.Context, env Env, args []string) int {
 	// started without anything (a double click): set up where it is (Windows, like
 	// nzb-monkey-go), else offer to install
 	if fs.NArg() == 0 && header == "" && importPath == "" && !version && !register && !unregister &&
-		!install && !uninstall && env.Wait {
+		!install && !uninstall && !openConfig && !openLogs && !paths && env.Wait {
 		switch {
 		case env.Portable:
 			install = true
@@ -206,6 +223,22 @@ func Main(ctx context.Context, env Env, args []string) int {
 		}
 	}
 	switch {
+	case openConfig:
+		return env.openConfig(cfgPath)
+	case openLogs:
+		if err := os.MkdirAll(env.Dirs.Logs, 0o700); err != nil {
+			u.Error("%v", err)
+			return 1
+		}
+		if err := env.sys().Open(env.Dirs.Logs, false); err != nil {
+			u.Error("Opening %s: %v", env.Dirs.Logs, err)
+			return 1
+		}
+		u.Info("Opened %s", env.Dirs.Logs)
+		return 0
+	case paths:
+		env.showPaths(cfgPath)
+		return 0
 	case install:
 		return env.done(env.install(cfgPath, debug), 30)
 	case uninstall:
@@ -634,6 +667,40 @@ func fromZip(dir string) bool {
 	t := os.TempDir()
 	return runtime.GOOS == "windows" && t != "" && strings.HasPrefix(strings.ToLower(filepath.Clean(dir))+`\`,
 		strings.ToLower(filepath.Clean(t))+`\`)
+}
+
+// openConfig opens the configuration in an editor, after writing it if there is none.
+func (env Env) openConfig(cfgPath string) int {
+	u := env.UI
+	if _, err := os.Stat(cfgPath); errors.Is(err, os.ErrNotExist) {
+		if code := env.setUp(cfgPath); code != 0 {
+			return code
+		}
+	}
+	if err := env.sys().Open(cfgPath, true); err != nil {
+		u.Error("Opening %s: %v", cfgPath, err)
+		return 1
+	}
+	u.Info("Opened %s", cfgPath)
+	return 0
+}
+
+// showPaths lists where everything is (--paths).
+func (env Env) showPaths(cfgPath string) {
+	u := env.UI
+	state := ""
+	if _, err := os.Stat(cfgPath); errors.Is(err, os.ErrNotExist) {
+		state = " (not written yet)"
+	}
+	u.Info("Program:       %s", env.Exe)
+	u.Info("Configuration: %s%s", cfgPath, state)
+	u.Info("Caches:        %s", env.Dirs.Cache)
+	u.Info("Logs:          %s", env.Dirs.Logs)
+	h := env.sys().Handler()
+	if h == "" {
+		h = "nothing (--install makes it nzblnk-turbo)"
+	}
+	u.Info("nzblnk links:  %s", h)
 }
 
 // portableProblem: why the folder dir cannot hold the program's files ("" = it can).

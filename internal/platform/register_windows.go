@@ -67,6 +67,9 @@ func Register(d Dirs, exe string, args ...string) (string, error) {
 	return fmt.Sprintf(`HKEY_CURRENT_USER\%s (earlier command: %s)`, classes, orNone(prev)), nil
 }
 
+// Handler is the command that opens nzblnk links now ("" if none).
+func Handler() string { return value(classes+`\shell\open\command`, "") }
+
 // Ours: the open command of nzblnk links starts this program (the running one, or
 // nzblnk-turbo.exe wherever it was installed).
 func Ours(exe string) bool {
@@ -284,6 +287,18 @@ func addUninstallEntry(exe, version string) error {
 		}
 	}
 	return nil
+}
+
+// Open shows a file in Notepad (text) or a folder in Explorer.
+func Open(path string, text bool) error {
+	if text {
+		notepad := "notepad.exe"
+		if r := os.Getenv("SystemRoot"); r != "" {
+			notepad = filepath.Join(r, "System32", "notepad.exe")
+		}
+		return exec.Command(notepad, path).Start()
+	}
+	return exec.Command("explorer.exe", path).Start()
 }
 
 // RemoveEntries takes the program out of the Start menu and the installed apps.

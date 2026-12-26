@@ -68,9 +68,18 @@ Verschieben den Ordner verschieben und dort `nzblnk-turbo.exe` einmal doppelklic
 
 **Wo liegt die Konfiguration?** Unter Linux in `~/.config/nzblnk-turbo/nzblnk-turbo.conf`,
 unter macOS in `~/Library/Application Support/nzblnk-turbo/nzblnk-turbo.conf`, unter
-Windows in `nzblnk-turbo.conf` neben dem Programm (Startmenü: „nzblnk-turbo settings“).
-Ein Texteditor genügt; Änderungen
+Windows in `nzblnk-turbo.conf` neben dem Programm. Ein Texteditor genügt; Änderungen
 gelten ab dem nächsten Link.
+
+**Wie öffne ich Konfiguration und Logs?** Ohne die Ordner zu suchen:
+- **Linux:** im Anwendungsmenü „nzblnk-turbo settings“ und „nzblnk-turbo logs“ (legt
+  `--install` an; „Uninstall nzblnk-turbo“ steht auch dort).
+- **macOS:** die App in „Programme“ öffnen (Doppelklick): ein kleines Menü bietet
+  „Open settings“, „Open log folder“, „Set up again“ und „Uninstall“.
+- **Windows:** im Startmenü, Ordner „nzblnk-turbo“.
+- **Überall:** `nzblnk-turbo --open-config` (schreibt vorher eine Konfiguration, wenn es
+  keine gibt), `--open-logs`, und `--paths` zeigt, wo Programm, Konfiguration, Caches und
+  Logs liegen und was nzblnk-Links öffnet.
 
 **Was muss ich eintragen?** Mindestens:
 - unter `[directsearch]` Server, Benutzername, Passwort und `connections`, nicht mehr,

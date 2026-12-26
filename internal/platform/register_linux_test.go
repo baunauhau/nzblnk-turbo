@@ -115,3 +115,29 @@ func TestPortableDirs(t *testing.T) {
 		t.Fatal(ShortVersion("v1.3.0"))
 	}
 }
+
+func TestMenuEntriesLinux(t *testing.T) {
+	data := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", data)
+	updateDB = func(string) {}
+	if _, err := AddEntries(Dirs{}, `/home/a/.local/bin/nzblnk-turbo`, "v1"); err != nil {
+		t.Fatal(err)
+	}
+	apps := filepath.Join(data, "applications")
+	b, _ := os.ReadFile(filepath.Join(apps, "nzblnk-turbo-settings.desktop"))
+	if !strings.Contains(string(b), `Exec="/home/a/.local/bin/nzblnk-turbo" --open-config`) || !strings.Contains(string(b), "Terminal=false") {
+		t.Fatalf("%s", b)
+	}
+	b, _ = os.ReadFile(filepath.Join(apps, "nzblnk-turbo-uninstall.desktop"))
+	if !strings.Contains(string(b), "--uninstall") || !strings.Contains(string(b), "Terminal=true") {
+		t.Fatalf("%s", b)
+	}
+	os.WriteFile(filepath.Join(apps, desktopName), []byte("handler"), 0o644)
+	if err := RemoveEntries(); err != nil {
+		t.Fatal(err)
+	}
+	left, _ := filepath.Glob(filepath.Join(apps, "*"))
+	if len(left) != 1 || filepath.Base(left[0]) != desktopName {
+		t.Fatalf("left: %v", left) // the link handler is Remove's business
+	}
+}

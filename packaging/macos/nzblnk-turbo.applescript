@@ -6,10 +6,32 @@ on open location theURL
 	runInTerminal(quoted form of theURL)
 end open location
 
--- opened by double click: install (register the app as the nzblnk handler, set up the
--- configuration)
+-- opened by double click: the first time install (register the app as the nzblnk
+-- handler, set up the configuration); later a small menu: settings, logs, set up
+-- again, uninstall
 on run
-	runInTerminal("--install")
+	set exe to POSIX path of (path to resource "nzblnk-turbo")
+	set conf to POSIX path of (path to application support from user domain) & "nzblnk-turbo/nzblnk-turbo.conf"
+	try
+		do shell script "test -f " & quoted form of conf
+	on error
+		runInTerminal("--install")
+		return
+	end try
+	set v to do shell script quoted form of exe & " --version | sed 's/^ *//'"
+	set choices to {"Open settings", "Open log folder", "Set up again (handler of nzblnk links)", "Uninstall"}
+	set picked to choose from list choices with title "nzblnk-turbo" with prompt v & return & "What do you want to do?" default items {item 1 of choices} OK button name "Open" cancel button name "Close"
+	if picked is false then return
+	set c to item 1 of picked
+	if c is item 1 of choices then
+		do shell script quoted form of exe & " --open-config"
+	else if c is item 2 of choices then
+		do shell script quoted form of exe & " --open-logs"
+	else if c is item 3 of choices then
+		runInTerminal("--install")
+	else
+		runInTerminal("--uninstall")
+	end if
 end run
 
 on runInTerminal(args)

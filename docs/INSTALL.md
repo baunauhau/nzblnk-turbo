@@ -22,7 +22,8 @@ cd nzblnk-turbo_<version>_linux-amd64
 
 The program is copied to `~/.local/bin/nzblnk-turbo` and registered as the handler of
 `nzblnk:` links (desktop entry `nzblnk-turbo.desktop`, opened in a terminal window).
-Use the `arm64` archive on a Raspberry Pi or another ARM machine.
+The application menu gets "nzblnk-turbo settings", "nzblnk-turbo logs" and "Uninstall
+nzblnk-turbo". Use the `arm64` archive on a Raspberry Pi or another ARM machine.
 
 ## Windows
 
@@ -64,6 +65,9 @@ taken over, the old copy of the program is removed. The old caches in
 4. macOS asks once whether nzblnk-turbo may control Terminal: allow it, as the app shows
    the search in a Terminal window. If you refused, allow it later in System Settings,
    Privacy & Security, Automation. A Terminal window then runs the install.
+
+Opened again later, the app shows a small menu: open the settings, open the log folder,
+set it up again (make it the handler of nzblnk links) or uninstall.
 
 Links then open a Terminal window with the search. macOS has no single earlier handler
 to restore: after `--uninstall`, or after deleting the app, macOS falls back to another
