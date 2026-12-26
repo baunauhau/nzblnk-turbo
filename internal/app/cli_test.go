@@ -693,3 +693,64 @@ forward_hours = 12
 	}
 	t.Fatalf("not in the queue as sent: %+v", q.Result)
 }
+
+// TestMainCategory: [categories] picks the category by the title, --category overrides
+// it; the folder target puts the NZB into a sub-folder of that name.
+func TestMainCategory(t *testing.T) {
+	base := time.Date(2026, 12, 1, 0, 0, 0, 0, time.Local)
+	g := testkit.Group{Name: "alt.binaries.test", First: 1, Last: 50_000, Article: func(n int) testkit.Article {
+		a := testkit.DefaultArticle(n)
+		a.Date = base.Add(time.Duration(n) * 5 * time.Second)
+		if n >= 20_000 && n < 20_004 {
+			f := (n-20_000)/2 + 1
+			a.Subject = fmt.Sprintf(`Cat Post [%d/2] - "c%d.rar" yEnc (%d/2)`, f, f, (n-20_000)%2+1)
+			a.MessageID = fmt.Sprintf("<c%d@testkit>", n)
+		}
+		return a
+	}}
+	s := testkit.Start(t, testkit.Options{User: "srvuser", Pass: "SrvSecret42", Groups: []testkit.Group{g}, MaxConns: 8})
+	host, port, _ := strings.Cut(s.Addr(), ":")
+	env, u := testEnv(t)
+	out := filepath.Join(t.TempDir(), "nzb")
+	os.MkdirAll(env.Dirs.Config, 0o700)
+	os.WriteFile(filepath.Join(env.Dirs.Config, "nzblnk-turbo.conf"), []byte(fmt.Sprintf(`[general]
+target = folder
+success_wait = 0
+error_wait = 0
+[folder]
+path = "%s"
+category_folder = true
+password_in_name = false
+[categories]
+Series = "s\d+e\d+"
+Films = "1080p"
+[sources]
+order = directsearch
+[directsearch]
+host = %s
+port = %s
+ssl = false
+username = srvuser
+password = SrvSecret42
+connections = 8
+hours = 12
+forward_hours = 12
+`, out, host, port)), 0o600)
+	link := "nzblnk:?t=A.Film.2026.1080p&h=Cat%20Post&g=a.b.test&d=" + fmt.Sprint(base.Add(100_000*time.Second).Unix())
+	for _, tc := range []struct {
+		args []string
+		dir  string
+	}{
+		{[]string{link}, "Films"},
+		{[]string{"--category", "Other", link}, "Other"},
+	} {
+		u.lines = nil
+		if code := Main(context.Background(), env, tc.args); code != 0 {
+			t.Fatalf("%v: exit %d\n%s", tc.args, code, u.text())
+		}
+		if files, _ := filepath.Glob(filepath.Join(out, tc.dir, "*.nzb")); len(files) != 1 ||
+			!strings.Contains(u.text(), "Category: "+tc.dir) {
+			t.Fatalf("%v: %v\n%s", tc.args, files, u.text())
+		}
+	}
+}

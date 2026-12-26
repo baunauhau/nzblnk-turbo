@@ -20,7 +20,16 @@ func parseINI(r io.Reader) (ini, error) {
 
 // parseINIOrder is parseINI that also returns the sections in the order of the file.
 func parseINIOrder(r io.Reader) (ini, []string, error) {
+	out, order, _, err := parseINIKeys(r)
+	return out, order, err
+}
+
+// parseINIKeys is parseINIOrder that also returns the keys of each section in the order
+// of the file, as written (not lower case; a key given twice counts where it first
+// appears).
+func parseINIKeys(r io.Reader) (ini, []string, map[string][]string, error) {
 	out := ini{}
+	keys := map[string][]string{}
 	var order []string
 	sec := ""
 	sc := bufio.NewScanner(r)
@@ -35,7 +44,7 @@ func parseINIOrder(r io.Reader) (ini, []string, error) {
 		if l[0] == '[' {
 			end := strings.IndexByte(l, ']')
 			if end < 0 {
-				return nil, nil, fmt.Errorf("line %d: unclosed section", n)
+				return nil, nil, nil, fmt.Errorf("line %d: unclosed section", n)
 			}
 			sec = strings.ToLower(strings.TrimSpace(l[1:end]))
 			if out[sec] == nil {
@@ -46,7 +55,7 @@ func parseINIOrder(r io.Reader) (ini, []string, error) {
 		}
 		k, v, ok := strings.Cut(l, "=")
 		if !ok {
-			return nil, nil, fmt.Errorf("line %d: expected key = value", n)
+			return nil, nil, nil, fmt.Errorf("line %d: expected key = value", n)
 		}
 		v = strings.TrimSpace(v)
 		if strings.HasPrefix(v, `"`) {
@@ -54,7 +63,7 @@ func parseINIOrder(r io.Reader) (ini, []string, error) {
 			// backslashes, a quote inside a value stays)
 			end := strings.LastIndexByte(v, '"')
 			if end == 0 {
-				return nil, nil, fmt.Errorf("line %d: unclosed quote", n)
+				return nil, nil, nil, fmt.Errorf("line %d: unclosed quote", n)
 			}
 			v = v[1:end]
 		} else if i := strings.IndexAny(v, "#;"); i >= 0 {
@@ -63,9 +72,14 @@ func parseINIOrder(r io.Reader) (ini, []string, error) {
 		if out[sec] == nil {
 			out[sec] = map[string]string{}
 		}
-		out[sec][strings.ToLower(strings.TrimSpace(k))] = v
+		written := strings.TrimSpace(k)
+		k = strings.ToLower(written)
+		if _, seen := out[sec][k]; !seen {
+			keys[sec] = append(keys[sec], written)
+		}
+		out[sec][k] = v
 	}
-	return out, order, sc.Err()
+	return out, order, keys, sc.Err()
 }
 
 // reader reads typed values and collects the first error.

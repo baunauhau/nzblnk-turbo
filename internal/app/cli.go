@@ -152,6 +152,7 @@ const usage = `nzblnk-turbo %s - finds the NZB for an NZBLNK link
   --paths                show where the program, its configuration, caches and logs are
   --import-config <file> convert an nzb-monkey-go configuration file
   --config <file>        use this configuration file
+  -c, --category <name>  the category for the target in this run (instead of [categories])
   --sources <list>       search only these sources, in this order, for this run (for
                          example --sources directsearch.block to try a further server)
   --dry-run              search, but do not save or send the NZB
@@ -173,12 +174,14 @@ func Main(ctx context.Context, env Env, args []string) int {
 	fs.SetOutput(io.Discard)
 	var (
 		cfgPath, importPath, header, title, pass, date string
-		sources                                        string
+		sources, category                              string
 		groups                                         multi
 		debug, register, unregister, version           bool
 		install, uninstall, dryRun, plain              bool
 	)
 	fs.StringVar(&sources, "sources", "", "")
+	fs.StringVar(&category, "c", "", "")
+	fs.StringVar(&category, "category", "", "")
 	fs.BoolVar(&dryRun, "dry-run", false, "")
 	fs.BoolVar(&plain, "plain", false, "")
 	fs.StringVar(&cfgPath, "config", "", "")
@@ -403,6 +406,7 @@ func Main(ctx context.Context, env Env, args []string) int {
 			a.Engines = append(a.Engines, de)
 		}
 	}
+	a.Category = chooseCategory(u, cfg, l, category)
 	t0 := time.Now()
 	res, err := a.Run(ctx, l)
 	for _, sv := range servers {
@@ -667,6 +671,24 @@ func fromZip(dir string) bool {
 	t := os.TempDir()
 	return runtime.GOOS == "windows" && t != "" && strings.HasPrefix(strings.ToLower(filepath.Clean(dir))+`\`,
 		strings.ToLower(filepath.Clean(t))+`\`)
+}
+
+// chooseCategory: --category, else the first pattern of [categories] that matches the
+// title of the link (or its header), else none (the target's own category applies).
+func chooseCategory(u UI, cfg config.Config, l link.Link, given string) string {
+	if given != "" {
+		u.Info("Category: %s (--category)", given)
+		return given
+	}
+	title := l.Title
+	if title == "" {
+		title = l.Header
+	}
+	if c := cfg.CategoryFor(title); c.Name != "" {
+		u.Info("Category: %s (the title matches %q)", c.Name, c.Pattern)
+		return c.Name
+	}
+	return ""
 }
 
 // openConfig opens the configuration in an editor, after writing it if there is none.

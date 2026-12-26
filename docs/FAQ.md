@@ -33,8 +33,8 @@ Ergebnis: 8- bis 43-mal schneller als nzb-monkey-go, mit gefüllten Caches 29- b
 (Messungen in der [README](../README.md#how-fast)).
 
 Bewusst weggelassen: die Ziele Synology Download Station und „Programm ausführen“ (es
-gibt Ordner, SABnzbd und NZBGet), die Quellen NZBKing und Easynews, und die
-Kategorie-Zuordnung. Wer das braucht, nimmt den
+gibt Ordner, SABnzbd und NZBGet), die Quellen NZBKing und Easynews, und die Auswahl
+einer Kategorie von Hand. Wer das braucht, nimmt den
 [Fork von nzb-monkey-go](https://github.com/baunauhau/nzb-monkey-go) mit derselben
 schnellen Suche.
 
@@ -299,6 +299,23 @@ password = "blockgeheim"
 connections = 8
 hours = 24
 ```
+
+### Kategorien
+
+```ini
+[categories]
+TV = "s\d+e\d+|s\d+ complete|staffel"
+Movies = "1080p|2160p|720p|bluray"
+```
+
+Die Kategorie geht mit der NZB an SABnzbd oder NZBGet (dort entscheidet sie über Ordner
+und Nachbearbeitung); das Ordner-Ziel legt die NZB mit `category_folder = true` unter
+`[folder]` in einen Unterordner dieses Namens. Die Muster sind reguläre Ausdrücke, geprüft
+gegen den Titel des Links, Groß- und Kleinschreibung egal; das erste passende gewinnt, der
+Name wird so geschrieben, wie das Ziel ihn kennt. Passt keins, gilt `category` aus
+`[sabnzbd]` bzw. `[nzbget]`. Für einen einzelnen Aufruf: `--category Movies`. Das Fenster
+nennt die gewählte Kategorie und warum. Aus nzb-monkey-go übernommen: `[CATEGORIZER]`,
+wenn dort `categorize = auto` stand (Auswahl von Hand, `manual`, gibt es nicht).
 
 ### NZBGet als Ziel
 

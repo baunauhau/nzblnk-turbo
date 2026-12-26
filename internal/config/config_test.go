@@ -303,3 +303,63 @@ func TestFAQExamples(t *testing.T) {
 		}
 	}
 }
+
+func TestCategories(t *testing.T) {
+	c, err := Load(write(t, "[sources]\norder = nzbindex\n[categories]\nTV = \"s\\d+e\\d+|staffel\"\nMovies = \"1080p|bluray\"\nall = \".\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Categories) != 3 || c.Categories[0].Name != "TV" || c.Categories[1].Name != "Movies" {
+		t.Fatalf("%+v", c.Categories)
+	}
+	for title, want := range map[string]string{
+		"Some.Show.S01E02.German.1080p": "TV", // the first match wins
+		"A.Movie.2026.BluRay":           "Movies",
+		"anything":                      "all",
+	} {
+		if got := c.CategoryFor(title).Name; got != want {
+			t.Errorf("%s: %q, want %q", title, got, want)
+		}
+	}
+	if (Config{}).CategoryFor("x").Name != "" {
+		t.Fatal("match without categories")
+	}
+	for text, want := range map[string]string{
+		"[categories]\ntv = \"s(\\d+\"\n": "[categories] tv: not a valid pattern",
+		"[categories]\ntv = \n":           "[categories] tv: the pattern is empty",
+	} {
+		if _, err := Load(write(t, text)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v", text, err)
+		}
+	}
+	// written and read again, in order and with the case of the names
+	p := filepath.Join(t.TempDir(), "c.conf")
+	if err := c.Write(p); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Load(p); err != nil || !reflect.DeepEqual(got.Categories, c.Categories) {
+		t.Fatalf("%+v %v", got.Categories, err)
+	}
+	// the template has commented examples only
+	tmpl := Default()
+	tmpl.DirectSearch.Host = "news.example.com"
+	if d, err := Load(write(t, tmpl.Text())); err != nil || len(d.Categories) != 0 ||
+		!strings.Contains(Default().Text(), "# tv = ") {
+		t.Fatalf("%+v %v", d.Categories, err)
+	}
+}
+
+func TestImportCategories(t *testing.T) {
+	old := "[GENERAL]\ncategorize = \"auto\"\n[CATEGORIZER]\nSeries = \"(s\\d+e\\d+)\"\nmovies = \"(x265|1080p)\"\n"
+	c, notes, err := Import(write(t, old))
+	if err != nil || len(c.Categories) != 2 || c.Categories[0] != (Category{"Series", `(s\d+e\d+)`}) {
+		t.Fatalf("%+v %v %v", c.Categories, notes, err)
+	}
+	c, notes, _ = Import(write(t, strings.Replace(old, "auto", "manual", 1)))
+	if len(c.Categories) != 0 || !strings.Contains(strings.Join(notes, " "), "manual") {
+		t.Fatalf("%+v %v", c.Categories, notes)
+	}
+	if c, _, _ := Import(write(t, strings.Replace(old, "auto", "off", 1))); len(c.Categories) != 0 {
+		t.Fatalf("off: %+v", c.Categories)
+	}
+}

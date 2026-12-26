@@ -59,6 +59,8 @@ type App struct {
 	// WidenTimeout: how long to wait before searching a twice as wide time window again
 	// when it held no complete post (0 = do not offer)
 	WidenTimeout time.Duration
+	// Category for the target ("" = the target's own)
+	Category string
 }
 
 // Result is the outcome of a request.
@@ -267,7 +269,7 @@ func (a *App) Run(ctx context.Context, l link.Link) (Result, error) {
 		return *best, nil
 	}
 	a.UI.Step("Sending to %s ...", a.Target.Name())
-	loc, err := a.Target.Send(ctx, []byte(text), targets.Meta{Title: l.Title, Password: l.Password})
+	loc, err := a.Target.Send(ctx, []byte(text), targets.Meta{Title: l.Title, Password: l.Password, Category: a.Category})
 	best.Location = loc
 	if err != nil && loc == "" {
 		return *best, fmt.Errorf("%s: %w", a.Target.Name(), err)

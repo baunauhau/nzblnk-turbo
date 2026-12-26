@@ -16,7 +16,7 @@ func Import(path string) (c Config, notes []string, err error) {
 		return Config{}, nil, err
 	}
 	defer f.Close()
-	in, err := parseINI(f)
+	in, _, keys, err := parseINIKeys(f)
 	if err != nil {
 		return Config{}, nil, fmt.Errorf("%s: %w", path, err)
 	}
@@ -38,8 +38,18 @@ func Import(path string) (c Config, notes []string, err error) {
 	r.int("general", "success_wait_time", &c.General.SuccessWait)
 	r.int("general", "error_wait_time", &c.General.ErrorWait)
 	r.bool("general", "debug", &c.General.Debug)
-	if v := strings.ToLower(in["general"]["categorize"]); v != "" && v != "off" {
-		note("categorize = %q is not supported (the category of the link or [sabnzbd] category is used)", v)
+	// [CATEGORIZER] name = regex; nzb-monkey-go used it with categorize = auto
+	switch v := strings.ToLower(in["general"]["categorize"]); v {
+	case "auto":
+		for _, k := range keys["categorizer"] {
+			c.Categories = append(c.Categories, Category{Name: k, Pattern: in["categorizer"][strings.ToLower(k)]})
+		}
+		if len(c.Categories) == 0 {
+			note("categorize = \"auto\", but [CATEGORIZER] has no patterns: no categories taken over")
+		}
+	case "", "off":
+	default:
+		note("categorize = %q is not supported: categories are chosen by the patterns in [categories]", v)
 	}
 	if p := in["execute"]["nzbsavepath"]; p != "" {
 		c.Folder.Path = expandHome(p)

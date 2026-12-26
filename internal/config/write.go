@@ -59,6 +59,12 @@ add_paused = %s
 # -100 very low, -50 low, 0 normal, 50 high, 100 very high, 900 force
 priority = %d
 
+[categories]
+# The category for the target, chosen by the title of the link: the first pattern that
+# matches wins (a regular expression, upper and lower case alike). Without a match, the
+# category of [sabnzbd] or [nzbget] is used; --category gives one for a single run. The
+# folder target puts the NZB into a sub-folder of that name with category_folder = true.
+%s
 [check]
 # An NZB counts as complete with at most this much missing
 max_missing_segments_percent = %s
@@ -89,12 +95,25 @@ header_index_max_mb = %d
 		q(c.SABnzbd.BasicAuthUser), q(c.SABnzbd.BasicAuthPass), q(c.SABnzbd.BasePath), q(c.SABnzbd.Category), b(c.SABnzbd.AddPaused),
 		q(c.NZBGet.Host), c.NZBGet.Port, b(c.NZBGet.SSL), b(c.NZBGet.SkipCheck), q(c.NZBGet.Username), q(c.NZBGet.Password),
 		q(c.NZBGet.BasePath), q(c.NZBGet.Category), b(c.NZBGet.AddPaused), c.NZBGet.Priority,
+		c.categoriesText(),
 		strconv.FormatFloat(c.Check.MaxMissingSegmentsPercent, 'f', -1, 64), c.Check.MaxMissingFiles,
 		q(strings.Join(c.Sources, ", ")),
 		q(c.DirectSearch.Host), c.DirectSearch.Port, b(c.DirectSearch.SSL), q(c.DirectSearch.Username), q(c.DirectSearch.Password),
 		c.DirectSearch.Connections, c.DirectSearch.Hours, c.DirectSearch.ForwardHours,
 		b(c.DirectSearch.DateCache), b(c.DirectSearch.HeaderIndex), c.DirectSearch.HeaderIndexMB,
 		c.moreServersText())
+}
+
+// categoriesText: the categories, or commented examples when there are none.
+func (c Config) categoriesText() string {
+	if len(c.Categories) == 0 {
+		return "# tv = \"s\\d+e\\d+|s\\d+ complete|staffel\"\n# movies = \"1080p|2160p|720p|bluray\"\n"
+	}
+	var b strings.Builder
+	for _, cat := range c.Categories {
+		fmt.Fprintf(&b, "%s = \"%s\"\n", cat.Name, cat.Pattern)
+	}
+	return b.String()
 }
 
 // moreServersText: the further servers, or a commented example when there are none.

@@ -22,6 +22,8 @@ type Config struct {
 	DirectSearch DirectSearch
 	// MoreServers: the sections [directsearch.<name>], in the order of the file
 	MoreServers []DirectSearch
+	// Categories: [categories], in the order of the file
+	Categories []Category
 	// Warnings: things in the file that are allowed but probably not meant
 	Warnings []string
 }
@@ -67,6 +69,23 @@ type NZBGet struct {
 	Category  string
 	AddPaused bool
 	Priority  int
+}
+
+// Category is a category for the target, chosen when Pattern (a regular expression, upper
+// and lower case alike) matches the title of the link.
+type Category struct {
+	Name    string
+	Pattern string
+}
+
+// CategoryFor returns the first category whose pattern matches title ("" if none).
+func (c Config) CategoryFor(title string) Category {
+	for _, cat := range c.Categories {
+		if re, err := regexp.Compile("(?i)" + cat.Pattern); err == nil && re.MatchString(title) {
+			return cat
+		}
+	}
+	return Category{}
 }
 
 // Check decides when an NZB is good enough.
@@ -160,7 +179,7 @@ func Load(path string) (Config, error) {
 		return Config{}, err
 	}
 	defer f.Close()
-	in, sections, err := parseINIOrder(f)
+	in, sections, keys, err := parseINIKeys(f)
 	if err != nil {
 		return Config{}, fmt.Errorf("%s: %w", path, err)
 	}
@@ -195,6 +214,9 @@ func Load(path string) (Config, error) {
 	r.str("nzbget", "category", &g.Category)
 	r.bool("nzbget", "add_paused", &g.AddPaused)
 	r.int("nzbget", "priority", &g.Priority)
+	for _, k := range keys["categories"] {
+		c.Categories = append(c.Categories, Category{Name: k, Pattern: in["categories"][strings.ToLower(k)]})
+	}
 	if v, ok := in["check"]["max_missing_segments_percent"]; ok && v != "" {
 		p, err := strconv.ParseFloat(v, 64)
 		if err != nil && r.err == nil {
@@ -285,6 +307,13 @@ func (c Config) Validate() error {
 	}
 	if len(c.Sources) == 0 {
 		bad("[sources] order is empty")
+	}
+	for _, cat := range c.Categories {
+		if cat.Pattern == "" {
+			bad("[categories] %s: the pattern is empty", cat.Name)
+		} else if _, err := regexp.Compile("(?i)" + cat.Pattern); err != nil {
+			bad("[categories] %s: not a valid pattern: %v", cat.Name, err)
+		}
 	}
 	seen := map[string]bool{}
 	for _, s := range c.Sources {
