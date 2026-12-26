@@ -299,6 +299,10 @@ func (a *App) Run(ctx context.Context, l link.Link) (Result, error) {
 				shown(e, "nothing found", false)
 				return false, windowed
 			}
+			if ctx.Err() != nil { // cancelled: said once, at the end
+				shown(e, "cancelled", false)
+				return false, false
+			}
 			a.UI.Warn("%s: %v", e.Name(), err)
 			shown(e, "failed", false)
 			return false, false

@@ -473,6 +473,10 @@ func Main(ctx context.Context, env Env, args []string) int {
 		}
 	}
 	log.Info("end", "took", time.Since(t0).Round(time.Millisecond), "err", err)
+	if err != nil && ctx.Err() != nil {
+		u.Warn("Cancelled")
+		return env.done(1, 0)
+	}
 	if err != nil {
 		u.Error("%v", err)
 		if logPath != "" {

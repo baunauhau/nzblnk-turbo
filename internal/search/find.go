@@ -144,6 +144,11 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 			req.Log(fmt.Sprintf(format, a...))
 		}
 	}
+	detail := func(format string, a ...any) {
+		if req.Detail != nil {
+			req.Detail(fmt.Sprintf(format, a...))
+		}
+	}
 	if req.DateMinSpan <= 0 {
 		req.DateMinSpan = dateMinSpan
 	}
@@ -244,12 +249,15 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 		}
 		dcap.Store(int32(max(4, req.Workers/4/max(1, pending))))
 		defer dcap.Store(0)
-		logf("Searching %s: articles %d to %d (%d), starting at %d", plan.Group, plan.First, plan.Last, plan.Size(), plan.Center)
+		// the console gets the size, the debug log the article numbers
+		logf("Searching %s: %s articles", plan.Group, count(plan.Size()))
+		detail("Searching %s: articles %d to %d (%d), starting at %d", plan.Group, plan.First, plan.Last, plan.Size(), plan.Center)
 		sreq := Request{Group: plan.Group, Header: req.Header, First: plan.First, Last: plan.Last,
 			Center: plan.Center, Workers: req.Workers, StopWhenComplete: req.StopWhenComplete, scan: req.scan, Watch: req.Watch}
 		if d, ok := req.Done[plan.Group]; ok {
 			sreq.Skip, sreq.Known = [2]int{d.First, d.Last}, d.Hits
-			logf("%s: articles %d to %d were read before: only the rest", plan.Group, d.First, d.Last)
+			logf("%s: %s articles were read before: only the rest", plan.Group, count(d.Last-d.First+1))
+			detail("%s: articles %d to %d were read before", plan.Group, d.First, d.Last)
 		}
 		if req.Probing && req.Workers >= 8 && plan.Size() >= probeMinRange && plan.Rate > 0 {
 			sreq.ProbeSpacing = max(int(plan.Rate*probeSecondsOfPost), probeMinSpacing)
@@ -277,7 +285,9 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 		}
 		out.Groups = append(out.Groups, gr)
 		if gr.Err != nil {
-			logf("%s: %v", plan.Group, gr.Err)
+			if ctx.Err() == nil { // cancelled: said once, at the end
+				logf("%s: %v", plan.Group, gr.Err)
+			}
 			return gr, false
 		}
 		if len(gr.Result.NZBs) == 0 {
@@ -715,3 +725,18 @@ func newest(points []DatePoint) time.Time {
 }
 
 func abs(x int) int { return max(x, -x) }
+
+// count writes an article count short: 950, 12.3 k, 2.17 M, 1.4 G.
+func count(n int) string {
+	f := float64(n)
+	switch {
+	case n < 1000:
+		return fmt.Sprint(n)
+	case n < 1_000_000:
+		return fmt.Sprintf("%.1f k", f/1e3)
+	case n < 1_000_000_000:
+		return fmt.Sprintf("%.2f M", f/1e6)
+	default:
+		return fmt.Sprintf("%.2f G", f/1e9)
+	}
+}

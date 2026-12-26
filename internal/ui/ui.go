@@ -16,12 +16,18 @@ import (
 
 // Terminal shows a run on the console.
 type Terminal struct {
-	Out    io.Writer
-	In     io.Reader
-	Color  bool // ANSI colours
-	Live   bool // overwrite the progress line (a real terminal)
+	Out   io.Writer
+	In    io.Reader
+	Color bool // ANSI colours
+	Live  bool // overwrite the progress line (a real terminal)
+	// VT: the terminal understands cursor codes; without them the progress line is
+	// cleared with spaces (the old Windows console)
+	VT bool
+	// Width of the terminal in columns (nil or 0: unknown); the progress line is cut to it,
+	// so that it never wraps (a wrapped line cannot be overwritten)
+	Width  func() int
 	mu     sync.Mutex
-	open   bool        // a progress line is shown
+	open   int         // length of the progress line shown (0 = none)
 	keys   chan []byte // the input, read in the background
 	rest   []byte      // input not used yet
 	skipLF bool        // a \r was the end of a line: a \n right after it belongs to it
@@ -31,7 +37,9 @@ type Terminal struct {
 // Console returns a Terminal on stdout/stdin; colours and the live line only on a terminal.
 func Console() *Terminal {
 	tty := term.IsTerminal(int(os.Stdout.Fd()))
-	return &Terminal{Out: os.Stdout, In: os.Stdin, Color: tty && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb", Live: tty}
+	vt := tty && os.Getenv("TERM") != "dumb" && enableVT(os.Stdout)
+	return &Terminal{Out: os.Stdout, In: os.Stdin, Color: vt && os.Getenv("NO_COLOR") == "", Live: tty, VT: vt,
+		Width: func() int { w, _, _ := term.GetSize(int(os.Stdout.Fd())); return w }}
 }
 
 const (
@@ -55,10 +63,15 @@ func (t *Terminal) print(color, prefix, format string, a ...any) {
 }
 
 func (t *Terminal) clearLine() {
-	if t.open {
-		fmt.Fprint(t.Out, "\r\x1b[2K")
-		t.open = false
+	if t.open == 0 {
+		return
 	}
+	if t.VT {
+		fmt.Fprint(t.Out, "\r\x1b[2K")
+	} else {
+		fmt.Fprint(t.Out, "\r"+strings.Repeat(" ", t.open)+"\r")
+	}
+	t.open = 0
 }
 
 func (t *Terminal) Step(format string, a ...any)    { t.print(bold, "", format, a...) }
@@ -76,8 +89,19 @@ func (t *Terminal) Progress(msg string) {
 		return
 	}
 	t.clearLine()
-	fmt.Fprintf(t.Out, "   %s", msg)
-	t.open = true
+	line := "   " + msg
+	w := 0
+	if t.Width != nil {
+		w = t.Width()
+	}
+	if w <= 0 {
+		w = 80
+	}
+	if r := []rune(line); len(r) > w-1 { // the last column would wrap on some consoles
+		line = string(r[:max(w-2, 1)]) + "…"
+	}
+	fmt.Fprint(t.Out, line)
+	t.open = max(len([]rune(line)), 1)
 }
 
 func (t *Terminal) readLine(timeout time.Duration) (string, bool) {
@@ -241,7 +265,7 @@ func (t *Terminal) AskDate(timeout time.Duration) (time.Time, bool, bool) {
 	for {
 		s, ok := t.readLine(wait)
 		if !ok {
-			fmt.Fprintln(t.Out)
+			fmt.Fprintln(t.Out, "(no answer)")
 			return time.Time{}, false, false
 		}
 		if s == "" {

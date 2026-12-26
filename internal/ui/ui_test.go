@@ -34,7 +34,7 @@ func TestParseHint(t *testing.T) {
 
 func TestOutput(t *testing.T) {
 	var out bytes.Buffer
-	u := &Terminal{Out: &out, Color: true, Live: true}
+	u := &Terminal{Out: &out, Color: true, Live: true, VT: true}
 	u.Progress("12 %")
 	u.Progress("50 %")
 	u.Step("Searching %s", "X")
@@ -140,5 +140,46 @@ func TestChoose(t *testing.T) {
 	go fmt.Fprintln(w, "yesterday")
 	if _, _, ok := u.AskDate(time.Second); !ok {
 		t.Fatal("the line typed after a timeout was lost")
+	}
+}
+
+// The progress line is cut to the terminal's width (a wrapped line cannot be overwritten)
+// and, without cursor codes (the old Windows console), cleared with spaces.
+func TestProgressLine(t *testing.T) {
+	var b strings.Builder
+	tm := &Terminal{Out: &b, Live: true, Width: func() int { return 20 }}
+	tm.Progress("Searching alt.binaries.test: articles 1 to 3000000")
+	tm.Info("done")
+	got := b.String()
+	if strings.Contains(got, "\x1b") {
+		t.Fatalf("cursor codes without VT: %q", got)
+	}
+	first, _, _ := strings.Cut(got, "\r")
+	if n := len([]rune(first)); n != 19 || !strings.HasSuffix(first, "…") {
+		t.Fatalf("%d runes: %q", n, first)
+	}
+	if !strings.Contains(got, "\r"+strings.Repeat(" ", 19)+"\r   done\n") {
+		t.Fatalf("not cleared with spaces: %q", got)
+	}
+	b.Reset()
+	tm.VT = true
+	tm.Progress("short")
+	tm.Info("next")
+	if got := b.String(); got != "   short\r\x1b[2K   next\n" {
+		t.Fatalf("%q", got)
+	}
+}
+
+// A date question without an answer ends its line with a word, not an empty line.
+func TestAskDateNoAnswer(t *testing.T) {
+	var b strings.Builder
+	r, w := io.Pipe()
+	defer w.Close()
+	tm := &Terminal{Out: &b, In: r, Live: true}
+	if _, _, ok := tm.AskDate(50 * time.Millisecond); ok {
+		t.Fatal("answered")
+	}
+	if !strings.HasSuffix(b.String(), "search back from now]: (no answer)\n") {
+		t.Fatalf("%q", b.String())
 	}
 }
