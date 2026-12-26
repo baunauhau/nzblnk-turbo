@@ -395,6 +395,10 @@ func Main(ctx context.Context, env Env, args []string) int {
 	}
 	searching := share.Search(env.Dirs.Cache, hosts...)
 	defer searching()
+	// the local index (tiles): looked up before the search, filled by the direct search
+	tileStore := tiles.NewStore(filepath.Join(env.Dirs.Cache, "tiles"))
+	convertHeaderIndex(env.Dirs.Cache, tileStore, log)
+	a.Seen = tileStore
 	for _, s := range cfg.Sources {
 		switch {
 		case s == "nzbindex":
@@ -429,9 +433,10 @@ func Main(ctx context.Context, env Env, args []string) int {
 				dc := index.NewDateCache(filepath.Join(cache, "dates"), d.Host)
 				dc.Err = func(err error) { log.Warn("date cache", "err", err) }
 				de.Dates = dc
-			}
-			if d.HeaderIndex {
-				de.Index = index.NewHeaderIndex(filepath.Join(cache, "headers"), d.Host, d.HeaderIndexMB)
+				if d.HeaderIndex {
+					// the names a scan reads go to the tiles, dated by the date points
+					de.Index = &tiles.SearchIndex{Store: tileStore, Dates: dc}
+				}
 			}
 			a.Engines = append(a.Engines, de)
 		}
@@ -973,4 +978,24 @@ func (env Env) indexView(ctx context.Context, cfgPath string, port int) int {
 		return 1
 	}
 	return 0
+}
+
+// convertHeaderIndex imports the old header index (cache/headers) into the tiles once;
+// the direct search writes tiles since. A marker file records the conversion.
+func convertHeaderIndex(cache string, st *tiles.Store, log *slog.Logger) {
+	dir := filepath.Join(cache, "headers")
+	marker := filepath.Join(dir, "CONVERTED-TO-TILES")
+	if _, err := os.Stat(dir); err != nil {
+		return
+	}
+	if _, err := os.Stat(marker); err == nil {
+		return
+	}
+	rep, err := tiles.ImportCache(cache, st)
+	if err != nil {
+		log.Warn("header index: conversion to tiles failed", "err", err)
+		return
+	}
+	os.WriteFile(marker, []byte("The names of this header index are in ../tiles (imported once); it is no longer written.\n"), 0o644)
+	log.Info("header index converted to tiles", "names", rep.Names, "undated", rep.Undated, "shards", rep.Shards)
 }

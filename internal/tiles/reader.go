@@ -3,14 +3,11 @@ package tiles
 import (
 	"context"
 	"errors"
-	"html"
 	"sort"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/baunauhau/nzblnk-turbo/internal/index"
 	"github.com/baunauhau/nzblnk-turbo/internal/nntp"
 	"github.com/baunauhau/nzblnk-turbo/internal/nzb"
 	"github.com/baunauhau/nzblnk-turbo/internal/pool"
@@ -180,7 +177,7 @@ func readChunks(ctx context.Context, pl *pool.Pool, group string, ranges []nntp.
 			err = conn.OverviewPipelined(cctx, []nntp.Range{pt.r}, func(_, _ int, line []byte) error {
 				last.Store(time.Now().UnixNano())
 				if o, err := nzb.ParseOverview(string(line)); err == nil {
-					lines = append(lines, seenLine{index.SubjectHashes(html.UnescapeString(strings.ToValidUTF8(o.Subject, ""))), o.Date})
+					lines = append(lines, seenLine{subjectHashes(o.Subject), o.Date})
 				}
 				n++
 				for d := pt.done.Load(); n > d; d = pt.done.Load() {

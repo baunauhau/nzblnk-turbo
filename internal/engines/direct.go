@@ -77,6 +77,19 @@ func (d *Direct) Search(ctx context.Context, q Query) (*nzbparser.Nzb, error) {
 	}
 	res, err := search.Find(ctx, d.Pool, freq)
 	d.lastKey, d.lastRead = key, res.Read()
+	if q.Seen && w <= 1 && err == nil && len(res.NZBs) == 0 && ctx.Err() == nil {
+		// not where the local index saw it: the link's window, without what was read
+		wide := q
+		wide.PostFrom, wide.PostTo, wide.Seen = time.Time{}, time.Time{}, false
+		freq.From, freq.To, freq.Center = Window(wide, d.Hours, d.Forward, d.NoDate, now)
+		freq.Done = res.Read()
+		if q.Progress != nil {
+			q.Progress(fmt.Sprintf("Not where the local index saw it: reading %s to %s",
+				freq.From.Format("2006-01-02 15:04"), freq.To.Format("2006-01-02 15:04")))
+		}
+		res, err = search.Find(ctx, d.Pool, freq)
+		d.lastRead = res.Read()
+	}
 	var best *nzbparser.Nzb
 	for _, n := range res.NZBs {
 		if nzb.Complete(n) {
