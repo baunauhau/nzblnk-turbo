@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/baunauhau/nzblnk-turbo/internal/index"
@@ -209,7 +211,9 @@ func Handler(st *Store, cacheDir string, cr *Crawler) http.Handler {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write(viewHTML)
 	})
+	fresh := &reimport{st: st, cache: cacheDir}
 	mux.HandleFunc("GET /api/view", func(w http.ResponseWriter, r *http.Request) {
+		fresh.check() // names from searches since the start
 		conns, maxConns := 10, 0
 		var live map[string][]search.DatePoint
 		if cr != nil {
@@ -294,6 +298,42 @@ func Handler(st *Store, cacheDir string, cr *Crawler) http.Handler {
 		writeJSON(w, cr.SetConnections(v.N))
 	})
 	return localOnly(mux)
+}
+
+// reimport imports the local header index again when it has changed (searches from
+// links add names to it while the page runs); checked at most every 10 s.
+type reimport struct {
+	st      *Store
+	cache   string
+	mu      sync.Mutex
+	checked time.Time
+	seen    time.Time
+}
+
+func (x *reimport) check() {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if time.Since(x.checked) < 10*time.Second {
+		return
+	}
+	x.checked = time.Now()
+	var newest time.Time
+	filepath.WalkDir(filepath.Join(x.cache, "headers"), func(_ string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			if fi, err := d.Info(); err == nil && fi.ModTime().After(newest) {
+				newest = fi.ModTime()
+			}
+		}
+		return nil
+	})
+	if x.seen.IsZero() {
+		x.seen = newest // imported at the start
+		return
+	}
+	if newest.After(x.seen) {
+		x.seen = newest
+		ImportCache(x.cache, x.st)
+	}
 }
 
 // Serve runs the page on 127.0.0.1 (port 0 = any free one) until ctx ends; ready gets the
