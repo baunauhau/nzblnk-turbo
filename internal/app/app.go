@@ -110,6 +110,15 @@ func better(a, b Check) bool {
 	return a.Files > b.Files
 }
 
+// Limits for dating a post by the files a source found: files spread over more than
+// postSpanMax are not one upload (often single files posted again much later, to fill
+// gaps), and files further than linkDateSlack from the date of the link belong to another
+// upload than the one the link means. Their dates are not used then.
+const (
+	postSpanMax   = 72 * time.Hour
+	linkDateSlack = 7 * 24 * time.Hour
+)
+
 // notePost: the files of a partly found post tell the later direct searches where to read
 // (Query.PostFrom, PostTo), and give a link without a date one.
 func (a *App) notePost(q *engines.Query, n *nzbparser.Nzb) {
@@ -128,6 +137,23 @@ func (a *App) notePost(q *engines.Query, n *nzbparser.Nzb) {
 	}
 	if from.IsZero() {
 		return
+	}
+	day := func(t time.Time) string { return t.Local().Format("02.01.2006") }
+	if to.Sub(from) > postSpanMax {
+		a.UI.Info("The files found are dated %s to %s, not one upload: their dates are not used", day(from), day(to))
+		a.Log.Info("post dates not used: spread", "from", from, "to", to)
+		return
+	}
+	if !q.Date.IsZero() {
+		end := q.Date
+		if !q.Exact {
+			end = end.Add(24 * time.Hour)
+		}
+		if from.After(end.Add(linkDateSlack)) || to.Before(q.Date.Add(-linkDateSlack)) {
+			a.UI.Info("The files found are dated %s, far from the date of the link (%s): searching around the link's date", day(from), day(q.Date))
+			a.Log.Info("post dates not used: far from the link", "from", from, "to", to, "link", q.Date)
+			return
+		}
 	}
 	q.PostFrom, q.PostTo = from, to
 	if q.Date.IsZero() {

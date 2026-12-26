@@ -314,11 +314,30 @@ func TestRunPostDates(t *testing.T) {
 		t.Fatalf("second server query %+v", d2.q)
 	}
 	// a link with a date keeps it; only the post span is added
-	day := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	day := time.Unix(1700000000, 0).Add(-30 * time.Hour).Truncate(24 * time.Hour)
 	d1.calls = 0
 	a.Run(context.Background(), link.Link{Header: "Post", Groups: []string{"a.b.t"}, Date: day})
 	if !d1.q.Date.Equal(day) || d1.q.Exact || !d1.q.PostFrom.Equal(at) {
 		t.Fatalf("dated link: %+v", d1.q)
+	}
+	// files years away from the date of the link (posted again later): the link's date
+	// applies, no span
+	old := time.Date(2016, 8, 6, 0, 0, 0, 0, time.Local)
+	u.lines = nil
+	a.Run(context.Background(), link.Link{Header: "Post", Groups: []string{"a.b.t"}, Date: old})
+	if !d1.q.PostFrom.IsZero() || !d1.q.Date.Equal(old) || !strings.Contains(strings.Join(u.lines, "\n"), "far from the date of the link") {
+		t.Fatalf("far: %+v\n%v", d1.q, u.lines)
+	}
+	// files spread over weeks: not one upload, no span, and a link without a date is asked
+	spread := post(10, 6, 2, 2)
+	for i := range spread.Files {
+		spread.Files[i].Date = 1700000000 + i*10*86400
+	}
+	web.n = spread
+	u.lines, u.asked = nil, 0
+	a.Run(context.Background(), link.Link{Header: "Post", Groups: []string{"a.b.t"}})
+	if !d1.q.PostFrom.IsZero() || u.asked != 1 || !strings.Contains(strings.Join(u.lines, "\n"), "not one upload") {
+		t.Fatalf("spread: %+v asked %d\n%v", d1.q, u.asked, u.lines)
 	}
 	// nothing found before: no span
 	web.n, web.err = nil, engines.ErrNotFound
