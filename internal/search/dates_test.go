@@ -254,7 +254,7 @@ func TestDatesSlowProbes(t *testing.T) {
 	for _, b := range res {
 		checkBracket(t, b, o)
 	}
-	if d := time.Since(t0); d > 2*time.Second {
+	if d := time.Since(t0); d >= o.Stall { // the hedges answered: nothing waited for the stall
 		t.Errorf("took %s with hanging probes (stall timeout %s)", d, o.Stall)
 	}
 }
