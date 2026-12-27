@@ -1,11 +1,8 @@
 package tiles
 
 import (
-	"cmp"
 	"context"
 	"errors"
-	"maps"
-	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -15,7 +12,6 @@ import (
 	"github.com/baunauhau/nzblnk-turbo/internal/nntp"
 	"github.com/baunauhau/nzblnk-turbo/internal/nzb"
 	"github.com/baunauhau/nzblnk-turbo/internal/pool"
-	"github.com/baunauhau/nzblnk-turbo/internal/search"
 )
 
 // Hedge tunes readChunks. Servers answer parts of old months very unevenly (the same
@@ -65,15 +61,13 @@ type seenLine struct {
 }
 
 // readChunks reads the overview of the ranges with workers connections; commit gets a
-// part's lines (with its owner) once a copy has read it completely. With subjects, only
-// the Subject header is read (a quarter of the bytes, 2-3 times as fast): the lines have
-// no dates.
+// part's lines (with its owner) once a copy has read it completely.
 //
 // limit (may change while it runs) caps the connections in use: workers above it stop,
 // cutting their parts short, which are read again later (a search from a link was started
 // and gets the connections).
 func readChunks(ctx context.Context, pl *pool.Pool, group string, ranges []nntp.Range, owner []int, workers int, limit *atomic.Int32,
-	p *progress, h Hedge, subjects bool, commit func(owner int, lines []seenLine, n int64)) error {
+	p *progress, h Hedge, commit func(owner int, lines []seenLine, n int64)) error {
 	var mu sync.Mutex
 	cond := sync.NewCond(&mu)
 	todo := make([]*part, len(ranges))
@@ -183,7 +177,11 @@ func readChunks(ctx context.Context, pl *pool.Pool, group string, ranges []nntp.
 		n := int64(0)
 		conn, err := pl.Get(cctx, group)
 		if err == nil {
-			got := func() {
+			err = conn.OverviewPipelined(cctx, []nntp.Range{pt.r}, func(_, _ int, line []byte) error {
+				last.Store(time.Now().UnixNano())
+				if o, err := nzb.ParseOverview(string(line)); err == nil {
+					lines = append(lines, seenLine{subjectHashes(o.Subject), index.OneSegment(o.Subject), o.Date, o.Number})
+				}
 				n++
 				for d := pt.done.Load(); n > d; d = pt.done.Load() {
 					if pt.done.CompareAndSwap(d, n) {
@@ -191,25 +189,8 @@ func readChunks(ctx context.Context, pl *pool.Pool, group string, ranges []nntp.
 						break
 					}
 				}
-			}
-			if subjects {
-				err = conn.HeadersPipelined(cctx, []nntp.Range{pt.r}, func(_, num int, subject []byte) error {
-					last.Store(time.Now().UnixNano())
-					s := string(subject)
-					lines = append(lines, seenLine{subjectHashes(s), index.OneSegment(s), time.Time{}, num})
-					got()
-					return nil
-				})
-			} else {
-				err = conn.OverviewPipelined(cctx, []nntp.Range{pt.r}, func(_, _ int, line []byte) error {
-					last.Store(time.Now().UnixNano())
-					if o, err := nzb.ParseOverview(string(line)); err == nil {
-						lines = append(lines, seenLine{subjectHashes(o.Subject), index.OneSegment(o.Subject), o.Date, o.Number})
-					}
-					got()
-					return nil
-				})
-			}
+				return nil
+			})
 			if err == nil && w < int(limit.Load()) {
 				pl.Put(conn)
 			} else {
@@ -275,141 +256,4 @@ func readChunks(ctx context.Context, pl *pool.Pool, group string, ranges []nntp.
 		return err
 	}
 	return failed
-}
-
-// dateSamples: the most dates fetched for a day's names; with more names, the others get
-// theirs between the nearest (a date every ~17 s of a day: still the right minute). Each
-// date is a request (~50 ms; 5,000 on 50 connections take ~5 s).
-const dateSamples = 5000
-
-// spread: at most n of the articles, evenly over them (the first and the last included).
-func spread(arts []int, n int) []int {
-	if len(arts) <= n {
-		return arts
-	}
-	slices.Sort(arts)
-	out := make([]int, 0, n)
-	for i := range n {
-		out = append(out, arts[i*(len(arts)-1)/(n-1)])
-	}
-	return out
-}
-
-// dateBatchTimeout: the most a batch of date lookups may take on one connection.
-var dateBatchTimeout = 15 * time.Second
-
-// articleDates reads the Date header of the articles with up to workers connections.
-// Articles close together are asked for in one range (a few lines more cost less than a
-// request); every date read is returned, not only those asked for.
-func articleDates(ctx context.Context, pl *pool.Pool, group string, arts []int, workers int) (map[int]time.Time, error) {
-	out := map[int]time.Time{}
-	if len(arts) == 0 {
-		return out, nil
-	}
-	slices.Sort(arts)
-	arts = slices.Compact(arts)
-	const gap, span, batch = 4, 64, 50
-	var ranges []nntp.Range
-	for _, a := range arts {
-		if n := len(ranges); n > 0 && a-ranges[n-1].Last <= gap && a-ranges[n-1].First < span {
-			ranges[n-1].Last = a
-			continue
-		}
-		ranges = append(ranges, nntp.Range{First: a, Last: a})
-	}
-	work := make(chan []nntp.Range)
-	go func() {
-		defer close(work)
-		for i := 0; i < len(ranges); i += batch {
-			select {
-			case work <- ranges[i:min(i+batch, len(ranges))]:
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
-	var mu sync.Mutex
-	var first error
-	var wg sync.WaitGroup
-	for range max(1, workers) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for rs := range work {
-				var err error
-				for try := 0; try < 4; try++ {
-					var conn *nntp.Conn
-					if conn, err = pl.Get(ctx, group); err != nil {
-						break
-					}
-					got := map[int]time.Time{}
-					// a connection that stops answering is given up: a batch takes ~1 s
-					bctx, cancel := context.WithTimeout(ctx, dateBatchTimeout)
-					stop := context.AfterFunc(bctx, conn.Abort)
-					err = conn.HeaderPipelined(bctx, "Date", rs, func(_, num int, v []byte) error {
-						if t, err := nzb.ParseDate(string(v)); err == nil {
-							got[num] = t
-						}
-						return nil
-					})
-					stop()
-					cancel()
-					if err != nil {
-						pl.Discard(conn)
-						if ctx.Err() != nil {
-							break
-						}
-						continue
-					}
-					pl.Put(conn)
-					mu.Lock()
-					maps.Copy(out, got)
-					mu.Unlock()
-					break
-				}
-				if err != nil {
-					mu.Lock()
-					first = cmp.Or(first, err)
-					mu.Unlock()
-				}
-			}
-		}()
-	}
-	wg.Wait()
-	if first != nil && len(out) == 0 {
-		return nil, first
-	}
-	return out, ctx.Err()
-}
-
-// nearestDate: the date of an article from the dates read; an article without one gets
-// the date of its neighbours (between them by its number), or of the day's middle.
-func nearestDate(dates map[int]time.Time, from, to time.Time) func(art int) time.Time {
-	arts := slices.Sorted(maps.Keys(dates))
-	return func(art int) time.Time {
-		if t, ok := dates[art]; ok {
-			return t
-		}
-		i, _ := slices.BinarySearch(arts, art)
-		switch {
-		case len(arts) == 0:
-			return from.Add(to.Sub(from) / 2)
-		case i == 0:
-			return dates[arts[0]]
-		case i == len(arts):
-			return dates[arts[len(arts)-1]]
-		}
-		a, b := arts[i-1], arts[i]
-		ta, tb := dates[a], dates[b]
-		return ta.Add(time.Duration(float64(tb.Sub(ta)) * float64(art-a) / float64(b-a)))
-	}
-}
-
-// readPoints: the slot points (slotPoints) of the dates read.
-func readPoints(dates map[int]time.Time) []search.DatePoint {
-	lines := make([]seenLine, 0, len(dates))
-	for a, t := range dates {
-		lines = append(lines, seenLine{date: t, article: a})
-	}
-	return slotPoints(lines)
 }

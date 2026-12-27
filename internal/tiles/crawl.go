@@ -131,9 +131,6 @@ type Crawler struct {
 	// Dates keeps the date points (the cache the direct search uses as well)
 	Dates func(server string) search.DateCache
 	Host  string
-	// FullLines: reads whole overview lines (each with its date) instead of only the
-	// subjects and then the date of each kept name's first article
-	FullLines bool
 	// MaxConns: the most connections a job may use (the plan's limit for this program)
 	MaxConns int
 	Now      func() time.Time
@@ -766,7 +763,7 @@ func (c *Crawler) check(ctx context.Context, pl *pool.Pool, dc search.DateCache,
 	}
 	var mu sync.Mutex
 	perDay := map[int]*names{}
-	err = readChunks(ctx, pl, j.Group, ranges, owner, conns, limit, p, c.hedge(), false, func(d int, lines []seenLine, n int64) {
+	err = readChunks(ctx, pl, j.Group, ranges, owner, conns, limit, p, c.hedge(), func(d int, lines []seenLine, n int64) {
 		mu.Lock()
 		defer mu.Unlock()
 		x := perDay[d]
@@ -775,7 +772,7 @@ func (c *Crawler) check(ctx context.Context, pl *pool.Pool, dc search.DateCache,
 			perDay[d] = x
 		}
 		for _, l := range lines {
-			x.add(l.hashes, l.date, l.single, l.article)
+			x.add(l.hashes, l.date, l.single)
 		}
 	})
 	if err != nil {
@@ -1042,27 +1039,7 @@ func (c *Crawler) crawl(ctx context.Context, pl *pool.Pool, dc search.DateCache,
 	var done uint64
 	var kept, ones int64
 	var putErr error
-	subjects := !c.FullLines
-	var dating sync.WaitGroup // days whose names get their dates
-	var commit func(d int, lines []seenLine, n int64)
-	finish := func(d int, x *names, pts []search.DatePoint) { // under mu
-		recs := x.records(start, 1<<(d-1))
-		if err := put(1<<(d-1), articles[d], recs); err != nil && putErr == nil {
-			putErr = err
-		}
-		// the dates read fill the date cache: a point in every slot of the day, if the day
-		// gave names worth keeping
-		if len(recs) > 0 && len(pts) > 0 {
-			dc.Add(j.Group, pts)
-		}
-		done |= 1 << (d - 1)
-		kept += int64(len(recs))
-		x.mu.Lock()
-		ones += x.ones
-		x.mu.Unlock()
-		p.names.Store(kept)
-	}
-	commit = func(d int, lines []seenLine, n int64) {
+	commit := func(d int, lines []seenLine, n int64) {
 		mu.Lock()
 		defer mu.Unlock()
 		x := perDay[d]
@@ -1071,42 +1048,32 @@ func (c *Crawler) crawl(ctx context.Context, pl *pool.Pool, dc search.DateCache,
 			perDay[d] = x
 		}
 		for _, l := range lines {
-			x.add(l.hashes, l.date, l.single, l.article)
+			x.add(l.hashes, l.date, l.single)
 		}
-		if !subjects {
-			dayPts[d] = append(dayPts[d], slotPoints(lines)...)
-		}
+		dayPts[d] = append(dayPts[d], slotPoints(lines)...)
 		articles[d] += n
 		if pending[d]--; pending[d] > 0 {
 			return
 		}
-		pts := dayPts[d]
+		recs := x.records(start, 1<<(d-1))
+		if err := put(1<<(d-1), articles[d], recs); err != nil && putErr == nil {
+			putErr = err
+		}
+		// the dates read fill the date cache: a point in every slot of the day, if the day
+		// gave names worth keeping
+		if len(recs) > 0 && len(dayPts[d]) > 0 {
+			dc.Add(j.Group, dayPts[d])
+		}
 		delete(perDay, d)
 		delete(dayPts, d)
-		if !subjects {
-			finish(d, x, pts)
-			return
-		}
-		// read without dates: the first article of each name kept gets its date, then the
-		// day is written (beside the reads still running)
-		dating.Add(1)
-		go func() {
-			defer dating.Done()
-			dates, err := articleDates(ctx, pl, j.Group, spread(x.undated(), dateSamples), conns)
-			mu.Lock()
-			defer mu.Unlock()
-			if err != nil {
-				if putErr == nil {
-					putErr = err
-				}
-				return
-			}
-			x.date(nearestDate(dates, day(d), day(d+1)))
-			finish(d, x, readPoints(dates))
-		}()
+		done |= 1 << (d - 1)
+		kept += int64(len(recs))
+		x.mu.Lock()
+		ones += x.ones
+		x.mu.Unlock()
+		p.names.Store(kept)
 	}
-	err = readChunks(ctx, pl, j.Group, ranges, owner, conns, limit, p, c.hedge(), subjects, commit)
-	dating.Wait()
+	err = readChunks(ctx, pl, j.Group, ranges, owner, conns, limit, p, c.hedge(), commit)
 	c.Store.Compact(j.Group, j.Month) // the day shards of the month as one
 	if err != nil {
 		return "", err
@@ -1154,7 +1121,6 @@ type names struct {
 	p      *progress
 	seen   map[uint64]nameSeen // this window
 	kept   map[uint64]time.Time
-	first  map[uint64]int  // the first article of each kept name (its date may come later)
 	one    map[uint64]bool // kept only as the name of a single-article file
 	ones   int64           // of the records given out, those
 	window int
@@ -1163,14 +1129,13 @@ type names struct {
 type nameSeen struct {
 	n     int
 	first time.Time
-	art   int
 }
 
 func newNames(p *progress) *names {
-	return &names{p: p, seen: map[uint64]nameSeen{}, kept: map[uint64]time.Time{}, first: map[uint64]int{}, one: map[uint64]bool{}, window: 2_000_000}
+	return &names{p: p, seen: map[uint64]nameSeen{}, kept: map[uint64]time.Time{}, one: map[uint64]bool{}, window: 2_000_000}
 }
 
-func (x *names) add(hs []uint64, date time.Time, single bool, art int) {
+func (x *names) add(hs []uint64, date time.Time, single bool) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	for _, h := range hs {
@@ -1179,9 +1144,6 @@ func (x *names) add(hs []uint64, date time.Time, single bool, art int) {
 			if !date.IsZero() && date.Before(t) {
 				x.kept[h] = date
 			}
-			if a := x.first[h]; art > 0 && (a == 0 || art < a) {
-				x.first[h] = art
-			}
 			continue
 		}
 		s := x.seen[h]
@@ -1189,14 +1151,11 @@ func (x *names) add(hs []uint64, date time.Time, single bool, art int) {
 		if s.first.IsZero() || (!date.IsZero() && date.Before(s.first)) {
 			s.first = date
 		}
-		if art > 0 && (s.art == 0 || art < s.art) {
-			s.art = art
-		}
 		if s.n >= 2 || single {
 			if s.n < 2 {
 				x.one[h] = true
 			}
-			x.kept[h], x.first[h] = s.first, s.art
+			x.kept[h] = s.first
 			delete(x.seen, h)
 			continue
 		}
@@ -1204,30 +1163,6 @@ func (x *names) add(hs []uint64, date time.Time, single bool, art int) {
 	}
 	if len(x.seen) >= x.window {
 		x.seen = map[uint64]nameSeen{} // names seen once in a whole window are dropped
-	}
-}
-
-// undated: the first articles of the kept names without a date (read without dates).
-func (x *names) undated() []int {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	var out []int
-	for h, t := range x.kept {
-		if t.IsZero() && x.first[h] > 0 {
-			out = append(out, x.first[h])
-		}
-	}
-	return out
-}
-
-// date gives the kept names without a date the date of their first article.
-func (x *names) date(at func(art int) time.Time) {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	for h, t := range x.kept {
-		if t.IsZero() && x.first[h] > 0 {
-			x.kept[h] = at(x.first[h])
-		}
 	}
 }
 

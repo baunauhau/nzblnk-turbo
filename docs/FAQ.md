@@ -702,11 +702,6 @@ und eine Pixelzeile pro Datumspunkt alle 3 Stunden. Was gerade gelesen oder dati
 leuchtet auf. **▶ now** in der Pipeline startet einen wartenden Job sofort (der laufende
 pausiert).
 
-**Was gelesen wird:** nur der Betreff jedes Artikels (etwa ein Viertel der Bytes der
-ganzen Übersichtszeile, 2–3-mal so schnell); für jeden behaltenen Namen holt der Index
-danach das Datum seines ersten Artikels an diesem Tag (bei mehr als 5.000 Namen eines
-Tages 5.000 Stichproben, die übrigen dazwischen: ein Datum alle paar Sekunden Postingzeit).
-
 **Prüfen:** **🔎 check** (für einen Tag, einen Monat, ein Jahr oder die ganze Gruppe) liest
 drei Stichproben von je 3.000 Zeilen pro gelesenem Tag (etwa 0,6 MB) und vergleicht ihre
 Namen mit dem Index. Fehlen bei einem Tag mehr als 1 % (mindestens 3), wird er neu gelesen

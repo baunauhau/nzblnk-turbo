@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"slices"
 	"testing"
 	"time"
 
@@ -176,7 +175,7 @@ func TestCrawlSlowParts(t *testing.T) {
 	hang, slow := -1, -1
 	cr, st := crawlServer(t, testkit.Faults{
 		Stall: func(cmd string, first, last int) (int, bool) {
-			if cmd != "XOVER" && cmd != "XHDR" || first > 45_000 || last < 45_000 {
+			if cmd != "XOVER" || first > 45_000 || last < 45_000 {
 				return 0, false
 			}
 			mu.Lock()
@@ -187,7 +186,7 @@ func TestCrawlSlowParts(t *testing.T) {
 			return 10, count(first) == 1
 		},
 		DelayFor: func(group, cmd string, first, last int) time.Duration {
-			if cmd != "XOVER" && cmd != "XHDR" || first > 65_000 || last < 65_000 {
+			if cmd != "XOVER" || first > 65_000 || last < 65_000 {
 				return 0
 			}
 			mu.Lock()
@@ -245,7 +244,7 @@ func TestOnDays(t *testing.T) {
 // end up as one.
 func TestCrawlPauseResume(t *testing.T) {
 	cr, st := crawlServer(t, testkit.Faults{DelayFor: func(group, cmd string, first, last int) time.Duration {
-		if (cmd == "XOVER" || cmd == "XHDR") && last-first > 1_000 {
+		if cmd == "XOVER" && last-first > 1_000 {
 			return 150 * time.Millisecond
 		}
 		return 0
@@ -286,7 +285,7 @@ func TestCrawlPauseResume(t *testing.T) {
 // says so; afterwards it goes on with all, and nothing is lost or read twice.
 func TestCrawlGivesWay(t *testing.T) {
 	cr, st, srv := crawlServer2(t, testkit.Faults{DelayFor: func(group, cmd string, first, last int) time.Duration {
-		if (cmd == "XOVER" || cmd == "XHDR") && last-first > 1_000 {
+		if cmd == "XOVER" && last-first > 1_000 {
 			return time.Second
 		}
 		return 0
@@ -328,7 +327,7 @@ func TestCrawlGivesWay(t *testing.T) {
 // uses only the plan's rest, and all again once it is done.
 func TestCrawlLeavesDownloader(t *testing.T) {
 	cr, st, srv := crawlServer2(t, testkit.Faults{DelayFor: func(group, cmd string, first, last int) time.Duration {
-		if (cmd == "XOVER" || cmd == "XHDR") && last-first > 1_000 {
+		if cmd == "XOVER" && last-first > 1_000 {
 			return time.Second
 		}
 		return 0
@@ -474,7 +473,7 @@ func TestSlotPoints(t *testing.T) {
 // forced one finishes, then the queue goes on without the paused one.
 func TestCrawlForce(t *testing.T) {
 	cr, st := crawlServer(t, testkit.Faults{DelayFor: func(group, cmd string, first, last int) time.Duration {
-		if (cmd == "XOVER" || cmd == "XHDR") && last-first > 1_000 {
+		if cmd == "XOVER" && last-first > 1_000 {
 			return 150 * time.Millisecond
 		}
 		return 0
@@ -526,7 +525,7 @@ func TestCrawlForce(t *testing.T) {
 // a job names the server; a server whose budget is read takes no more jobs.
 func TestCrawlTwoServers(t *testing.T) {
 	slow := testkit.Faults{DelayFor: func(group, cmd string, first, last int) time.Duration {
-		if (cmd == "XOVER" || cmd == "XHDR") && last-first > 1_000 {
+		if cmd == "XOVER" && last-first > 1_000 {
 			return 100 * time.Millisecond
 		}
 		return 0
@@ -594,10 +593,10 @@ func TestCrawlTwoServers(t *testing.T) {
 func TestNamesSingle(t *testing.T) {
 	x := newNames(&progress{})
 	at := time.Date(2016, 8, 2, 10, 0, 0, 0, time.UTC)
-	x.add([]uint64{1}, at, false, 10) // a random subject, once
-	x.add([]uint64{2}, at, true, 11)  // "book.epub" yEnc (1/1)
-	x.add([]uint64{3}, at, false, 12) // a file of two articles
-	x.add([]uint64{3}, at.Add(time.Minute), false, 13)
+	x.add([]uint64{1}, at, false) // a random subject, once
+	x.add([]uint64{2}, at, true)  // "book.epub" yEnc (1/1)
+	x.add([]uint64{3}, at, false) // a file of two articles
+	x.add([]uint64{3}, at.Add(time.Minute), false)
 	if _, ok := x.kept[1]; ok || len(x.kept) != 2 {
 		t.Fatalf("kept %v", x.kept)
 	}
@@ -606,7 +605,7 @@ func TestNamesSingle(t *testing.T) {
 // TestCrawlDatesBeside: a date job runs beside a read on the same server, not after it.
 func TestCrawlDatesBeside(t *testing.T) {
 	cr, _ := crawlServer(t, testkit.Faults{DelayFor: func(group, cmd string, first, last int) time.Duration {
-		if (cmd == "XOVER" || cmd == "XHDR") && last-first > 1_000 {
+		if cmd == "XOVER" && last-first > 1_000 {
 			return 150 * time.Millisecond
 		}
 		return 0
@@ -708,53 +707,6 @@ func TestDropDays(t *testing.T) {
 	}
 }
 
-// TestCrawlSubjectsDated: a day read as subjects, its names dated by their first article
-// afterwards, gives the same names at the same minutes as a read of whole lines; the
-// date cache gets points of that day as well.
-func TestCrawlSubjectsDated(t *testing.T) {
-	read := func(full bool) (map[uint64]uint16, *Crawler) {
-		cr, st := crawlServer(t)
-		cr.FullLines = full
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		go cr.Run(ctx)
-		cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016-08-12"})
-		if j := waitJobs(t, cr)[0]; j.State != StateDone || j.Names == 0 {
-			t.Fatalf("full %v: %+v", full, j)
-		}
-		out := map[uint64]uint16{}
-		sfs, _ := st.shards("alt.binaries.test")
-		for _, sf := range sfs {
-			data, _ := os.ReadFile(sf.path)
-			sh, _ := Decode(data)
-			for _, r := range sh.Records {
-				out[r.Hash] = r.Minute
-			}
-		}
-		return out, cr
-	}
-	full, _ := read(true)
-	subj, cr := read(false)
-	if len(full) == 0 || len(subj) != len(full) {
-		t.Fatalf("names: %d read whole, %d as subjects", len(full), len(subj))
-	}
-	for h, m := range full {
-		if subj[h] != m {
-			t.Fatalf("name %x: minute %d read whole, %d as subjects", h, m, subj[h])
-		}
-	}
-	day := time.Date(2016, 8, 12, 0, 0, 0, 0, time.UTC)
-	n := 0
-	for _, p := range cr.Dates("test").Points("alt.binaries.test") {
-		if !p.Date.Before(day) && p.Date.Before(day.AddDate(0, 0, 1)) {
-			n++
-		}
-	}
-	if n < 8 {
-		t.Fatalf("%d date points on the day", n)
-	}
-}
-
 // TestCrawlPreferred: a server with From reads the months from then on, the first server
 // the earlier ones; once its budget is used up, the first one reads them as well.
 func TestCrawlPreferred(t *testing.T) {
@@ -772,16 +724,5 @@ func TestCrawlPreferred(t *testing.T) {
 	late.read.Store(2)
 	if !c.preferred(recent, first) {
 		t.Fatal("budget used up: the first server should read")
-	}
-}
-
-func TestSpread(t *testing.T) {
-	arts := make([]int, 100)
-	for i := range arts {
-		arts[i] = 1000 - i*10
-	}
-	s := spread(arts, 5)
-	if !slices.Equal(s, []int{10, 250, 500, 750, 1000}) || len(spread(arts[:3], 5)) != 3 {
-		t.Fatal(s)
 	}
 }

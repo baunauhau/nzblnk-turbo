@@ -61,14 +61,6 @@ func (c *Conn) HeadersPipelined(ctx context.Context, ranges []Range, fn func(i, 
 	})
 }
 
-// HeaderPipelined is HeadersPipelined for any header field (e.g. "Date").
-func (c *Conn) HeaderPipelined(ctx context.Context, name string, ranges []Range, fn func(i, num int, value []byte) error) error {
-	return c.pipelined(ctx, "XHDR "+name, ranges, func(i, num int, line []byte) error {
-		_, rest, _ := bytes.Cut(line, []byte{' '})
-		return fn(i, num, rest)
-	})
-}
-
 // OverviewPipelined is HeadersPipelined for XOVER; fn gets whole lines.
 func (c *Conn) OverviewPipelined(ctx context.Context, ranges []Range, fn func(i, num int, line []byte) error) error {
 	return c.pipelined(ctx, "XOVER", ranges, fn)

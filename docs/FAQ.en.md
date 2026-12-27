@@ -688,11 +688,6 @@ green where the names were read, hatched where some come from your searches, and
 row per 3-hour date point. What was just read or dated lights up. **▶ now** in the
 pipeline runs a waiting job at once (the running one is paused).
 
-**What is read:** only each article's subject (about a quarter of the bytes of the whole
-overview line, 2–3 times as fast); for every name it keeps, the index then fetches the
-date of its first article that day (with more than 5,000 names on a day, 5,000 samples
-and the others between them: a date every few seconds of posting).
-
 **Checking:** **🔎 check** (for a day, a month, a year or the whole group) reads three
 samples of 3,000 lines of every day read (about 0.6 MB) and compares their names with the
 index. A day missing more than 1 % of them (at least 3) is read again and replaced. This
