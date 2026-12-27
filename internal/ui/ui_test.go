@@ -190,3 +190,27 @@ func TestAskDateNoAnswer(t *testing.T) {
 		t.Fatalf("%q", b.String())
 	}
 }
+
+// TestMessagesWrapAtSpaces: on a terminal a message longer than the line breaks at a
+// space, indented; in a file (not live) it stays one line.
+func TestMessagesWrapAtSpaces(t *testing.T) {
+	var out bytes.Buffer
+	u := &Terminal{Out: &out, Color: true, Live: true, VT: true, Width: func() int { return 40 }}
+	u.Warn("Configuration: [directsearch.second] is not in [sources] order: not used")
+	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
+	if len(lines) < 2 {
+		t.Fatalf("%q", out.String())
+	}
+	for _, l := range lines {
+		plain := strings.ReplaceAll(strings.ReplaceAll(l, yellow, ""), reset, "")
+		if len([]rune(plain)) > 39 || !strings.HasPrefix(l, yellow) {
+			t.Fatalf("%q", l)
+		}
+	}
+	out.Reset()
+	u = &Terminal{Out: &out, Width: func() int { return 40 }}
+	u.Warn("Configuration: [directsearch.second] is not in [sources] order: not used")
+	if strings.Count(out.String(), "\n") != 1 {
+		t.Fatalf("%q", out.String())
+	}
+}

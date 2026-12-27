@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/baunauhau/nzblnk-turbo/internal/wrap"
 	"golang.org/x/term"
 )
 
@@ -134,6 +135,8 @@ func (s *Screen) Stop() {
 	}
 	fmt.Fprintln(s.Out, s.Style.dim(strings.Repeat("─", bw)))
 	for _, l := range s.Board.LogLines(1 << 30) {
-		fmt.Fprintln(s.Out, l)
+		for _, p := range wrap.Lines(l, w-1) { // (the last column would wrap on some consoles)
+			fmt.Fprintln(s.Out, p)
+		}
 	}
 }

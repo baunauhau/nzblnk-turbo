@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/baunauhau/nzblnk-turbo/internal/wrap"
 	"golang.org/x/term"
 )
 
@@ -59,12 +60,19 @@ func (t *Terminal) print(color, prefix, format string, a ...any) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.clearLine()
-	msg := fmt.Sprintf(format, a...)
-	if t.Color && color != "" {
-		fmt.Fprintf(t.Out, "%s%s%s%s\n", color, prefix, msg, reset)
-		return
+	lines := []string{prefix + fmt.Sprintf(format, a...)}
+	if t.Live && t.Width != nil { // at spaces, not where the terminal would break a word
+		if w := t.Width(); w > 0 {
+			lines = wrap.Lines(lines[0], w-1)
+		}
 	}
-	fmt.Fprintf(t.Out, "%s%s\n", prefix, msg)
+	for _, l := range lines {
+		if t.Color && color != "" {
+			fmt.Fprintf(t.Out, "%s%s%s\n", color, l, reset)
+		} else {
+			fmt.Fprintf(t.Out, "%s\n", l)
+		}
+	}
 }
 
 func (t *Terminal) clearLine() {
