@@ -683,6 +683,28 @@ months start (article counts), "map days" makes a point every 3 hours of each da
 them the direct search finds its time window faster (in the median about 2 instead of 4
 seconds per group); a month takes only a few seconds.
 
+The button **🗺 day map** shows every day of every group as a small cell, a row per year:
+green where the names were read, hatched where some come from your searches, and a pixel
+row per 3-hour date point. What was just read or dated lights up. **▶ now** in the
+pipeline runs a waiting job at once (the running one is paused).
+
+**Reading on a second server:** `index = true` in a `[directsearch.<name>]` section lets
+that server read for the index too, with its own `connections`: jobs then run on both at
+once (a month on one server, the next job on the other), as much faster as the provider's
+connections allow. `index_budget_mb = 2000` stops it after that many MB in one run of the
+index (for a plan with a quota; the job goes on on the first server). Date points belong
+to a server's articles: "📅 dates on" at the top picks the server a date job runs on.
+
+```ini
+[directsearch.second]
+host = "news.other-provider.example"
+username = "…"
+password = "…"
+connections = 40
+index = true
+index_budget_mb = 2000
+```
+
 ### Window open longer, always a debug log
 
 ```ini
@@ -789,6 +811,8 @@ numbers and `true`/`false` without.
 | `hours`, `forward_hours` | `30`, `12` | hours before and after the date of the link (the old default of 72 and 72 is changed to 30 and 12 once; other values stay) |
 | `date_cache` | `true` | remembers where each day starts in a group |
 | `header_index` | `true` | adds the post names a search reads to the local index |
+| `index` | `false` | only `[directsearch.<name>]`: this server reads for the local index too (the first server always does) |
+| `index_budget_mb` | `0` | the most MB this server reads for the index in one run of it (`0` = no limit) |
 
 A further server takes everything but `host`, `username` and `password` from
 `[directsearch]`, see [Several servers](#several-servers).

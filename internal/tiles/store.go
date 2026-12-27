@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/baunauhau/nzblnk-turbo/internal/index"
@@ -246,10 +247,48 @@ type TileInfo struct {
 	Records      int
 	Bytes        int64
 	Days         uint64 // days read by any shard
+	NameDays     uint64 // days with names from shards of unknown extent (searches, imports)
 	Imported     bool   // has shards of unknown extent
 	SlackHours   float64
 	// Crawled: articles read by crawls and the names they kept (for the names per article)
 	Crawled, CrawledNames int64
+}
+
+// nameDaysCache: the days with names of a shard file, by path, size and time (Tiles runs
+// for every view; shards of searches are small, but there are many).
+var nameDaysCache sync.Map
+
+type nameDaysKey struct {
+	path      string
+	size, mod int64
+}
+
+// nameDays: bit d-1 = a name of the shard on day d of its month (UTC).
+func nameDays(sf shardFile) uint64 {
+	fi, err := os.Stat(sf.path)
+	if err != nil {
+		return 0
+	}
+	k := nameDaysKey{sf.path, fi.Size(), fi.ModTime().UnixNano()}
+	if v, ok := nameDaysCache.Load(k); ok {
+		return v.(uint64)
+	}
+	data, err := os.ReadFile(sf.path)
+	if err != nil {
+		return 0
+	}
+	sh, err := Decode(data)
+	if err != nil {
+		return 0
+	}
+	var days uint64
+	for _, r := range sh.Records {
+		if d := int(r.Minute) / (24 * 60); d < 31 {
+			days |= 1 << d
+		}
+	}
+	nameDaysCache.Store(k, days)
+	return days
 }
 
 // Tiles sums up every tile, by group and month.
@@ -273,6 +312,9 @@ func (s *Store) Tiles() ([]TileInfo, error) {
 		t.Bytes += sf.size
 		t.Days |= sf.header.Days
 		t.Imported = t.Imported || sf.header.Days == 0
+		if sf.header.Days == 0 {
+			t.NameDays |= nameDays(sf)
+		}
 		t.SlackHours = max(t.SlackHours, sf.header.SlackHours)
 		if sf.header.Source == CrawlSource && sf.header.Articles > 0 {
 			t.Crawled += sf.header.Articles

@@ -51,6 +51,9 @@ type Config struct {
 	CommandTimeout time.Duration
 	// TLSConfig overrides the TLS settings (tests); nil = system roots.
 	TLSConfig *tls.Config
+	// Counter, if set, adds every byte received (as on the line: compressed, with TLS
+	// overhead left out), e.g. for a quota
+	Counter *atomic.Int64
 }
 
 // Conn is one NNTP connection. It is not safe for concurrent requests, but Abort and
@@ -65,6 +68,7 @@ type Conn struct {
 	xzhdr, xzver bool
 	group        string
 	lastData     atomic.Int64 // unix nanos of the last byte received
+	counter      *atomic.Int64
 	aborted      atomic.Bool
 	broken       bool
 	closeOnce    sync.Once
@@ -101,7 +105,7 @@ func Dial(ctx context.Context, cfg Config) (*Conn, error) {
 		}
 		nc = tlsConn
 	}
-	c := &Conn{nc: nc, w: bufio.NewWriterSize(nc, 4096), timeout: cfg.CommandTimeout}
+	c := &Conn{nc: nc, w: bufio.NewWriterSize(nc, 4096), timeout: cfg.CommandTimeout, counter: cfg.Counter}
 	if c.timeout <= 0 {
 		c.timeout = 30 * time.Second
 	}
@@ -177,6 +181,9 @@ func (d *dataReader) Read(p []byte) (int, error) {
 	n, err := d.c.nc.Read(p)
 	if n > 0 {
 		d.c.lastData.Store(time.Now().UnixNano())
+		if d.c.counter != nil {
+			d.c.counter.Add(int64(n))
+		}
 	}
 	return n, err
 }

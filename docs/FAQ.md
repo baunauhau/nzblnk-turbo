@@ -696,6 +696,30 @@ sucht, wo die Monate beginnen (Artikelzahlen), „map days“ legt für jeden Ta
 einen Punkt an. Damit findet die Direktsuche ihr Zeitfenster schneller (im Mittel etwa 2
 statt 4 Sekunden je Gruppe); ein Monat kostet nur einige Sekunden.
 
+Der Knopf **🗺 day map** zeigt jeden Tag jeder Gruppe als kleine Zelle, eine Zeile pro
+Jahr: grün, wo die Namen gelesen sind, schraffiert, wo einige aus deinen Suchen stammen,
+und eine Pixelzeile pro Datumspunkt alle 3 Stunden. Was gerade gelesen oder datiert wurde,
+leuchtet auf. **▶ now** in der Pipeline startet einen wartenden Job sofort (der laufende
+pausiert).
+
+**Auf einem zweiten Server lesen:** `index = true` in einem Abschnitt
+`[directsearch.<name>]` lässt diesen Server mit seinen eigenen `connections` ebenfalls für
+den Index lesen: Jobs laufen dann auf beiden gleichzeitig (ein Monat auf einem Server, der
+nächste Job auf dem anderen), so viel schneller, wie der Anbieter Verbindungen erlaubt.
+`index_budget_mb = 2000` hört nach so vielen MB pro Lauf des Index auf (für einen Tarif
+mit Volumen; der Job geht auf dem ersten Server weiter). Datumspunkte gehören zu den
+Artikeln eines Servers: „📅 dates on“ oben wählt, auf welchem Server ein Datums-Job läuft.
+
+```ini
+[directsearch.zweiter]
+host = "news.anderer-anbieter.example"
+username = "…"
+password = "…"
+connections = 40
+index = true
+index_budget_mb = 2000
+```
+
 ### Fenster länger offen, immer ein Debug-Log
 
 ```ini
@@ -802,6 +826,8 @@ Standardwert. Texte in Anführungszeichen, Zahlen und `true`/`false` ohne.
 | `hours`, `forward_hours` | `30`, `12` | Stunden vor bzw. nach dem Datum des Links (der alte Standard 72 und 72 wird einmal auf 30 und 12 umgestellt; andere Werte bleiben) |
 | `date_cache` | `true` | merkt sich, wo in einer Gruppe welcher Tag beginnt |
 | `header_index` | `true` | nimmt die Postnamen, die eine Suche liest, in den lokalen Index auf |
+| `index` | `false` | nur `[directsearch.<name>]`: dieser Server liest auch für den lokalen Index (der erste Server immer) |
+| `index_budget_mb` | `0` | höchstens so viele MB liest dieser Server pro Lauf des Index (`0` = ohne Grenze) |
 
 Ein weiterer Server übernimmt alles außer `host`, `username` und `password` aus
 `[directsearch]`, siehe [Mehrere Server](#mehrere-server).

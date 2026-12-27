@@ -166,6 +166,13 @@ func TestViewAndHandler(t *testing.T) {
 	if g.Articles[0] != 0 {
 		t.Fatal("volume before the first point")
 	}
+	// the days of the imported names: only those with a name
+	st.Put(Shard{Header: Header{Group: g.Name, Month: "2016-09", HashBits: 64, Source: SearchSource},
+		Records: []Record{{Hash: 1, Minute: 4*24*60 + 5}, {Hash: 2, Minute: 9*24*60 + 100}}})
+	v3, _ := BuildView(st, cache, 10, time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC), nil)
+	if nd := v3.Groups[0].NameDays[aug16+1]; nd != 1<<4|1<<9 {
+		t.Fatalf("name days of sep 2016: %b", nd)
+	}
 	// the slots of a day with date points (live ones here): 1:00 and 22:00 UTC = slots 0 and 7
 	live := map[string][]search.DatePoint{g.Name: {
 		{Article: 1, Date: time.Date(2016, 8, 3, 1, 0, 0, 0, time.UTC)}, {Article: 2, Date: time.Date(2016, 8, 3, 22, 0, 0, 0, time.UTC)}}}

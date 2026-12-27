@@ -519,3 +519,71 @@ func TestCrawlForce(t *testing.T) {
 		t.Fatalf("the month after the queue: %+v", j)
 	}
 }
+
+// A further server reads jobs at the same time as the first; maps run on the first unless
+// a job names the server; a server whose budget is read takes no more jobs.
+func TestCrawlTwoServers(t *testing.T) {
+	slow := testkit.Faults{DelayFor: func(group, cmd string, first, last int) time.Duration {
+		if cmd == "XOVER" && last-first > 1_000 {
+			return 100 * time.Millisecond
+		}
+		return 0
+	}}
+	cr, st, _ := crawlServer2(t, slow)
+	_, _, s2 := crawlServer2(t, slow) // the same articles on another server
+	b2 := &Backend{NNTP: nntp.Config{Addr: s2.Addr(), Compress: true, DialTimeout: 5 * time.Second}, Host: "second", MaxConns: 4}
+	cr.More = []*Backend{b2}
+	cr.Hedge = Hedge{After: time.Minute}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go cr.Run(ctx)
+	for _, d := range []string{"2016-08-03", "2016-08-04", "2016-08-05", "2016-08-06"} {
+		if _, err := cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: d}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := cr.Add(JobSpec{Kind: KindDays, Group: "alt.binaries.test", Span: "2016-08", Server: "nowhere"}); err == nil {
+		t.Fatal("a map on an unknown server was taken")
+	}
+	both := false
+	deadline := time.Now().Add(60 * time.Second)
+	for time.Now().Before(deadline) {
+		on := map[string]bool{}
+		for _, j := range cr.Jobs() {
+			if j.State == StateRunning {
+				on[j.Server] = true
+			}
+		}
+		if on["test"] && on["second"] {
+			both = true
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !both {
+		t.Fatal("the two servers never read at the same time")
+	}
+	jobs := waitJobs(t, cr)
+	by := map[string]int{}
+	for _, j := range jobs {
+		if j.State != StateDone {
+			t.Fatalf("%+v", j)
+		}
+		by[j.Server]++
+	}
+	if by["test"] == 0 || by["second"] == 0 || b2.Read() == 0 {
+		t.Fatalf("jobs by server %v, second read %d bytes", by, b2.Read())
+	}
+	if got := DaysRead(st, "alt.binaries.test", "2016-08"); got != 0b111100 {
+		t.Fatalf("days %b", got)
+	}
+	// the budget is read: the second server takes no more jobs, the first reads them
+	b2.Budget = 1
+	cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016-08-07"})
+	cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016-08-08"})
+	for _, j := range waitJobs(t, cr)[len(jobs):] {
+		if j.State != StateDone || j.Server != "test" {
+			t.Fatalf("after the budget: %+v", j)
+		}
+	}
+}

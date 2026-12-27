@@ -48,6 +48,8 @@ type JobSpec struct {
 	Span  string `json:"span"`
 	// Spans: several at once (the page's "load all": every month not read yet)
 	Spans []string `json:"spans,omitempty"`
+	// Server: the host a map runs on ("" = the first server); reads run on any
+	Server string `json:"server,omitempty"`
 }
 
 // Job is one step of the pipeline, as the page shows it.
@@ -67,9 +69,36 @@ type Job struct {
 	Error    string    `json:"error,omitempty"`
 	Started  time.Time `json:"started,omitzero"`
 	Ended    time.Time `json:"ended,omitzero"`
-	pausing  bool
-	forced   bool // Force: the next to run
+	// Server: the host of the server a map runs on ("" = the first); while it runs or after,
+	// the server that runs or ran it
+	Server     string `json:"server,omitempty"`
+	pausing    bool
+	forced     bool // Force: the next to run
+	overBudget bool // paused: its server read its budget
 }
+
+// Backend is a further news server the jobs run on as well (reads of any job; maps only
+// when asked for by its host). Each has its own connections and date points.
+type Backend struct {
+	NNTP     nntp.Config
+	Host     string
+	MaxConns int
+	// Budget: the most bytes it may read in this run of the index (0 = no limit): a plan
+	// with a quota
+	Budget int64
+	Others func() int // as Crawler.Others, for its provider
+
+	primary bool
+	conns   *atomic.Int32
+	read    atomic.Int64 // bytes received (compressed, as on the line)
+	wake    chan struct{}
+}
+
+// Read is the bytes the server sent in this run of the index.
+func (b *Backend) Read() int64 { return b.read.Load() }
+
+// over: its budget is used up.
+func (b *Backend) over() bool { return b.Budget > 0 && b.read.Load() >= b.Budget }
 
 // Crawler runs jobs one after another against one news server.
 type Crawler struct {
@@ -92,11 +121,14 @@ type Crawler struct {
 	// Hedge: when a part is given a second copy and when a copy that gets no lines is
 	// given up (zero: defaults)
 	Hedge Hedge
+	// More: further servers that run jobs at the same time (set before Run)
+	More []*Backend
 
 	mu      sync.Mutex
 	jobs    []*Job
 	running *Job
-	cancel  context.CancelFunc
+	cancels map[int]context.CancelFunc // of the running jobs
+	all     []*Backend
 	nextID  int
 	wake    chan struct{}
 	conns   atomic.Int32 // connections for the next job
@@ -112,7 +144,7 @@ type progress struct {
 // NewCrawler returns a crawler; Run must be started for jobs to run.
 func NewCrawler(st *Store, cfg nntp.Config, host string, maxConns int, dates func(string) search.DateCache) *Crawler {
 	c := &Crawler{Store: st, NNTP: cfg, Host: host, MaxConns: maxConns, Dates: dates, wake: make(chan struct{}, 1),
-		live: map[int]*progress{}, points: map[string][]search.DatePoint{}}
+		cancels: map[int]context.CancelFunc{}, live: map[int]*progress{}, points: map[string][]search.DatePoint{}}
 	c.conns.Store(int32(maxConns)) // all of them: a search from a link still gets its own (share)
 	return c
 }
@@ -143,7 +175,7 @@ func (c *Crawler) Add(s JobSpec) ([]Job, error) {
 		}
 		var all []Job
 		for _, sp := range s.Spans {
-			jobs, err := c.Add(JobSpec{Kind: s.Kind, Group: s.Group, Span: sp})
+			jobs, err := c.Add(JobSpec{Kind: s.Kind, Group: s.Group, Span: sp, Server: s.Server})
 			if err != nil {
 				return all, err
 			}
@@ -197,8 +229,12 @@ func (c *Crawler) Add(s JobSpec) ([]Job, error) {
 	default:
 		return nil, errors.New("unknown kind")
 	}
+	c.backends()
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if s.Server != "" && c.backendOf(s.Server) == nil {
+		return nil, errors.New("no such server for the index: " + s.Server)
+	}
 	var out []Job
 	add := func(j *Job) {
 		c.nextID++
@@ -207,10 +243,10 @@ func (c *Crawler) Add(s JobSpec) ([]Job, error) {
 		out = append(out, *j)
 	}
 	if s.Kind == KindMap {
-		add(&Job{Kind: KindMap, Group: s.Group, Month: s.Span})
+		add(&Job{Kind: KindMap, Group: s.Group, Month: s.Span, Server: s.Server})
 	}
 	if s.Kind == KindDays {
-		add(&Job{Kind: KindDays, Group: s.Group, Month: s.Span})
+		add(&Job{Kind: KindDays, Group: s.Group, Month: s.Span, Server: s.Server})
 	}
 	for _, cj := range crawl {
 		add(&Job{Kind: KindCrawl, Group: s.Group, Month: cj.Month, Day: cj.Day})
@@ -218,16 +254,13 @@ func (c *Crawler) Add(s JobSpec) ([]Job, error) {
 	if len(c.jobs) > 200 { // forget old finished jobs
 		var keep []*Job
 		for i, j := range c.jobs {
-			if j.State == StateQueued || j.State == StateRunning || i >= len(c.jobs)-100 {
+			if j.State == StateQueued || j.State == StateRunning || j.State == StatePaused || i >= len(c.jobs)-100 {
 				keep = append(keep, j)
 			}
 		}
 		c.jobs = keep
 	}
-	select {
-	case c.wake <- struct{}{}:
-	default:
-	}
+	c.signal()
 	return out, nil
 }
 
@@ -259,8 +292,8 @@ func (c *Crawler) Pause(id int) {
 			j.State = StatePaused
 		case StateRunning:
 			j.pausing = true
-			if c.cancel != nil {
-				c.cancel()
+			if f := c.cancels[j.ID]; f != nil {
+				f()
 			}
 		}
 	}
@@ -275,10 +308,7 @@ func (c *Crawler) Resume(id int) {
 		}
 	}
 	c.mu.Unlock()
-	select {
-	case c.wake <- struct{}{}:
-	default:
-	}
+	c.signal()
 }
 
 // Force runs a queued or paused job at once: a running job is paused (the days it has read
@@ -292,20 +322,30 @@ func (c *Crawler) Force(id int) {
 		}
 	}
 	if found {
+		var target, pause *Job
 		for _, j := range c.jobs {
-			if j.State == StateRunning && j.ID != id {
-				j.pausing = true
-				if c.cancel != nil {
-					c.cancel()
-				}
+			if j.ID == id {
+				target = j
+			}
+		}
+		for _, j := range c.jobs {
+			b := c.backendOf(j.Server)
+			if j.State != StateRunning || j.ID == id || b == nil || !b.canRun(target) {
+				continue
+			}
+			if pause == nil || j.Started.After(pause.Started) {
+				pause = j // the one started last
+			}
+		}
+		if pause != nil {
+			pause.pausing = true
+			if f := c.cancels[pause.ID]; f != nil {
+				f()
 			}
 		}
 	}
 	c.mu.Unlock()
-	select {
-	case c.wake <- struct{}{}:
-	default:
-	}
+	c.signal()
 }
 
 // Cancel stops a running job or drops a queued one; id 0 cancels all.
@@ -321,32 +361,106 @@ func (c *Crawler) Cancel(id int) {
 			j.State, j.Ended = StateCancelled, c.now()
 		case StateRunning:
 			j.pausing = false
-			if c.cancel != nil {
-				c.cancel()
+			if f := c.cancels[j.ID]; f != nil {
+				f()
 			}
 		}
 	}
 }
 
-// Run works through the queue until ctx ends.
+// signal wakes the servers waiting for a job.
+func (c *Crawler) signal() {
+	select {
+	case c.wake <- struct{}{}:
+	default:
+	}
+	for _, b := range c.all {
+		select {
+		case b.wake <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// backends: the first server (from the Crawler's fields) and the further ones.
+func (c *Crawler) backends() []*Backend {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.all == nil {
+		first := &Backend{NNTP: c.NNTP, Host: c.Host, MaxConns: c.MaxConns, Others: c.Others, primary: true, conns: &c.conns, wake: c.wake}
+		c.all = append([]*Backend{first}, c.More...)
+		for _, b := range c.all {
+			b.NNTP.Counter = &b.read
+			if b.conns == nil {
+				b.conns = &atomic.Int32{}
+				b.conns.Store(int32(b.MaxConns))
+			}
+			if b.wake == nil {
+				b.wake = make(chan struct{}, 1)
+			}
+		}
+	}
+	return c.all
+}
+
+// Servers: the servers jobs run on, the first first.
+func (c *Crawler) Servers() []*Backend { return c.backends() }
+
+// backendOf is the server of a host ("" = the first); nil = none. Call with c.mu held or
+// after backends.
+func (c *Crawler) backendOf(host string) *Backend {
+	for _, b := range c.all {
+		if b.Host == host || (host == "" && b.primary) {
+			return b
+		}
+	}
+	return nil
+}
+
+// canRun: a read runs on any server whose budget is not used up; a map only on its own.
+func (b *Backend) canRun(j *Job) bool {
+	if j == nil || b.over() {
+		return false
+	}
+	if j.Kind == KindCrawl {
+		return true
+	}
+	return j.Server == b.Host || (j.Server == "" && b.primary)
+}
+
+// Run works through the queue until ctx ends, on every server at once.
 func (c *Crawler) Run(ctx context.Context) {
+	var wg sync.WaitGroup
+	for _, b := range c.backends() {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			c.runOn(ctx, b)
+		}()
+	}
+	wg.Wait()
+}
+
+func (c *Crawler) runOn(ctx context.Context, b *Backend) {
 	for {
-		j := c.next()
+		j := c.next(b)
 		if j == nil {
 			select {
 			case <-ctx.Done():
 				return
-			case <-c.wake:
+			case <-b.wake:
+				continue
+			case <-time.After(5 * time.Second): // a budget, another server's job ending
 				continue
 			}
 		}
 		jctx, cancel := context.WithCancel(ctx)
 		p := &progress{}
 		c.mu.Lock()
-		c.cancel = cancel
+		c.cancels[j.ID] = cancel
 		c.live[j.ID] = p
 		c.mu.Unlock()
-		note, err := c.run(jctx, j, p)
+		note, err := c.run(jctx, b, j, p)
 		if err != nil && jctx.Err() != nil {
 			err = context.Canceled // a cancel cuts connections: their errors mean the cancel
 		}
@@ -354,12 +468,16 @@ func (c *Crawler) Run(ctx context.Context) {
 		c.mu.Lock()
 		j.Read, j.Total, j.Names = p.read.Load(), p.total.Load(), p.names.Load()
 		delete(c.live, j.ID)
-		c.cancel = nil
+		delete(c.cancels, j.ID)
 		j.Ended, j.Note = c.now(), note
 		switch {
 		case j.pausing && errors.Is(err, context.Canceled):
 			j.State, j.pausing, j.Ended = StatePaused, false, time.Time{}
 			j.Note = "paused: the days done are in the index"
+			if j.overBudget {
+				j.State, j.overBudget = StateQueued, false // another server goes on with it
+				j.Note = fmt.Sprintf("%s read its budget: the days done are in the index", b.Host)
+			}
 		case err == nil:
 			j.State = StateDone
 		case errors.Is(err, context.Canceled):
@@ -368,19 +486,23 @@ func (c *Crawler) Run(ctx context.Context) {
 			j.State, j.Error = StateFailed, err.Error()
 		}
 		c.mu.Unlock()
+		c.signal()
 		if ctx.Err() != nil {
 			return
 		}
 	}
 }
 
-func (c *Crawler) next() *Job {
+func (c *Crawler) next(b *Backend) *Job {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, forced := range []bool{true, false} {
 		for _, j := range c.jobs {
-			if j.State == StateQueued && (j.forced || !forced) {
+			if j.State == StateQueued && (j.forced || !forced) && b.canRun(j) {
 				j.State, j.Started, j.forced = StateRunning, c.now(), false
+				if j.Kind == KindCrawl || j.Server == "" {
+					j.Server = b.Host
+				}
 				return j
 			}
 		}
@@ -388,32 +510,42 @@ func (c *Crawler) next() *Job {
 	return nil
 }
 
-func (c *Crawler) run(ctx context.Context, j *Job, p *progress) (string, error) {
-	conns := c.Connections()
+func (c *Crawler) run(ctx context.Context, b *Backend, j *Job, p *progress) (string, error) {
+	conns := int(b.conns.Load())
 	// the connections in use: fewer while a search from a link runs on the same server
 	limit := &atomic.Int32{}
 	// idle connections close soon: places given away must be free on the server
-	pl := pool.New(pool.Config{MaxConns: conns, IdleClose: 3 * time.Second, NNTP: c.NNTP})
+	pl := pool.New(pool.Config{MaxConns: conns, IdleClose: 3 * time.Second, NNTP: b.NNTP})
 	defer pl.Close()
 	update := func() {
 		lim := conns
-		if c.Share != "" && share.Searching(c.Share, c.Host) {
+		if c.Share != "" && share.Searching(c.Share, b.Host) {
 			few := c.YieldConns
 			if few <= 0 {
 				few = 2
 			}
 			lim = min(conns, few)
 		}
-		if c.Others != nil {
-			if n := c.Others(); n > 0 {
-				lim = min(lim, max(1, c.MaxConns-n))
+		if b.Others != nil {
+			if n := b.Others(); n > 0 {
+				lim = min(lim, max(1, b.MaxConns-n))
 			}
+		}
+		if b.over() {
+			c.mu.Lock()
+			if j.State == StateRunning && !j.pausing {
+				j.pausing, j.overBudget = true, true
+				if f := c.cancels[j.ID]; f != nil {
+					f()
+				}
+			}
+			c.mu.Unlock()
 		}
 		limit.Store(int32(lim))
 		pl.SetMax(lim) // hedged copies and date probes too
 		p.yielding.Store(lim < conns)
 		if c.Share != "" {
-			share.Reading(c.Share, c.Host, lim)
+			share.Reading(c.Share, b.Host, lim)
 		}
 	}
 	update()
@@ -421,7 +553,7 @@ func (c *Crawler) run(ctx context.Context, j *Job, p *progress) (string, error) 
 	defer func() {
 		close(stop)
 		if c.Share != "" {
-			share.Reading(c.Share, c.Host, 0)
+			share.Reading(c.Share, b.Host, 0)
 		}
 	}()
 	go func() {
@@ -445,7 +577,7 @@ func (c *Crawler) run(ctx context.Context, j *Job, p *progress) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	dc := c.Dates(c.Host)
+	dc := c.Dates(b.Host)
 	switch j.Kind {
 	case KindMap:
 		return c.mapGroup(ctx, pl, dc, j, p, info, conns, limit)

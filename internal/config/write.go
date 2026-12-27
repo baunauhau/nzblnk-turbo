@@ -177,6 +177,9 @@ func (c Config) moreServersText() string {
 			q(d.Host), d.Port, d.SSL, q(d.Username), q(d.Password), d.Connections)
 		fmt.Fprintf(&b, "hours = %d\nforward_hours = %d\ndate_cache = %t\nheader_index = %t\n",
 			d.Hours, d.ForwardHours, d.DateCache, d.HeaderIndex)
+		if d.Index {
+			fmt.Fprintf(&b, "index = true\nindex_budget_mb = %d\n", d.IndexBudgetMB)
+		}
 	}
 	return b.String()
 }

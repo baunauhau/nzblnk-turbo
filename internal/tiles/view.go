@@ -38,7 +38,8 @@ type ViewGroup struct {
 	// Slots: per month, hex of a byte per day (bit s = a date point in slot s of the day,
 	// UTC, index.SlotHours each); "" = none in the month
 	Slots    []string `json:"slots"`
-	Imported []bool   `json:"imported"` // names from the local header index (extent unknown)
+	Imported []bool   `json:"imported"`  // names from the local header index (extent unknown)
+	NameDays []uint64 `json:"name_days"` // days with such names (same bits as Days)
 	Records  []int    `json:"records"`
 	Bytes    []int64  `json:"bytes"`
 	// Need: estimated bytes of all its tiles when complete; NamesPerArticle the rate used
@@ -48,14 +49,23 @@ type ViewGroup struct {
 
 // View is what the page shows.
 type View struct {
-	First       string      `json:"first"`
-	Months      int         `json:"months"`
-	Groups      []ViewGroup `json:"groups"`
-	Connections int         `json:"connections"` // for the estimates
-	Rate        int         `json:"rate"`        // overview lines per second and connection (measured on old ranges, 20k at a time)
-	Network     bool        `json:"network"`     // false: no network yet
-	Crawl       bool        `json:"crawl"`       // a news server is set up for reading
-	MaxConns    int         `json:"max_conns"`
+	First       string       `json:"first"`
+	Months      int          `json:"months"`
+	Groups      []ViewGroup  `json:"groups"`
+	Connections int          `json:"connections"` // for the estimates
+	Rate        int          `json:"rate"`        // overview lines per second and connection (measured on old ranges, 20k at a time)
+	Network     bool         `json:"network"`     // false: no network yet
+	Crawl       bool         `json:"crawl"`       // a news server is set up for reading
+	MaxConns    int          `json:"max_conns"`
+	Servers     []ServerView `json:"servers,omitempty"` // the servers jobs run on, the first first
+}
+
+// ServerView is a server the index reads from.
+type ServerView struct {
+	Host   string `json:"host"`
+	Conns  int    `json:"conns"`
+	Read   int64  `json:"read"`   // bytes in this run of the index
+	Budget int64  `json:"budget"` // 0 = no limit
 }
 
 // defaultNamesPerArticle: names kept per article where nothing was read yet (measured in
@@ -79,7 +89,7 @@ func BuildView(st *Store, cacheDir string, connections int, now time.Time, live 
 		g := groups[name]
 		if g == nil {
 			g = &ViewGroup{Name: name, Articles: make([]float64, n), Rough: make([]bool, n), Days: make([]uint64, n), Dated: make([]uint64, n), DatedSome: make([]uint64, n), Slots: make([]string, n),
-				Imported: make([]bool, n), Records: make([]int, n), Bytes: make([]int64, n)}
+				Imported: make([]bool, n), NameDays: make([]uint64, n), Records: make([]int, n), Bytes: make([]int64, n)}
 			groups[name] = g
 		}
 		return g
@@ -165,6 +175,7 @@ func BuildView(st *Store, cacheDir string, connections int, now time.Time, live 
 		g := get(t.Group)
 		g.Days[i] = t.Days
 		g.Imported[i] = t.Imported
+		g.NameDays[i] = t.NameDays
 		g.Records[i] += t.Records
 		g.Bytes[i] += t.Bytes
 	}
@@ -254,6 +265,11 @@ func Handler(st *Store, cacheDir string, cr *Crawler, quit func()) http.Handler 
 			return
 		}
 		v.Crawl, v.MaxConns = cr != nil, maxConns
+		if cr != nil {
+			for _, b := range cr.Servers() {
+				v.Servers = append(v.Servers, ServerView{Host: b.Host, Conns: b.MaxConns, Read: b.Read(), Budget: b.Budget})
+			}
+		}
 		writeJSON(w, v)
 	})
 	mux.HandleFunc("GET /api/lookup", func(w http.ResponseWriter, r *http.Request) {

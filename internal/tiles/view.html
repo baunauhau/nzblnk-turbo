@@ -76,12 +76,15 @@ function render() {
   $('top').innerHTML =
 `<b>nzblnk-turbo index</b>  <span class="dim">the post names your searches and reads saw, by group and day</span>  <button id="quit">stop the index</button>
 ${V.groups.length} groups · ~${num(all)} articles · ${size(bytes)} / ~${size(need)} · ` +
-    (V.crawl ? `reading with <input id="conns" size="2" value="${V.connections}"> of ${V.max_conns} connections (~${V.rate} articles/s each)` : '<span class="bad">no news server set up: reading is off</span>');
+    (V.crawl ? `reading with <input id="conns" size="2" value="${V.connections}"> of ${V.max_conns} connections (~${V.rate} articles/s each)` : '<span class="bad">no news server set up: reading is off</span>') +
+    (V.servers && V.servers.length > 1 ? `\nservers: ` + V.servers.map((s, i) => `${esc(s.host)} (${i ? s.conns + ' connections, ' : ''}${size(s.read)} read${s.budget ? ` of ${size(s.budget)}` : ''})`).join(' · ') +
+      `   📅 dates on: <select id="dsrv">${V.servers.map(s => `<option${s.host === dateServer ? ' selected' : ''}>${esc(s.host)}</option>`).join('')}</select> <span class="dim">(reads run on all)</span>` : '');
   $('quit').onclick = async () => {
     if (J.some(j => j.state === 'running') && !confirm('A job is running: stop anyway? Days done are kept.')) return;
     await post('api/quit', {});
     stopped();
   };
+  if ($('dsrv')) $('dsrv').onchange = e => { dateServer = e.target.value; detail(); };
   if (V.crawl) $('conns').onchange = async e => { const n = await post('api/connections', {N: +e.target.value}); if (n) { V.connections = n; e.target.value = n; detail(); } };
   mapAllBtn();
   const yrs = Math.ceil(V.months / 12);
@@ -148,8 +151,12 @@ function act(label, spec, articles) {
   const dis = !V.crawl || articles <= 0 ? ' disabled' : '';
   return `<button data-job='${esc(JSON.stringify(spec))}'${dis}>📥 ${esc(label + est)}</button>`;
 }
+// dateServer: the server date jobs run on (date points are per server: article numbers differ)
+let dateServer = '';
+const onServer = spec => dateServer && V.servers && V.servers.length > 1 && dateServer !== V.servers[0].host ? {...spec, server: dateServer} : spec;
 // dateAct: a button for a date job (where months or days start: faster searches, counts)
 function dateAct(label, spec, note) {
+  spec = onServer(spec);
   return `<button data-job='${esc(JSON.stringify(spec))}'${V.crawl ? '' : ' disabled'} title="date points: where the months or days start on your server (faster direct searches, real article counts)">📅 ${esc(label)}${note ? ` <span class="dim">${esc(note)}</span>` : ''}</button>`;
 }
 const TOOLS = '<span class="dim">📅 dates: where months or days start (faster searches, article counts)   📥 names: read the post names</span>';
@@ -201,12 +208,14 @@ Click a month for month and year actions, a year to see only that year, the grou
       const b = 1 << (d - 1);
       dstrip += dated & b ? '<span class="net">•</span>' : some & b ? '<span class="dot">∙</span>' : '<span class="dim">·</span>';
       if (d % 7 === 0) dstrip += ' ';
-      const on = d === selDay ? ' on' : '', r = read & (1 << (d - 1));
+      const on = d === selDay ? ' on' : '', r = read & (1 << (d - 1)), nm = !r && (g.name_days[m] & (1 << (d - 1)));
       const q = !r && J.some(j => j.kind === 'crawl' && j.group === g.name && j.month === mo && (!j.day || j.day === d) && ['queued', 'running', 'paused'].includes(j.state));
-      strip += `<span class="cell ${r ? 'full' : q ? 'part' : 'dot'}${on}" data-day="${d}" title="${mo}-${String(d).padStart(2, '0')}${q ? ' (in the queue)' : ''}">${r ? '█' : q ? '▒' : '·'}</span>`;
+      const ch = r ? '█' : q ? '░' : nm ? '▒' : '·', cl = r ? 'full' : q ? 'part' : nm ? 'half' : 'dot';
+      strip += `<span class="cell ${cl}${on}" data-day="${d}" title="${mo}-${String(d).padStart(2, '0')}${q ? ' (in the queue)' : nm ? ' (some names, from your searches)' : ''}">${ch}</span>`;
       if (d % 7 === 0) strip += ' ';
     }
-    const state = bits(read) === dn ? 'names of all days read' : bits(read) > 0 ? `${bits(read)} of ${dn} days read` + (g.imported[m] ? ', and names from your searches' : '') : g.imported[m] ? 'names from your searches only' : 'no names read yet';
+    const nsome = bits(g.name_days[m] & ~read), sn = nsome ? `names from your searches on ${nsome} more day${nsome > 1 ? 's' : ''}` : g.imported[m] ? 'names from your searches' : '';
+    const state = bits(read) === dn ? 'names of all days read' : bits(read) > 0 ? `${bits(read)} of ${dn} days read` + (sn ? `, and ${sn}` : '') : sn ? sn + ' only' : 'no names read yet';
     const dayStr = selDay ? `${mo}-${String(selDay).padStart(2, '0')}` : '';
     // days neither read nor waiting in the queue (a whole month in the queue covers all)
     const busy = J.filter(j => j.kind === 'crawl' && j.group === g.name && j.month === mo && ['queued', 'running', 'paused'].includes(j.state));
@@ -219,7 +228,7 @@ Click a month for month and year actions, a year to see only that year, the grou
       : act(`load ${dayStr}`, {kind: 'crawl', group: g.name, span: dayStr}, g.articles[m] / dn);
     d.innerHTML = `<b>${esc(g.name)}</b>   ${mo}   ~${num(g.articles[m])} articles${g.rough[m] ? ' (guessed: map the months for real counts)' : ''}
 local: ${state} · ${g.records[m]} names · ${size(g.bytes[m])}
-days (UTC): ${strip}  <span class="dim">█ read  ▒ in the queue</span>
+days (UTC): ${strip}  <span class="full">█</span> <span class="dim">read</span>  <span class="half">▒</span> <span class="dim">some names (from your searches)</span>  <span class="part">░</span> <span class="dim">in the queue</span>
 dates:      ${dstrip}  <span class="dim">• ${bits(dated)} of ${dn} days mapped (a point every 3 hours)  <span class="dot">∙</span> ${bits(some & ~dated)} partly</span>
 
 from your news server:  ${randomBtn}  ${dayBtn}
@@ -257,7 +266,8 @@ function renderJobs() {
   for (const j of list) {
     if (j === ended[0] && todo.length > MAXTODO) s += `<span class="dim">… and ${todo.length - MAXTODO} more queued</span>\n`;
     const what = j.kind === 'map' ? `📅 map months ${j.month || ''}  ${j.group}` : j.kind === 'days' ? `📅 map days ${j.month}  ${j.group}` : `📥 read ${j.day ? `${j.month}-${String(j.day).padStart(2, "0")}` : j.month}  ${j.group}`;
-    let line = esc(what.padEnd(48));
+    const on = V && V.servers && V.servers.length > 1 && j.server ? ` @${j.server}` : '';
+    let line = esc((what + on).padEnd(48 + (on ? 24 : 0)));
     if (j.state === 'running') {
       const secs = (Date.now() - Date.parse(j.started)) / 1000, rate = j.read / Math.max(1, secs);
       if (j.kind === 'map') line += `${bar(j.read / Math.max(1, j.total))} ${j.read}/${j.total} months placed`;
@@ -313,7 +323,7 @@ const dmSlots = (g, m, d) => g.slots[m] ? parseInt(g.slots[m].substr(2 * (d - 1)
 // searches only, 4 names read
 function dmState(g, m, d) {
   if (g.days[m] & (1 << (d - 1))) return 4;
-  if (g.imported[m]) return 3;
+  if (g.name_days[m] & (1 << (d - 1))) return 3;
   return g.articles[m] > 0 ? (g.rough[m] ? 1 : 2) : 0;
 }
 function dmYears() {
@@ -456,10 +466,10 @@ $('q').onkeydown = e => { if (e.key === 'Enter') $('go').click(); };
 $('mapall').onclick = async () => {
   const todo = V.groups.filter(needsMap);
   $('mapall').disabled = true;
-  for (const g of todo) if (!await post('api/jobs', {kind: 'map', group: g.name})) break;
+  for (const g of todo) if (!await post('api/jobs', onServer({kind: 'map', group: g.name}))) break;
   pollJobs();
 };
-$('add').onclick = async () => { const g = $('ng').value.trim(); if (g && await post('api/jobs', {kind: 'map', group: g})) { $('ng').value = ''; pollJobs(); } };
+$('add').onclick = async () => { const g = $('ng').value.trim(); if (g && await post('api/jobs', onServer({kind: 'map', group: g}))) { $('ng').value = ''; pollJobs(); } };
 function stopped() {
   $('gone').style.display = '';
   document.querySelectorAll('button, input').forEach(e => e.disabled = true);

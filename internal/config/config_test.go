@@ -231,6 +231,16 @@ func TestMoreServers(t *testing.T) {
 		t.Fatalf("order %v warnings %v", c.Sources, c.Warnings)
 	}
 
+	// reading for the index: a server's own choice, never from [directsearch]
+	c, err = Load(write(t, "[directsearch]\nhost = news.example.com\nindex = true\nindex_budget_mb = 5\n"+
+		"[directsearch.b]\nhost = b.example.com\n[directsearch.a]\nhost = a.example.com\nindex = true\nindex_budget_mb = 2000\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, a := c.MoreServers[0], c.MoreServers[1]; b.Index || b.IndexBudgetMB != 0 || !a.Index || a.IndexBudgetMB != 2000 {
+		t.Fatalf("index keys: b %+v a %+v", b, a)
+	}
+
 	// written and read again: the same servers
 	c2, err := Load(write(t, c.Text()))
 	if err != nil || !reflect.DeepEqual(c2.MoreServers, c.MoreServers) || !reflect.DeepEqual(c2.Sources, c.Sources) {

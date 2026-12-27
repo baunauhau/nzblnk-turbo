@@ -1081,6 +1081,19 @@ func (env Env) indexView(ctx context.Context, cfgPath string, port int) int {
 				return index.NewDateCache(filepath.Join(env.Dirs.Cache, "dates"), server)
 			})
 		cr.Share = env.Dirs.Cache
+		// further servers with index = true read as well (reads only; maps where asked)
+		for _, s := range cfg.MoreServers {
+			if s.Index && s.Host != "" {
+				cr.More = append(cr.More, &tiles.Backend{NNTP: nntp.Config{Addr: net.JoinHostPort(s.Host, strconv.Itoa(s.Port)), TLS: s.SSL,
+					User: s.Username, Pass: s.Password, Compress: true, DialTimeout: 20 * time.Second}, Host: s.Host,
+					MaxConns: s.Connections, Budget: int64(s.IndexBudgetMB) << 20})
+				budget := "no limit"
+				if s.IndexBudgetMB > 0 {
+					budget = fmt.Sprintf("at most %d MB", s.IndexBudgetMB)
+				}
+				u.Info("The index reads from %s too (%d connections, %s)", s.Source, s.Connections, budget)
+			}
+		}
 		// a downloader on the same provider is never paused for hours of reading: the
 		// reads take only the connections it leaves
 		if dl := downloaderFor(cfg); dl != nil {
