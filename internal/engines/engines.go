@@ -64,14 +64,18 @@ var ErrNotFound = errors.New("not found")
 // found (PostFrom, PostTo). Files missing there were mostly posted in the same hours.
 const PostMargin = 6 * time.Hour
 
-// DayStart and DayAfter: a link with a day only (no time) is searched from DayStart on that
-// day, and only DayAfter hours after its end (times the widening, at most fwd): of 59 such
-// links (2026-12) none was posted after the day (the forum post follows the upload), most
-// after noon. A second start at 6:00 (search.FindRequest.Also, from noon and 6:00 at once)
-// looked better in the simulator on those links, but was 40 % slower live on the benchmark
-// links, whose posts are mostly in the afternoon (2026-12-27): not used.
+// DayStart, DayAlso and DayAfter: a link with a day only (no time) is searched outward from
+// DayStart and DayAlso on that day at once, at the same pace in time, and only DayAfter
+// hours after its end (times the widening, at most fwd). Of 59 such links (2026-12) none was
+// posted after the day (the forum post follows the upload), most in the afternoon and
+// evening, 11 between 6 and 8:20 in the morning: small posts there took up to 200 s from
+// 16:00 alone. Live on 20 benchmark links (2026-12-27): 16:00 alone 585 s in all, noon and
+// 6:00 563 s (its probes split between the two: up to ten times later to the first hit in
+// the evening), 16:00 and 6:00 416 s. Simulated, a slower pace from 6:00 (weights 0.7 to
+// 0.25) and a third start at 21:00 the day before were all slower than the same pace.
 const (
 	DayStart = 16 * time.Hour
+	DayAlso  = 6 * time.Hour
 	DayAfter = 4 * time.Hour
 )
 
