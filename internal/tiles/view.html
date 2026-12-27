@@ -47,7 +47,8 @@ function cost(g, months) { let n = 0; for (const i of months) n += g.articles[i]
 function render() {
   const label = g => `${abbrev(g.name)} (${num(sum(g.articles)).replace(' ', '')})`;
   const SW = 22; // the space column
-  const W = Math.min(26, Math.max(6, ...V.groups.map(g => label(g).length)));
+  const HEAD = 'group (# articles)';
+  const W = Math.min(26, Math.max(HEAD.length, ...V.groups.map(g => label(g).length)));
   let bytes = 0, need = 0, all = 0;
   for (const g of V.groups) { bytes += sum(g.bytes); need += g.need; all += sum(g.articles); }
   $('top').innerHTML =
@@ -61,7 +62,7 @@ ${V.groups.length} groups · ~${num(all)} articles · ${size(bytes)} / ~${size(n
   };
   if (V.crawl) $('conns').onchange = async e => { const n = await post('api/connections', {N: +e.target.value}); if (n) { V.connections = n; e.target.value = n; detail(); } };
   const yrs = Math.ceil(V.months / 12);
-  let s = `<span class="dim">${''.padEnd(W)} ${'space (now / all days)'.padStart(SW)}  `;
+  let s = `<span class="dim">${HEAD.padEnd(W)} ${'space (now / all days)'.padStart(SW)}  `;
   s += '</span>';
   for (let y = 0; y < yrs; y++) {
     const yr = String(+V.first.slice(0, 4) + y), on = sel && sel.year === yr ? ' on' : '';
