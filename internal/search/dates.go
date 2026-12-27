@@ -106,6 +106,9 @@ type DateStats struct {
 	Checks int // of them: checks of bracket ends
 	Map    int // of them: probes for parts of the group the cache had no point in
 	First  int // probes started before the first answer
+	// Points: the dates the lookup found, by article, without those that contradict their
+	// neighbours (for a benchmark that maps times to articles as the server does)
+	Points []DatePoint
 }
 
 // oldDate: from this age on a date gets the evenly spread probes of round 1.
@@ -279,8 +282,14 @@ func (d *dateSearch) run(ctx context.Context) ([]Bracket, error) {
 		}
 		return nil, ErrNoDates
 	}
-	if o.Cache != nil {
-		o.Cache.Add(o.Group, d.consistent())
+	if o.Cache != nil || o.Stats != nil {
+		pts := d.consistent()
+		if o.Cache != nil {
+			o.Cache.Add(o.Group, pts)
+		}
+		if o.Stats != nil {
+			o.Stats.Points = pts
+		}
 	}
 	out := make([]Bracket, len(d.targets))
 	for i, t := range d.targets {

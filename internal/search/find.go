@@ -587,6 +587,9 @@ func planGroup(ctx context.Context, p *pool.Pool, req FindRequest, group string,
 	if req.Detail != nil {
 		req.Detail(fmt.Sprintf("dates %s: %s, %d probes (%d checks, %d map), err %v", group,
 			time.Since(t0).Round(time.Millisecond), st.Probes, st.Checks, st.Map, err))
+		if os.Getenv("NZBLNK_BENCH_HITS") != "" && len(st.Points) > 0 {
+			req.Detail(fmt.Sprintf("dates %s: points %s", group, packPoints(st.Points)))
+		}
 	}
 	if err != nil {
 		pl.err = fmt.Errorf("finding the search window: %w", err)
@@ -627,6 +630,23 @@ func packPositions(hits map[int]string) string {
 	for _, n := range ns {
 		raw = binary.AppendUvarint(raw, uint64(n-prev))
 		prev = n
+	}
+	var b bytes.Buffer
+	z := zlib.NewWriter(&b)
+	z.Write(raw)
+	z.Close()
+	return base64.StdEncoding.EncodeToString(b.Bytes())
+}
+
+// packPoints: date points by article as varint gaps of the article and zigzag varint
+// steps of the Unix time, zlib, base64 (for the same benchmark as packPositions).
+func packPoints(pts []DatePoint) string {
+	var raw []byte
+	prevA, prevT := 0, int64(0)
+	for _, p := range pts {
+		raw = binary.AppendUvarint(raw, uint64(p.Article-prevA))
+		raw = binary.AppendVarint(raw, p.Date.Unix()-prevT)
+		prevA, prevT = p.Article, p.Date.Unix()
 	}
 	var b bytes.Buffer
 	z := zlib.NewWriter(&b)

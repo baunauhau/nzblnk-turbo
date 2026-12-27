@@ -415,3 +415,35 @@ func TestPackPositions(t *testing.T) {
 		t.Fatal(q)
 	}
 }
+
+func TestPackPoints(t *testing.T) {
+	t0 := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	pts := []DatePoint{{100, t0}, {5000, t0.Add(time.Hour)}, {5001, t0.Add(30 * time.Minute)}, {90_000, t0.Add(48 * time.Hour)}}
+	b, err := base64.StdEncoding.DecodeString(packPoints(pts))
+	if err != nil {
+		t.Fatal(err)
+	}
+	z, err := zlib.NewReader(bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(z)
+	var got []DatePoint
+	a, ts := 0, int64(0)
+	for len(raw) > 0 {
+		d, k := binary.Uvarint(raw)
+		raw = raw[k:]
+		dt, k2 := binary.Varint(raw)
+		raw = raw[k2:]
+		a, ts = a+int(d), ts+dt
+		got = append(got, DatePoint{a, time.Unix(ts, 0).UTC()})
+	}
+	if len(got) != len(pts) {
+		t.Fatalf("%v", got)
+	}
+	for i := range pts {
+		if got[i].Article != pts[i].Article || !got[i].Date.Equal(pts[i].Date) {
+			t.Fatalf("%d: %v want %v", i, got[i], pts[i])
+		}
+	}
+}
