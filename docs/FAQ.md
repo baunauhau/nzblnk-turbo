@@ -221,7 +221,8 @@ die Ausgabe nicht in ein Terminal geht, und unter Windows außerhalb von Windows
 | `Complete post found in …: skipping the remaining groups` | Fertig, die übrigen Gruppen werden nicht mehr gelesen. | – |
 | `Post found incomplete earlier: searching … only from … to …` | Eine Gruppe davor hatte Teile des Posts; die nächste wird nur um deren Zeit gelesen. | – |
 | `Direct search: 18/18 files, 5743/6130 segments (6.31 % missing)` | Gefunden, aber auf diesem Server fehlen Teile. | Einen weiteren Server einrichten, oder das Fenster vergrößern lassen. |
-| `No complete post in the time window. Search again with a twice as wide window?` | Im Fenster war nichts Vollständiges. | Enter oder warten = Ja, `n` = Nein. |
+| `No complete post in the time window: searching one twice as wide` | Im Fenster war nichts Vollständiges; es wird ohne Rückfrage ein doppelt so breites gesucht. | – |
+| `Still no complete post. Search a window 4 times as wide?` | Auch im doppelt so breiten Fenster nichts. | Enter = Ja, `n` oder 10 s warten = Nein (dann Datum, Gruppen und Header des Links prüfen). |
 | `… were read before: only the rest` | Beim Vergrößern wird nur Neues gelesen. | – |
 | `Reading only around the files found before` | Ein weiterer Server liest nur um die schon gefundenen Dateien herum. | – |
 | `The NZB is probably incomplete` | Es fehlen Teile, aber weniger, als `[check]` erlaubt; Par2 repariert das meist. | – |

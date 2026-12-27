@@ -287,25 +287,29 @@ func (t *Terminal) AskDate(timeout time.Duration) (time.Time, bool, bool) {
 	}
 }
 
-// Confirm asks a yes/no question. Enter, no answer within timeout and a run without a
-// terminal mean yes; n, no, nein mean no.
-func (t *Terminal) Confirm(question string, timeout time.Duration) bool {
+// Confirm asks a yes/no question. Enter means yes; n, no, nein mean no; no answer within
+// timeout and a run without a terminal mean onTimeout.
+func (t *Terminal) Confirm(question string, timeout time.Duration, onTimeout bool) bool {
+	word := map[bool]string{true: "yes", false: "no"}
 	if !t.Live {
-		t.Info("%s yes", question)
-		return true
+		t.Info("%s %s", question, word[onTimeout])
+		return onTimeout
 	}
 	t.mu.Lock()
 	t.clearLine()
-	if timeout > 0 {
+	switch {
+	case timeout > 0 && onTimeout:
 		fmt.Fprintf(t.Out, "   %s [Y/n, Enter or %d s = yes]: ", question, int(timeout.Seconds()))
-	} else {
+	case timeout > 0:
+		fmt.Fprintf(t.Out, "   %s [Y/n, Enter = yes, %d s = no]: ", question, int(timeout.Seconds()))
+	default:
 		fmt.Fprintf(t.Out, "   %s [Y/n, Enter = yes]: ", question)
 	}
 	t.mu.Unlock()
 	s, ok := t.readLine(timeout)
 	if !ok {
-		fmt.Fprintln(t.Out, "yes")
-		return true
+		fmt.Fprintln(t.Out, word[onTimeout])
+		return onTimeout
 	}
 	switch strings.ToLower(s) {
 	case "n", "no", "nein":

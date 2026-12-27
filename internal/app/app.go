@@ -26,8 +26,8 @@ type UI interface {
 	Progress(msg string) // live status of a running search
 	// AskDate asks for the date of a link without one; ok false when nothing was entered in time
 	AskDate(timeout time.Duration) (date time.Time, exact, ok bool)
-	// Confirm asks a yes/no question; Enter or no answer within timeout means yes
-	Confirm(question string, timeout time.Duration) bool
+	// Confirm asks a yes/no question; Enter means yes, no answer within timeout onTimeout
+	Confirm(question string, timeout time.Duration, onTimeout bool) bool
 	// Choose offers options; preset (-1 = none) without an answer; returns an index or -1
 	Choose(question string, options []string, none string, preset int, timeout time.Duration) int
 }
@@ -61,8 +61,9 @@ type App struct {
 	DryRun bool
 	// Board, if set, draws the sources and the direct search live
 	Board Board
-	// WidenTimeout: how long to wait before searching a twice as wide time window again
-	// when it held no complete post (0 = do not offer)
+	// WidenTimeout: a window without a complete post is searched again twice as wide at
+	// once, then, if the user says yes within WidenTimeout (no answer = no), 4 times as
+	// wide (0 = neither)
 	WidenTimeout time.Duration
 	// Category for the target ("" = the target's own)
 	Category string
@@ -348,17 +349,26 @@ func (a *App) Run(ctx context.Context, l link.Link) (Result, error) {
 	if ctx.Err() != nil {
 		return Result{}, ctx.Err()
 	}
-	// once only: after that the link itself has to be checked (date, groups, header). The
-	// wider round treats every server alike, in the same order; each reads only what it
-	// has not read yet
+	// twice as wide at once (the user wants the file), 4 times only if asked for: after
+	// that the link itself has to be checked (date, groups, header). A wider round treats
+	// every server alike, in the same order; each reads only what it has not read yet
 	if !done && len(again) > 0 && a.WidenTimeout > 0 {
-		yes := a.UI.Confirm("No complete post in the time window. Search again with a twice as wide window?", a.WidenTimeout)
-		log.Info("widen window", "yes", yes, "engines", len(again))
-		if yes {
-			q.Widen = 2
-			run(again)
-			if ctx.Err() != nil {
-				return Result{}, ctx.Err()
+		a.UI.Info("No complete post in the time window: searching one twice as wide")
+		log.Info("widen window", "widen", 2, "engines", len(again))
+		q.Widen = 2
+		again, done = run(again)
+		if ctx.Err() != nil {
+			return Result{}, ctx.Err()
+		}
+		if !done && len(again) > 0 {
+			yes := a.UI.Confirm("Still no complete post. Search a window 4 times as wide?", a.WidenTimeout, false)
+			log.Info("widen window", "widen", 4, "yes", yes, "engines", len(again))
+			if yes {
+				q.Widen = 4
+				run(again)
+				if ctx.Err() != nil {
+					return Result{}, ctx.Err()
+				}
 			}
 		}
 	}

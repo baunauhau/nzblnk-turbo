@@ -228,7 +228,7 @@ func Main(ctx context.Context, env Env, args []string) int {
 			install = true
 		case !env.installed():
 			install = u.Confirm("nzblnk-turbo is not installed yet. Install it for this user and make it the "+
-				"handler of nzblnk links?", 0)
+				"handler of nzblnk links?", 0, true)
 			if !install {
 				u.Info(usage, env.Version)
 				return env.done(0, 5)
@@ -376,7 +376,7 @@ func Main(ctx context.Context, env Env, args []string) int {
 		}
 	}
 	a := &App{Target: buildTarget(cfg), UI: u, Log: log, Version: env.Version, DryRun: dryRun,
-		DateTimeout: time.Duration(cfg.General.DateSeconds) * time.Second, WidenTimeout: 5 * time.Second,
+		DateTimeout: time.Duration(cfg.General.DateSeconds) * time.Second, WidenTimeout: 10 * time.Second,
 		Limits: Limits{MaxMissingFiles: cfg.Check.MaxMissingFiles, MaxMissingSegmentsPercent: cfg.Check.MaxMissingSegmentsPercent},
 		Merge:  cfg.Check.Merge}
 	if live != nil {
@@ -602,8 +602,8 @@ func (l *logUI) AskDate(t time.Duration) (time.Time, bool, bool) {
 	l.log.Info("ui date asked", "date", d, "exact", exact, "ok", ok)
 	return d, exact, ok
 }
-func (l *logUI) Confirm(q string, t time.Duration) bool {
-	yes := l.Console.Confirm(q, t)
+func (l *logUI) Confirm(q string, t time.Duration, onTimeout bool) bool {
+	yes := l.Console.Confirm(q, t, onTimeout)
 	l.log.Info("ui confirm", "question", q, "yes", yes)
 	return yes
 }

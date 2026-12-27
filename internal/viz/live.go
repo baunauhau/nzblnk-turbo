@@ -22,7 +22,7 @@ type Term interface {
 	Success(format string, a ...any)
 	Progress(msg string)
 	AskDate(timeout time.Duration) (date time.Time, exact, ok bool)
-	Confirm(question string, timeout time.Duration) bool
+	Confirm(question string, timeout time.Duration, onTimeout bool) bool
 	Choose(question string, options []string, none string, preset int, timeout time.Duration) int
 }
 
@@ -215,12 +215,12 @@ func (l *Live) Choose(q string, options []string, none string, preset int, timeo
 	return i
 }
 
-func (l *Live) Confirm(q string, timeout time.Duration) bool {
+func (l *Live) Confirm(q string, timeout time.Duration, onTimeout bool) bool {
 	if !l.on() {
-		return l.Term.Confirm(q, timeout)
+		return l.Term.Confirm(q, timeout, onTimeout)
 	}
 	l.Screen.Pause()
-	yes := l.Term.Confirm(q, timeout)
+	yes := l.Term.Confirm(q, timeout, onTimeout)
 	l.Screen.Resume()
 	ans := "no"
 	if yes {

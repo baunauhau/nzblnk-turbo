@@ -82,7 +82,7 @@ type fakeUI struct {
 	chosen    int
 }
 
-func (u *fakeUI) Confirm(q string, _ time.Duration) bool {
+func (u *fakeUI) Confirm(q string, _ time.Duration, _ bool) bool {
 	u.confirmed++
 	u.lines = append(u.lines, "ASK "+q)
 	return u.yes
@@ -209,22 +209,22 @@ func TestLogHasNoPassword(t *testing.T) {
 }
 
 func TestRunWiden(t *testing.T) {
-	// nothing in the window, complete in the wider one: asked once, searched twice
+	// nothing in the window, complete in the wider one: searched twice without asking
 	d := &fakeEngine{name: "D", err: engines.ErrNotFound, windowed: true, wide: post(2, 2, 2, 2)}
 	a, _, u := newApp(&fakeEngine{name: "W", err: engines.ErrNotFound}, d)
 	a.WidenTimeout, u.yes = time.Second, true
 	l, _ := link.Parse("nzblnk:?h=Post&g=a.b.t&d=01.12.2026")
 	res, err := a.Run(context.Background(), l)
-	if err != nil || !res.Check.Complete || d.calls != 2 || u.confirmed != 1 || d.q.Widen != 2 {
+	if err != nil || !res.Check.Complete || d.calls != 2 || u.confirmed != 0 || d.q.Widen != 2 {
 		t.Fatalf("%v %+v calls %d asked %d %v", err, res.Check, d.calls, u.confirmed, u.lines)
 	}
 
-	// still nothing: only once, then the user has to check the link
+	// still nothing: 4 times as wide when asked for, then the user has to check the link
 	d = &fakeEngine{name: "D", err: engines.ErrNotFound, windowed: true}
 	a, _, u = newApp(d)
 	a.WidenTimeout, u.yes = time.Second, true
-	if _, err := a.Run(context.Background(), l); !errors.Is(err, ErrNothingFound) || d.calls != 2 || u.confirmed != 1 {
-		t.Fatalf("%v calls %d asked %d", err, d.calls, u.confirmed)
+	if _, err := a.Run(context.Background(), l); !errors.Is(err, ErrNothingFound) || d.calls != 3 || u.confirmed != 1 || d.q.Widen != 4 {
+		t.Fatalf("%v calls %d asked %d widen %d", err, d.calls, u.confirmed, d.q.Widen)
 	}
 
 	// an incomplete post: the wider window is offered, the better result is kept
@@ -235,11 +235,11 @@ func TestRunWiden(t *testing.T) {
 		t.Fatalf("%v %+v", err, res.Check)
 	}
 
-	// declined: one search
-	d = &fakeEngine{name: "D", err: engines.ErrNotFound, windowed: true, wide: post(2, 2, 2, 2)}
+	// the 4 times wider window declined (or no answer): two searches
+	d = &fakeEngine{name: "D", err: engines.ErrNotFound, windowed: true}
 	a, _, u = newApp(d)
 	a.WidenTimeout = time.Second
-	if _, err := a.Run(context.Background(), l); !errors.Is(err, ErrNothingFound) || d.calls != 1 || u.confirmed != 1 {
+	if _, err := a.Run(context.Background(), l); !errors.Is(err, ErrNothingFound) || d.calls != 2 || u.confirmed != 1 {
 		t.Fatalf("%v calls %d", err, d.calls)
 	}
 
@@ -348,8 +348,8 @@ func TestRunPostDates(t *testing.T) {
 	}
 }
 
-// TestRunWidenAllServers: the wider round asks every windowed engine again, in order,
-// and stops at the first complete post.
+// TestRunWidenAllServers: the wider round (without asking) asks every windowed engine
+// again, in order, and stops at the first complete post.
 func TestRunWidenAllServers(t *testing.T) {
 	web := &fakeEngine{name: "web", err: engines.ErrNotFound}
 	d1 := &fakeEngine{name: "D1", n: post(10, 8, 2, 2), windowed: true}
@@ -361,7 +361,7 @@ func TestRunWidenAllServers(t *testing.T) {
 	if err != nil || res.Engine != "D2" || !res.Check.Complete {
 		t.Fatalf("%v %+v\n%s", err, res, strings.Join(u.lines, "\n"))
 	}
-	if u.confirmed != 1 || web.calls != 1 || d1.calls != 2 || d2.calls != 2 || d3.calls != 1 {
+	if u.confirmed != 0 || web.calls != 1 || d1.calls != 2 || d2.calls != 2 || d3.calls != 1 {
 		t.Fatalf("asked %d, calls web %d D1 %d D2 %d D3 %d", u.confirmed, web.calls, d1.calls, d2.calls, d3.calls)
 	}
 	if d1.q.Widen != 2 || d2.q.Widen != 2 {
