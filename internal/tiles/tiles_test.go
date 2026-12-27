@@ -166,6 +166,13 @@ func TestViewAndHandler(t *testing.T) {
 	if g.Articles[0] != 0 {
 		t.Fatal("volume before the first point")
 	}
+	// the slots of a day with date points (live ones here): 1:00 and 22:00 UTC = slots 0 and 7
+	live := map[string][]search.DatePoint{g.Name: {
+		{Article: 1, Date: time.Date(2016, 8, 3, 1, 0, 0, 0, time.UTC)}, {Article: 2, Date: time.Date(2016, 8, 3, 22, 0, 0, 0, time.UTC)}}}
+	v2, _ := BuildView(st, cache, 10, time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC), live)
+	if s := v2.Groups[0].Slots[aug16]; len(s) != 62 || s[4:6] != "81" {
+		t.Fatalf("slots of aug 2016: %q", s)
+	}
 	srv := httptest.NewServer(Handler(st, cache, nil, nil))
 	defer srv.Close()
 	get := func(p string) string {
