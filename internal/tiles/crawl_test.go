@@ -789,3 +789,39 @@ func TestCrawlQueueKept(t *testing.T) {
 		t.Fatalf("finished jobs left in the file: %s", b)
 	}
 }
+
+// TestCrawlDaysProgress: a map of days shows its progress while a month is looked up, not
+// only when the month is done (a year's first month took minutes with nothing shown).
+func TestCrawlDaysProgress(t *testing.T) {
+	cr, _, _ := crawlServer2(t, testkit.Faults{DelayFor: func(_, cmd string, first, last int) time.Duration {
+		return 5 * time.Millisecond
+	}})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go cr.Run(ctx)
+	if _, err := cr.Add(JobSpec{Kind: KindDays, Group: "alt.binaries.test", Span: "2016-08"}); err != nil {
+		t.Fatal(err)
+	}
+	between, last := 0, int64(0)
+	deadline := time.Now().Add(60 * time.Second)
+	for time.Now().Before(deadline) {
+		j := cr.Jobs()[0]
+		if j.Read < last {
+			t.Fatalf("progress went back: %d after %d", j.Read, last)
+		}
+		last = j.Read
+		if j.State == StateRunning && j.Read > 0 && j.Read < j.Total {
+			between++
+		}
+		if j.State != StateQueued && j.State != StateRunning {
+			if j.State != StateDone || j.Read != j.Total {
+				t.Fatalf("%+v", j)
+			}
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if between == 0 {
+		t.Fatal("no progress shown before the month was done")
+	}
+}

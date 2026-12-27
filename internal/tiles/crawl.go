@@ -955,7 +955,7 @@ func (c *Crawler) mapGroup(ctx context.Context, pl *pool.Pool, dc search.DateCac
 	// a month's start to within 12 hours is enough for its article count (a read of
 	// days looks up the days more closely)
 	if _, err := search.Dates(ctx, pl, search.DateOptions{Group: j.Group, First: info.First, Last: info.Last,
-		Workers: conns, Tolerance: 12 * time.Hour, Cache: dc, Cap: limit, Watch: &mapWatch{c: c, p: p, targets: targets}}, targets); err != nil {
+		Workers: conns, Tolerance: 12 * time.Hour, Cache: dc, Cap: limit, Watch: &mapWatch{c: c, p: p, targets: targets, width: 24 * time.Hour, show: true}}, targets); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("%d months mapped, %s articles in the group", len(targets), short(info.Last-info.First+1)), nil
@@ -1005,8 +1005,11 @@ func (c *Crawler) mapDays(ctx context.Context, pl *pool.Pool, dc search.DateCach
 	p.total.Store(int64(total))
 	done, outside := 0, 0
 	for _, ts := range todo {
+		// (progress while a month is looked up: its slots placed so far)
+		watch := &mapWatch{c: c, p: p, targets: ts, width: time.Duration(slot) * time.Second, base: int64(done)}
 		res, err := search.Dates(ctx, pl, search.DateOptions{Group: j.Group, First: info.First, Last: info.Last,
-			Workers: conns, Tolerance: time.Duration(slot) * time.Second / 2, MinSpan: 100, Cache: dc, Cap: limit}, ts)
+			Workers: conns, Tolerance: time.Duration(slot) * time.Second / 2, MinSpan: 100, Cache: dc, Cap: limit,
+			Watch: watch}, ts)
 		if err != nil {
 			return "", err
 		}
@@ -1337,51 +1340,70 @@ func dayList(mask uint64) string {
 	return "days " + strings.Join(parts, ", ")
 }
 
-// mapWatch counts the months whose start is known to within the tolerance (read = months
-// placed, from the answers so far: a month is placed once probes on both sides of its
-// start are less than an hour apart).
+// mapWatch counts the targets placed (read = base plus those placed so far): a target is
+// placed once the probes on both sides of it are at most width apart. A map counts the
+// months (width a day) and shows its probes on the page (show); a map of days counts the
+// slots of one month at a time (width a slot).
 type mapWatch struct {
 	c       *Crawler
 	p       *progress
 	targets []time.Time
+	width   time.Duration
+	base    int64
+	show    bool
 	mu      sync.Mutex
-	pts     []search.DatePoint
+	dates   []time.Time // sorted
+}
+
+func (w *mapWatch) add(d time.Time) {
+	i, _ := slices.BinarySearchFunc(w.dates, d, time.Time.Compare)
+	w.dates = slices.Insert(w.dates, i, d)
+}
+
+func (w *mapWatch) count() {
+	placed := 0
+	for _, t := range w.targets {
+		i, _ := slices.BinarySearchFunc(w.dates, t, time.Time.Compare) // dates[i] >= t
+		for i < len(w.dates) && w.dates[i].Equal(t) {
+			i++ // at the target: not after it
+		}
+		if i > 0 && i < len(w.dates) && w.dates[i].Sub(w.dates[i-1]) <= w.width {
+			placed++
+		}
+	}
+	if n := w.base + int64(placed); n > w.p.read.Load() {
+		w.p.read.Store(n)
+	}
 }
 
 func (w *mapWatch) DatesStart(group string, first, last int, targets []time.Time, cached []search.DatePoint) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, pt := range cached {
+		if !pt.Date.IsZero() {
+			w.add(pt.Date)
+		}
+	}
+	w.count()
 }
 func (w *mapWatch) DateProbe(group string, n int) {}
 func (w *mapWatch) DateAnswer(group string, n int, date time.Time) {
 	if date.IsZero() {
 		return
 	}
-	pt := search.DatePoint{Article: n, Date: date}
-	w.c.mu.Lock()
-	w.c.points[group] = append(w.c.points[group], pt)
-	w.c.mu.Unlock()
+	if w.show {
+		w.c.mu.Lock()
+		w.c.points[group] = append(w.c.points[group], search.DatePoint{Article: n, Date: date})
+		w.c.mu.Unlock()
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.pts = append(w.pts, pt)
-	placed := 0
-	for _, t := range w.targets {
-		var lo, hi time.Time
-		for _, pt := range w.pts {
-			if !pt.Date.After(t) && (lo.IsZero() || pt.Date.After(lo)) {
-				lo = pt.Date
-			}
-			if pt.Date.After(t) && (hi.IsZero() || pt.Date.Before(hi)) {
-				hi = pt.Date
-			}
-		}
-		if !lo.IsZero() && !hi.IsZero() && hi.Sub(lo) <= 24*time.Hour {
-			placed++
-		}
-	}
-	w.p.read.Store(int64(placed))
+	w.add(date)
+	w.count()
 }
 func (w *mapWatch) DatesDone(group string, res []search.Bracket, err error) {
 	if err == nil {
-		w.p.read.Store(w.p.total.Load())
+		w.p.read.Store(w.base + int64(len(w.targets)))
 	}
 }
 func (w *mapWatch) ScanStart(group string, first, last, center int, skip [2]int) {}
