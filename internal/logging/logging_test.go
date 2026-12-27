@@ -86,3 +86,15 @@ func TestMaskForms(t *testing.T) {
 		t.Fatalf("not all forms masked:\n%s", out)
 	}
 }
+
+// TestFileTwice: two runs of one process in the same second get a log each.
+func TestFileTwice(t *testing.T) {
+	dir := t.TempDir()
+	_, p1, c1, err1 := File(dir, &Masker{})
+	_, p2, c2, err2 := File(dir, &Masker{})
+	if err1 != nil || err2 != nil || p1 == p2 {
+		t.Fatalf("%q %v, %q %v", p1, err1, p2, err2)
+	}
+	c1()
+	c2()
+}

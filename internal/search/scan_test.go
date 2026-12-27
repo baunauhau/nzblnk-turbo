@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -117,6 +118,34 @@ func TestScanOrder(t *testing.T) {
 	}
 }
 
+// TestScanRank: with Rank the chunks are read in its order, here outward from two starts
+// at once.
+func TestScanRank(t *testing.T) {
+	f := &fake{}
+	var first []int
+	dist := func(a, b int) float64 { return math.Abs(float64(a - b)) }
+	rank := func(lo, hi int) float64 { m := (lo + hi) / 2; return math.Min(dist(m, 10_500), dist(m, 40_500)) }
+	_, err := Scan(context.Background(), ScanOptions{First: 1, Last: 50_000, Chunk: 1000, Workers: 1, Center: 10_500, Rank: rank},
+		f.fetch, func(n int, _ []byte) bool {
+			if len(first) == 0 || (n-1)/1000 != (first[len(first)-1]-1)/1000 {
+				first = append(first, n)
+			}
+			return false
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	starts := map[int]bool{first[0]: true, first[1]: true}
+	if !starts[10_001] || !starts[40_001] {
+		t.Fatalf("order %v", first[:6])
+	}
+	for _, n := range first[2:6] { // then the neighbours of both
+		if n != 9_001 && n != 11_001 && n != 39_001 && n != 41_001 {
+			t.Fatalf("order %v", first[:6])
+		}
+	}
+}
+
 // TestScanHedge: a chunk hangs after 10 lines; a second copy reads the rest from article 11
 // on, and the scan does not wait for the hanging one.
 func TestScanHedge(t *testing.T) {
@@ -137,6 +166,47 @@ func TestScanHedge(t *testing.T) {
 	}
 	if d := time.Since(t0); d > time.Second {
 		t.Fatalf("took %s", d)
+	}
+}
+
+// TestScanTrace: every request is in the trace: the chunk that hangs after 10 lines is cut
+// short when its second copy (from article 11 of it) has read it; a probe that hits.
+func TestScanTrace(t *testing.T) {
+	f := &fake{hangAt: func(first, last, call int) int {
+		if last == 5000 && call == 1 {
+			return 4010
+		}
+		return -1
+	}}
+	o := quick(ScanOptions{First: 1, Last: 10_000, Chunk: 1000, Workers: 3, Trace: true, Probes: []int{7000},
+		ProbeCoarse: 1, Probe: func(v []byte) bool {
+			var n int
+			fmt.Sscanf(string(v), "subject %d", &n)
+			return n == 7050
+		}})
+	st := run(t, o, f)
+	if len(st.Trace) != st.Copies+st.Probes {
+		t.Fatalf("%d in the trace, %d copies, %d probes", len(st.Trace), st.Copies, st.Probes)
+	}
+	var hung, hedge, probe bool
+	for _, r := range st.Trace {
+		switch {
+		case r.Kind == 'c' && r.From == 4001 && r.Lines == 10 && r.Result == 's' && r.First > 0:
+			hung = true
+		case r.Kind == 'h' && r.From == 4011 && r.To == 5000 && r.Result == 'o' && r.Lines == 990:
+			hedge = true
+		case r.Kind == 'p' && r.From == 7000 && r.Result == 'x':
+			probe = true
+		}
+		if r.Done <= 0 || r.First > r.Done {
+			t.Fatalf("times %+v", r)
+		}
+	}
+	if !hung || !hedge || !probe {
+		t.Fatalf("hung %v hedge %v probe %v: %+v", hung, hedge, probe, st.Trace)
+	}
+	if st := run(t, quick(ScanOptions{First: 1, Last: 3000, Chunk: 1000, Workers: 2}), &fake{}); st.Trace != nil {
+		t.Fatal("a trace without Trace")
 	}
 }
 

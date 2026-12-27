@@ -152,10 +152,20 @@ func File(dir string, m *Masker) (log *slog.Logger, path string, close func() er
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, "", nil, err
 	}
-	path = filepath.Join(dir, fmt.Sprintf("run-%s-%d.log", time.Now().Format("20060102-150405"), os.Getpid()))
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return nil, "", nil, err
+	base := fmt.Sprintf("run-%s-%d", time.Now().Format("20060102-150405"), os.Getpid())
+	var f *os.File
+	for i := 1; ; i++ { // a second run in the same second of one process: -2, -3, ...
+		path = filepath.Join(dir, base+".log")
+		if i > 1 {
+			path = filepath.Join(dir, fmt.Sprintf("%s-%d.log", base, i))
+		}
+		f, err = os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err == nil {
+			break
+		}
+		if !os.IsExist(err) || i >= 100 {
+			return nil, "", nil, err
+		}
 	}
 	prune(dir)
 	return New(f, m), path, f.Close, nil

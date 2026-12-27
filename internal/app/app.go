@@ -313,10 +313,12 @@ func (a *App) run(ctx context.Context, l link.Link, rec *stats.Record) (Result, 
 		a.UI.Warn("%s", w)
 	}
 	q := engines.Query{Header: l.Header, Groups: l.Groups, Date: l.Date, Exact: l.Exact, Progress: a.UI.Progress,
-		Detail: func(m string) { log.Info("detail", "msg", m) },
 		Span: func(group string, articles int, rate float64) {
 			rec.Spans = append(rec.Spans, stats.Span{Group: group, Articles: articles, Rate: rate})
 		}}
+	if log.Enabled(ctx, slog.LevelInfo) { // the details (each request of a scan) only for a debug log
+		q.Detail = func(m string) { log.Info("detail", "msg", m) }
+	}
 	a.useSeen(&q)
 	asked := false
 	var best *Result

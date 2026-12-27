@@ -447,3 +447,43 @@ func TestPackPoints(t *testing.T) {
 		}
 	}
 }
+
+func TestPackTrace(t *testing.T) {
+	tr := []TraceReq{
+		{Kind: 'c', From: 1_002_500, To: 1_004_999, Sent: 30 * time.Millisecond, First: 120 * time.Millisecond, Done: 900 * time.Millisecond, Lines: 2500, Result: 'o'},
+		{Kind: 'p', From: 1_000_000, To: 1_000_099, Sent: 0, First: 0, Done: 5 * time.Second, Lines: 0, Result: 'n'},
+		{Kind: 'h', From: 1_003_000, To: 1_004_999, Sent: 4 * time.Second, First: time.Microsecond, Done: 2 * time.Second, Lines: 7, Result: 's'},
+	}
+	b, err := base64.StdEncoding.DecodeString(packTrace(tr, 1_000_000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	z, err := zlib.NewReader(bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(z)
+	var got []string
+	sent := uint64(0)
+	for len(raw) > 0 {
+		kind, res := raw[0], raw[1]
+		raw = raw[2:]
+		var v [6]uint64
+		for i := range v {
+			x, k := binary.Uvarint(raw)
+			if k <= 0 {
+				t.Fatal("short")
+			}
+			v[i], raw = x, raw[k:]
+		}
+		sent += v[0]
+		got = append(got, fmt.Sprintf("%c%c sent %d first %d done %d from %d to %d lines %d", kind, res, sent, v[1], v[2],
+			1_000_000+v[3], 1_000_000+v[3]+v[4], v[5]))
+	}
+	want := "pn sent 0 first 0 done 5000 from 1000000 to 1000099 lines 0|" +
+		"co sent 30 first 121 done 900 from 1002500 to 1004999 lines 2500|" +
+		"hs sent 4000 first 1 done 2000 from 1003000 to 1004999 lines 7"
+	if g := strings.Join(got, "|"); g != want {
+		t.Fatalf("%s\nwant %s", g, want)
+	}
+}

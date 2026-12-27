@@ -22,7 +22,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
-	"os"
+	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -261,6 +261,7 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 		sreq := Request{Group: plan.Group, Header: req.Header, First: plan.First, Last: plan.Last,
 			Center: plan.Center, Workers: req.Workers, StopWhenComplete: req.StopWhenComplete, scan: req.scan, Watch: req.Watch,
 			ExactCenter: req.ExactCenter && !plan.FromIndex}
+		sreq.scan.Trace = req.Detail != nil // every request in the debug log
 		if d, ok := req.Done[plan.Group]; ok {
 			sreq.Skip, sreq.Known = [2]int{d.First, d.Last}, d.Hits
 			logf("%s: %s articles were read before: only the rest", plan.Group, count(d.Last-d.First+1))
@@ -291,8 +292,11 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 		if req.Detail != nil {
 			s := gr.Result.Subjects
 			req.Detail(fmt.Sprintf("%s: request times: chunks %s; probes %s", plan.Group, quantiles(s.ChunkTimes), quantiles(s.ProbeTimes)))
-			if os.Getenv("NZBLNK_BENCH_HITS") != "" && len(gr.Result.Matched) > 0 {
+			if len(gr.Result.Matched) > 0 {
 				req.Detail(fmt.Sprintf("%s: hit positions %s", plan.Group, packPositions(gr.Result.Matched)))
+			}
+			if len(s.Trace) > 0 {
+				req.Detail(fmt.Sprintf("%s: request trace v1 from %d: %s", plan.Group, plan.First, packTrace(s.Trace, plan.First)))
 			}
 		}
 		if flush != nil {
@@ -588,7 +592,7 @@ func planGroup(ctx context.Context, p *pool.Pool, req FindRequest, group string,
 	if req.Detail != nil {
 		req.Detail(fmt.Sprintf("dates %s: %s, %d probes (%d checks, %d map), err %v", group,
 			time.Since(t0).Round(time.Millisecond), st.Probes, st.Checks, st.Map, err))
-		if os.Getenv("NZBLNK_BENCH_HITS") != "" && len(st.Points) > 0 {
+		if len(st.Points) > 0 {
 			req.Detail(fmt.Sprintf("dates %s: points %s", group, packPoints(st.Points)))
 		}
 	}
@@ -618,8 +622,8 @@ func quantiles(ds []time.Duration) string {
 	return fmt.Sprintf("n %d p10 %s p50 %s p90 %s p99 %s max %s", len(x), q(0.1), q(0.5), q(0.9), q(0.99), x[len(x)-1].Round(time.Millisecond))
 }
 
-// packPositions: the article numbers of the hits, sorted, as varint gaps, zlib, base64 (a
-// benchmark replays a case with them; NZBLNK_BENCH_HITS turns the log line on).
+// packPositions: the article numbers of the hits, sorted, as varint gaps, zlib, base64 (the
+// simulator replays a case with them).
 func packPositions(hits map[int]string) string {
 	ns := make([]int, 0, len(hits))
 	for n := range hits {
@@ -631,6 +635,37 @@ func packPositions(hits map[int]string) string {
 	for _, n := range ns {
 		raw = binary.AppendUvarint(raw, uint64(n-prev))
 		prev = n
+	}
+	var b bytes.Buffer
+	z := zlib.NewWriter(&b)
+	z.Write(raw)
+	z.Close()
+	return base64.StdEncoding.EncodeToString(b.Bytes())
+}
+
+// packTrace: the requests of a scan by the time they were sent, for the simulator. Per
+// request: Kind and Result (a byte each), then varints: ms since the previous request was
+// sent, ms to the first line + 1 (0 = none), ms to the end, From - first, To - From, lines;
+// zlib, base64.
+func packTrace(tr []TraceReq, first int) string {
+	tr = slices.Clone(tr)
+	sort.SliceStable(tr, func(i, j int) bool { return tr[i].Sent < tr[j].Sent })
+	ms := func(d time.Duration) uint64 { return uint64(max(0, d.Milliseconds())) }
+	var raw []byte
+	var prev time.Duration
+	for _, r := range tr {
+		raw = append(raw, r.Kind, r.Result)
+		raw = binary.AppendUvarint(raw, ms(r.Sent)-min(ms(prev), ms(r.Sent)))
+		f := uint64(0)
+		if r.First > 0 {
+			f = ms(r.First) + 1
+		}
+		raw = binary.AppendUvarint(raw, f)
+		raw = binary.AppendUvarint(raw, ms(r.Done))
+		raw = binary.AppendUvarint(raw, uint64(max(0, r.From-first)))
+		raw = binary.AppendUvarint(raw, uint64(max(0, r.To-r.From)))
+		raw = binary.AppendUvarint(raw, uint64(r.Lines))
+		prev = r.Sent
 	}
 	var b bytes.Buffer
 	z := zlib.NewWriter(&b)

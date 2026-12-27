@@ -99,7 +99,7 @@ forward_hours = 12
 	if !strings.Contains(u.text(), "E2E Title") { // the console still names the result
 		t.Fatalf("title missing on the console:\n%s", u.text())
 	}
-	for _, want := range []string{"delivered", "rerun", "-s 'E2E Post' -g alt.binaries.test -d ", "ui step", "detail", "os=", "subjects"} {
+	for _, want := range []string{"delivered", "rerun", "-s 'E2E Post' -g alt.binaries.test -d ", "ui step", "detail", "os=", "subjects", "request trace v1 from 1: ", "hit positions ", ": points "} {
 		if !strings.Contains(string(lb), want) {
 			t.Fatalf("%q missing in the log: %s", want, lb)
 		}

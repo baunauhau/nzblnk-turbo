@@ -30,6 +30,10 @@ type ScanOptions struct {
 	// Center: chunks are read in order of their distance to it (the article at the date of
 	// the post). 0 = newest first.
 	Center int
+	// Rank, if set, orders the chunks instead (lowest first): e.g. several starting points
+	// at once, or by how likely the post lies there. A probe hit orders them by their
+	// distance to it, as without Rank.
+	Rank func(first, last int) float64
 	// Chunk: articles per request (default 2,500: most of a request's time is the server's
 	// answer time, the same for 100 and 5,000 lines on a large provider, but the chunk with
 	// the post comes back sooner; measured and simulated 2026-12).
@@ -82,6 +86,24 @@ type ScanOptions struct {
 	// the first article it matched, 0 = none)
 	OnChunk func(first, last int)
 	OnProbe func(first, last, hit int)
+	// Trace: keep every request in ScanStats.Trace (for the debug log and the simulator)
+	Trace bool
+}
+
+// TraceReq is one request of a scan (ScanOptions.Trace).
+type TraceReq struct {
+	// Kind: 'p' a probe, 'c' the first copy of a chunk, 'h' a later one (hedge or retry),
+	// 'r' a piece of a chunk split after failing
+	Kind     byte
+	From, To int
+	// Sent: since the scan started; First: from Sent to the first line (0 = none); Done:
+	// from Sent to the end
+	Sent, First, Done time.Duration
+	Lines             int // lines it got
+	// Result: 'o' read to its end, 'x' a probe that hit, 's' cut short as not needed (another
+	// copy or the scan was done), 'd' given up as dead, 'f' failed (the range), 'n' failed
+	// (the server or the connection), 'F' failed for good (the scan ends)
+	Result byte
 }
 
 func (o *ScanOptions) defaults() {
@@ -140,6 +162,18 @@ type ScanStats struct {
 	// how long each request took: complete chunk reads (a whole copy) and probes; for the
 	// debug log and a model of the server
 	ChunkTimes, ProbeTimes []time.Duration
+	Trace                  []TraceReq // with ScanOptions.Trace
+}
+
+// traceResult: the Result letter of a failed request.
+func traceResult(err error) byte {
+	switch classify(err) {
+	case failFinal:
+		return 'F'
+	case failServer:
+		return 'n'
+	}
+	return 'f'
 }
 
 // ErrScanFailed: more than half of the chunks were given up.
@@ -301,6 +335,12 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 	}
 	if opts.Ranges != nil {
 		// keep the given order
+	} else if opts.Rank != nil {
+		rank := make(map[*chunk]float64, len(chunks))
+		for _, c := range chunks {
+			rank[c] = opts.Rank(c.first, c.last)
+		}
+		sort.SliceStable(chunks, func(i, j int) bool { return rank[chunks[i]] < rank[chunks[j]] })
 	} else if opts.Center == 0 {
 		sort.Slice(chunks, func(i, j int) bool { return chunks[i].first > chunks[j].first })
 	} else {
@@ -501,14 +541,37 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 		}
 		hit, got := 0, false
 		sent := time.Now()
+		var firstAt time.Time
+		lines := 0
 		err := fetch(pctx, p, min(p+w-1, opts.Last), func(n int, v []byte) {
 			got = true
+			lines++
+			if firstAt.IsZero() {
+				firstAt = time.Now()
+			}
 			if hit == 0 && opts.Probe(v) {
 				hit = n
 				cancel()
 			}
 		})
 		mu.Lock()
+		if opts.Trace {
+			r := TraceReq{Kind: 'p', From: p, To: min(p+w-1, opts.Last), Sent: sent.Sub(start), Done: time.Since(sent), Lines: lines}
+			if !firstAt.IsZero() {
+				r.First = max(firstAt.Sub(sent), time.Microsecond)
+			}
+			switch {
+			case hit > 0:
+				r.Result = 'x'
+			case err == nil:
+				r.Result = 'o'
+			case ctx.Err() != nil || probeDone:
+				r.Result = 's'
+			default:
+				r.Result = traceResult(err)
+			}
+			st.Trace = append(st.Trace, r)
+		}
 		if got || err == nil {
 			gotData(time.Now())
 		}
@@ -590,12 +653,27 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 			c.sentAt = time.Now()
 			c.sent++
 			st.Copies++
+			kind := byte('c')
+			switch {
+			case c.piece:
+				kind = 'r'
+			case c.sent > 1:
+				kind = 'h'
+			}
 			mu.Unlock()
 
 			sent := time.Now()
+			var firstAt time.Time
+			lines := 0
 			err := fetch(cctx, from, c.last, func(n int, v []byte) {
 				mu.Lock()
 				defer mu.Unlock()
+				if n >= from && n <= c.last {
+					lines++
+					if firstAt.IsZero() {
+						firstAt = time.Now()
+					}
+				}
 				if c.done || stopped || n < from || n > c.last {
 					return
 				}
@@ -621,6 +699,23 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 			cancel()
 
 			mu.Lock()
+			if opts.Trace {
+				r := TraceReq{Kind: kind, From: from, To: c.last, Sent: sent.Sub(start), Done: time.Since(sent), Lines: lines}
+				if !firstAt.IsZero() {
+					r.First = max(firstAt.Sub(sent), time.Microsecond)
+				}
+				switch {
+				case err == nil:
+					r.Result = 'o'
+				case c.done || stopped:
+					r.Result = 's'
+				case c.dead:
+					r.Result = 'd'
+				default:
+					r.Result = traceResult(err)
+				}
+				st.Trace = append(st.Trace, r)
+			}
 			for i, r := range c.copies {
 				if r == run {
 					c.copies = append(c.copies[:i], c.copies[i+1:]...)
