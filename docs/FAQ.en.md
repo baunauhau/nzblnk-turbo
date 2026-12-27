@@ -141,9 +141,8 @@ and logs stay. More in [INSTALL.md](INSTALL.md#uninstall).
    - The groups are read one after the other, the smallest first: crossposts are the same
      articles, and in the smallest group a post is complete soonest.
    - Reading goes outward from the date; a large window is sampled coarsely first. When the
-     link gives a day only, the search reads outward from noon and from 6:00 of that day at
-     once, up to 4 hours after the day (posts come before the forum post, mostly from noon
-     on, some early in the morning).
+     link gives a day only, the search starts at 16:00 that day and reads up to 4 hours
+     after it (posts come before the forum post, mostly in the afternoon).
    - Once every part of every file is found, it stops, also for the remaining groups.
 4. **Further servers**, if set up, only while nothing complete has been found (see
    [Several servers](#several-servers)).

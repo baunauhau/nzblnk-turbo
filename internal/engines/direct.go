@@ -74,9 +74,6 @@ func (d *Direct) Search(ctx context.Context, q Query) (*nzbparser.Nzb, error) {
 	freq := search.FindRequest{Header: q.Header, Groups: q.Groups,
 		From: from, To: to, Center: center, Workers: d.Workers, StopWhenComplete: true, Probing: true, ExactCenter: q.Exact && q.PostFrom.IsZero(),
 		Dates: d.Dates, Index: d.Index, Log: q.Progress, Detail: q.Detail, DateMinSpan: d.DateMinSpan}
-	if !q.Exact && q.PostFrom.IsZero() && !q.Date.IsZero() {
-		freq.Also = q.Date.Add(DayAlso) // a day only: the morning too
-	}
 	if q.Watch != nil {
 		freq.Watch = q.Watch
 		q.Watch.Connections(func() (int, int) {

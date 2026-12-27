@@ -145,9 +145,8 @@ Programm. Konfiguration, Caches und Logs bleiben. Mehr in [INSTALL.md](INSTALL.m
    - Die Gruppen werden nacheinander gelesen, die kleinste zuerst: Crossposts sind
      dieselben Artikel, und in der kleinsten Gruppe ist ein Post am schnellsten komplett.
    - Gelesen wird vom Datum nach außen; ein großes Fenster wird zuerst grob abgetastet.
-     Hat der Link nur einen Tag als Datum, liest die Suche gleichzeitig ab 12 Uhr und ab
-     6 Uhr dieses Tages nach außen und bis 4 Stunden nach dem Tag (Posts kommen vor dem
-     Forenbeitrag, meist ab mittags, ein Teil früh morgens).
+     Hat der Link nur einen Tag als Datum, beginnt die Suche um 16 Uhr dieses Tages und
+     liest bis 4 Stunden danach (Posts kommen vor dem Forenbeitrag, meist nachmittags).
    - Sind alle Teile aller Dateien gefunden, ist Schluss, auch für die übrigen Gruppen.
 4. **Weitere Server**, falls eingerichtet, nur solange noch nichts Vollständiges da ist
    (siehe [Mehrere Server](#mehrere-server)).
