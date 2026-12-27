@@ -66,6 +66,11 @@ function mapAllBtn() {
   $('mapall').disabled = !V.crawl || nm === 0;
   $('mapall').textContent = nm ? `📅 map the months of all groups (${nm} to do)` : '📅 months of all groups mapped or queued';
 }
+// spaceNote: how the space with every day read is estimated (the names kept per article
+// differ a lot between groups: obfuscated posts give names seen once, which are dropped)
+const spaceNote = g => `space now ${size(sum(g.bytes))}; with every day read about ${size(g.need)}: ~${num(sum(g.articles))} articles × ` +
+  `${(g.names_per_article * 1000).toFixed(2)} names kept per 1,000 articles (${g.names_per_article === 0.003 ? 'assumed: nothing read yet' : 'measured on the days read'}) × 10 bytes a name. ` +
+  `Reading it all downloads about ${size(sum(g.articles) * BYTES_PER_LINE)} of overview lines.`;
 function render() {
   const label = g => `${abbrev(g.name)} (${num(sum(g.articles)).replace(' ', '')})`;
   const SW = 22; // the space column
@@ -101,7 +106,7 @@ ${V.groups.length} groups · ~${num(all)} articles · ${size(bytes)} / ~${size(n
   V.groups.forEach((g, gi) => {
     // the whole box (name, articles, space) opens the group's actions
     let a = `<span class="g${sel && sel.g === gi && sel.month === null ? ' on' : ''}" data-g="${gi}" title="${esc(g.name)}: group actions (click again to drop the group)">${esc(label(g).slice(0, W).padEnd(W))} ` +
-      `<span class="dim">${(size(sum(g.bytes)) + ' / ~' + size(g.need)).padStart(SW)}</span></span>  `;
+      `<span class="dim" title="${esc(spaceNote(g))}">${(size(sum(g.bytes)) + ' / ~' + size(g.need)).padStart(SW)}</span></span>  `;
     for (let m = 0; m < V.months; m++) {
       const on = sel && (sel.g === gi || sel.g === null) && sel.months.includes(m) ? ' on' : '';
       const has = g.articles[m] > 0, f = share(g, m);
