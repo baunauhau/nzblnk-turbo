@@ -681,8 +681,12 @@ func TestCrawlCheck(t *testing.T) {
 	if !strings.Contains(check.Note, "read again: day 3") || again.Kind != KindCrawl || !again.Again || again.State != StateDone {
 		t.Fatalf("%+v\n%+v", check, again)
 	}
-	if n := len(jobsNames(st)); n != full || DaysRead(st, g, "2016-08") != 1<<2 {
-		t.Fatalf("names %d (first read %d), days %b", n, full, DaysRead(st, g, "2016-08"))
+	// the same names, none twice (the day's edges may move a little: the second read
+	// finds them with the date points the first one left)
+	h, _ := st.Hashes(g, "2016-08")
+	n := len(jobsNames(st))
+	if n != len(h) || n < full*9/10 || n > full*11/10 || DaysRead(st, g, "2016-08") != 1<<2 {
+		t.Fatalf("names %d (%d different, first read %d), days %b", n, len(h), full, DaysRead(st, g, "2016-08"))
 	}
 }
 
