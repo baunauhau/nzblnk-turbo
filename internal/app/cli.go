@@ -1106,6 +1106,11 @@ func (env Env) indexView(ctx context.Context, cfgPath string, port int) int {
 		if dl := downloaderFor(cfg); dl != nil {
 			cr.Others = cachedOthers(ctx, newDownloaderGate(dl, false, logging.Discard()), d.Host, 15*time.Second)
 		}
+		// the queue of the last run (waiting, paused, running) is taken up again
+		cr.QueueFile = filepath.Join(env.Dirs.Cache, "index-queue.json")
+		if n := cr.LoadQueue(); n > 0 {
+			u.Info("%d jobs of the last run are in the queue again", n)
+		}
 		go cr.Run(ctx)
 	} else {
 		u.Warn("No news server in the configuration: the index can only be looked at, not filled")

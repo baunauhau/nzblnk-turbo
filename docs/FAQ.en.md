@@ -672,7 +672,9 @@ The menu entry **nzblnk-turbo index** (or `nzblnk-turbo --index`) shows the loca
 a page in your browser: one row per group, a dot per month, green where days are read, and
 the space it takes now and about with every day read. Click a group, a year or a month to
 read more of it from your news server (a day, a month, a year or all); the jobs run one
-after the other, can be paused, and what is done stays. While a link is searched, the index
+after the other, can be paused, and what is done stays. The queue outlives a restart of
+the index: jobs waiting and paused come back as they were, a running one waits again and
+reads the days left. While a link is searched, the index
 gives the search all but 2 connections. The page works only on this machine. Closing the
 window of the index ends it; started again from the menu while it runs, it only opens the
 page.

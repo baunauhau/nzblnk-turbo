@@ -2,8 +2,10 @@ package tiles
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -147,6 +149,9 @@ type Crawler struct {
 	Hedge Hedge
 	// More: further servers that run jobs at the same time (set before Run)
 	More []*Backend
+	// QueueFile, if set: the jobs waiting, paused or running are kept there (LoadQueue reads
+	// them back at the next start), so a restart of the index loses none
+	QueueFile string
 
 	mu      sync.Mutex
 	jobs    []*Job
@@ -297,6 +302,7 @@ func (c *Crawler) Add(s JobSpec) ([]Job, error) {
 		}
 		c.jobs = keep
 	}
+	c.saveQueue()
 	c.signal()
 	return out, nil
 }
@@ -334,6 +340,7 @@ func (c *Crawler) Pause(id int) {
 			}
 		}
 	}
+	c.saveQueue()
 }
 
 // Resume queues a paused job again: it reads the days not read yet.
@@ -344,6 +351,7 @@ func (c *Crawler) Resume(id int) {
 			j.State, j.Note = StateQueued, ""
 		}
 	}
+	c.saveQueue()
 	c.mu.Unlock()
 	c.signal()
 }
@@ -381,6 +389,7 @@ func (c *Crawler) Force(id int) {
 			}
 		}
 	}
+	c.saveQueue()
 	c.mu.Unlock()
 	c.signal()
 }
@@ -403,6 +412,86 @@ func (c *Crawler) Cancel(id int) {
 			}
 		}
 	}
+	c.saveQueue()
+}
+
+// queued is a job of the queue file.
+type queued struct {
+	Kind   string `json:"kind"`
+	Group  string `json:"group"`
+	Month  string `json:"month,omitempty"`
+	Day    int    `json:"day,omitempty"`
+	Server string `json:"server,omitempty"`
+	Again  bool   `json:"again,omitempty"`
+	Paused bool   `json:"paused,omitempty"`
+}
+
+// saveQueue writes the jobs not over (waiting, paused, running: to run again) to QueueFile.
+// Under c.mu.
+func (c *Crawler) saveQueue() {
+	if c.QueueFile == "" {
+		return
+	}
+	var q []queued
+	for _, j := range c.jobs {
+		switch j.State {
+		case StateQueued, StatePaused, StateRunning:
+			q = append(q, queued{Kind: j.Kind, Group: j.Group, Month: j.Month, Day: j.Day, Server: j.Server,
+				Again: j.Again, Paused: j.State == StatePaused || j.pausing})
+		}
+	}
+	b, err := json.Marshal(q)
+	if err != nil {
+		return
+	}
+	tmp := c.QueueFile + ".tmp"
+	if os.WriteFile(tmp, b, 0o644) == nil {
+		os.Rename(tmp, c.QueueFile)
+	}
+}
+
+// LoadQueue queues the jobs of QueueFile again (before Run); it returns how many.
+func (c *Crawler) LoadQueue() int {
+	if c.QueueFile == "" {
+		return 0
+	}
+	b, err := os.ReadFile(c.QueueFile)
+	if err != nil {
+		return 0
+	}
+	var q []queued
+	if json.Unmarshal(b, &q) != nil {
+		return 0
+	}
+	c.backends()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := 0
+	for _, x := range q {
+		if x.Group == "" || !validKind(x.Kind) {
+			continue
+		}
+		if x.Server != "" && c.backendOf(x.Server) == nil {
+			x.Server = "" // a server no longer set up: the first one
+		}
+		c.nextID++
+		j := &Job{ID: c.nextID, Kind: x.Kind, Group: x.Group, Month: x.Month, Day: x.Day, Server: x.Server,
+			Again: x.Again, State: StateQueued}
+		if x.Paused {
+			j.State = StatePaused
+		}
+		c.jobs = append(c.jobs, j)
+		n++
+	}
+	return n
+}
+
+func validKind(k string) bool {
+	switch k {
+	case KindCrawl, KindCheck, KindMap, KindDays:
+		return true
+	}
+	return false
 }
 
 // signal wakes the servers waiting for a job.
@@ -556,6 +645,9 @@ func (c *Crawler) runOn(ctx context.Context, b *Backend, lane int) {
 			j.State = StateCancelled
 		default:
 			j.State, j.Error = StateFailed, err.Error()
+		}
+		if ctx.Err() == nil { // (the index ending: the file keeps the job, to run again)
+			c.saveQueue()
 		}
 		c.mu.Unlock()
 		c.signal()

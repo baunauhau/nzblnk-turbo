@@ -685,7 +685,9 @@ auf einer Seite im Browser: eine Zeile je Gruppe, ein Punkt je Monat, grün, wo 
 sind, und der Platz, den er jetzt braucht und mit allen Tagen etwa bräuchte. Ein Klick auf
 eine Gruppe, ein Jahr oder einen Monat liest mehr davon vom Newsserver (einen Tag, einen
 Monat, ein Jahr oder alles); die Aufträge laufen nacheinander, lassen sich anhalten, und
-Erledigtes bleibt. Während ein Link gesucht wird, lässt der Index der Suche alle
+Erledigtes bleibt. Die Warteschlange übersteht einen Neustart des Index: Wartende und
+angehaltene Aufträge kommen so zurück, ein laufender wartet wieder und liest die übrigen
+Tage. Während ein Link gesucht wird, lässt der Index der Suche alle
 Verbindungen bis auf 2. Die Seite gibt es nur auf diesem Rechner. Schließt man das Fenster
 des Index, endet er; startet man ihn aus dem Menü, während er läuft, öffnet sich nur die
 Seite.

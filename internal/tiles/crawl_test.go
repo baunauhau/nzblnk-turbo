@@ -726,3 +726,66 @@ func TestCrawlPreferred(t *testing.T) {
 		t.Fatal("budget used up: the first server should read")
 	}
 }
+
+// TestCrawlQueueKept: the queue outlives a restart of the index: jobs waiting and paused
+// come back as they were, a job running when the index ends runs again, and jobs over
+// leave the file.
+func TestCrawlQueueKept(t *testing.T) {
+	var slow atomic.Bool
+	slow.Store(true)
+	cr, st, _ := crawlServer2(t, testkit.Faults{DelayFor: func(_, cmd string, first, last int) time.Duration {
+		if slow.Load() && cmd == "XOVER" {
+			return 200 * time.Millisecond
+		}
+		return 0
+	}})
+	queue := filepath.Join(t.TempDir(), "index-queue.json")
+	cr.QueueFile = queue
+	restart := func() *Crawler { // a new index on the same folder
+		n := NewCrawler(st, cr.NNTP, cr.Host, cr.MaxConns, cr.Dates)
+		n.Now, n.QueueFile = cr.Now, queue
+		return n
+	}
+
+	// waiting and paused jobs, never run
+	if _, err := cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016-08-03"}); err != nil {
+		t.Fatal(err)
+	}
+	js, _ := cr.Add(JobSpec{Kind: KindCheck, Group: "alt.binaries.test", Span: "2016-08"})
+	cr.Pause(js[0].ID)
+	n := restart()
+	if got := n.LoadQueue(); got != 2 {
+		t.Fatalf("%d jobs loaded", got)
+	}
+	jobs := n.Jobs()
+	if jobs[0].Kind != KindCrawl || jobs[0].Day != 3 || jobs[0].State != StateQueued ||
+		jobs[1].Kind != KindCheck || jobs[1].Month != "2016-08" || jobs[1].State != StatePaused {
+		t.Fatalf("%+v", jobs)
+	}
+
+	// the index ends while the crawl runs: the next start runs it again, to the end
+	n.Cancel(jobs[1].ID)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { n.Run(ctx); close(done) }()
+	deadline := time.Now().Add(30 * time.Second)
+	for n.Jobs()[0].State != StateRunning && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	slow.Store(false)
+	m := restart()
+	if got := m.LoadQueue(); got != 1 {
+		t.Fatalf("%d jobs loaded after the end while running", got)
+	}
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	defer cancel2()
+	go m.Run(ctx2)
+	if j := waitJobs(t, m)[0]; j.State != StateDone || DaysRead(st, "alt.binaries.test", "2016-08") != 1<<2 {
+		t.Fatalf("%+v, days %b", j, DaysRead(st, "alt.binaries.test", "2016-08"))
+	}
+	if b, _ := os.ReadFile(queue); strings.TrimSpace(string(b)) != "null" && strings.TrimSpace(string(b)) != "[]" {
+		t.Fatalf("finished jobs left in the file: %s", b)
+	}
+}
