@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -10,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -558,13 +560,29 @@ func downloaderFor(cfg config.Config) targets.Downloader {
 	return d
 }
 
-// done keeps a terminal window open for a moment, so the result can be read.
+// done keeps a terminal window open for a moment, so the result can be read; Enter or
+// Ctrl+C closes it at once (Ctrl+C is caught for the search, so a plain sleep ignored it).
 func (env Env) done(code, seconds int) int {
-	if env.Wait && seconds > 0 {
-		if env.Sleep == nil {
-			env.Sleep = time.Sleep
-		}
+	if !env.Wait || seconds <= 0 {
+		return code
+	}
+	if env.Sleep != nil { // tests
 		env.Sleep(time.Duration(seconds) * time.Second)
+		return code
+	}
+	env.UI.Info("Enter or Ctrl+C closes this window (else it closes in %d s)", seconds)
+	enter := make(chan struct{})
+	go func() {
+		bufio.NewReader(os.Stdin).ReadString('\n')
+		close(enter)
+	}()
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt)
+	defer signal.Stop(sig)
+	select {
+	case <-enter:
+	case <-sig:
+	case <-time.After(time.Duration(seconds) * time.Second):
 	}
 	return code
 }
