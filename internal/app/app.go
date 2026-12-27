@@ -349,19 +349,21 @@ func (a *App) Run(ctx context.Context, l link.Link) (Result, error) {
 	if ctx.Err() != nil {
 		return Result{}, ctx.Err()
 	}
-	// twice as wide at once (the user wants the file), 4 times only if asked for: after
-	// that the link itself has to be checked (date, groups, header). A wider round treats
-	// every server alike, in the same order; each reads only what it has not read yet
-	if !done && len(again) > 0 && a.WidenTimeout > 0 {
-		a.UI.Info("No complete post in the time window: searching one twice as wide")
+	// nothing found: twice as wide at once (the user wants the file), 4 times only if asked
+	// for; after that the link itself has to be checked (date, groups, header). A post found
+	// incomplete is not searched wider: its other groups were read around it already, and
+	// the missing part is rarely elsewhere. A wider round treats every server alike, in the
+	// same order; each reads only what it has not read yet
+	if !done && len(again) > 0 && a.WidenTimeout > 0 && best == nil {
+		a.UI.Info("Nothing found in the time window: searching one twice as wide")
 		log.Info("widen window", "widen", 2, "engines", len(again))
 		q.Widen = 2
 		again, done = run(again)
 		if ctx.Err() != nil {
 			return Result{}, ctx.Err()
 		}
-		if !done && len(again) > 0 {
-			yes := a.UI.Confirm("Still no complete post. Search a window 4 times as wide?", a.WidenTimeout, false)
+		if !done && len(again) > 0 && best == nil {
+			yes := a.UI.Confirm("Still nothing found. Search a window 4 times as wide?", a.WidenTimeout, false)
 			log.Info("widen window", "widen", 4, "yes", yes, "engines", len(again))
 			if yes {
 				q.Widen = 4

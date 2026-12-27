@@ -215,8 +215,8 @@ the output is not a terminal, and on Windows outside Windows Terminal.
 | `Complete post found in …: skipping the remaining groups` | Done; the other groups are not read. | – |
 | `Post found incomplete earlier: searching … only from … to …` | A group before had parts of the post; the next one is read only around their time. | – |
 | `Direct search: 18/18 files, 5743/6130 segments (6.31 % missing)` | Found, but this server lacks parts. | Add a further server, or let the window be widened. |
-| `No complete post in the time window: searching one twice as wide` | Nothing complete in the window; a twice as wide one is searched without asking. | – |
-| `Still no complete post. Search a window 4 times as wide?` | Nothing in the twice as wide window either. | Enter = yes, `n` or 10 s = no (then check the link's date, groups and header). |
+| `Nothing found in the time window: searching one twice as wide` | Nothing found in the window; a twice as wide one is searched without asking. A post found incomplete is not searched wider (its other groups are read only ±1 h around it). | – |
+| `Still nothing found. Search a window 4 times as wide?` | Nothing in the twice as wide window either. | Enter = yes, `n` or 10 s = no (then check the link's date, groups and header). |
 | `… were read before: only the rest` | When widening, only what is new is read. | – |
 | `Reading only around the files found before` | A further server reads only around the files already found. | – |
 | `The NZB is probably incomplete` | Parts are missing, but fewer than `[check]` allows; par2 usually repairs that. | – |

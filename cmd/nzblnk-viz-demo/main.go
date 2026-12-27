@@ -438,7 +438,7 @@ func scenarioWiden() *viz.Board {
 		c := dates(b, "alt.binaries.test", "10.12.", first, size, 0.6, false)
 		p := newPost(c+1_150_000, c+1_158_000, 14, 6000)
 		scan(b, "alt.binaries.test", c-700_000, c+700_000, c, p, 40, false, "", nil)
-		b.Logf("   No complete post in the time window: searching one twice as wide")
+		b.Logf("   Nothing found in the time window: searching one twice as wide")
 		sleep(1500 * time.Millisecond)
 		var before []viz.Span
 		b.Do(func(b *viz.Board) { before = b.Scan.Read })

@@ -227,12 +227,12 @@ func TestRunWiden(t *testing.T) {
 		t.Fatalf("%v calls %d asked %d widen %d", err, d.calls, u.confirmed, d.q.Widen)
 	}
 
-	// an incomplete post: the wider window is offered, the better result is kept
+	// an incomplete post: not searched wider (its groups were read around it)
 	d = &fakeEngine{name: "D", n: post(4, 2, 2, 2), windowed: true, wide: post(4, 4, 2, 2)}
 	a, _, u = newApp(d)
 	a.WidenTimeout, u.yes = time.Second, true
-	if res, err := a.Run(context.Background(), l); err != nil || !res.Check.Complete || d.calls != 2 {
-		t.Fatalf("%v %+v", err, res.Check)
+	if _, err := a.Run(context.Background(), l); !errors.Is(err, ErrIncomplete) || d.calls != 1 || u.confirmed != 0 {
+		t.Fatalf("%v calls %d asked %d", err, d.calls, u.confirmed)
 	}
 
 	// the 4 times wider window declined (or no answer): two searches
@@ -348,12 +348,12 @@ func TestRunPostDates(t *testing.T) {
 	}
 }
 
-// TestRunWidenAllServers: the wider round (without asking) asks every windowed engine
-// again, in order, and stops at the first complete post.
+// TestRunWidenAllServers: nothing found anywhere: the wider round (without asking) asks
+// every windowed engine again, in order, and stops at the first complete post.
 func TestRunWidenAllServers(t *testing.T) {
 	web := &fakeEngine{name: "web", err: engines.ErrNotFound}
-	d1 := &fakeEngine{name: "D1", n: post(10, 8, 2, 2), windowed: true}
-	d2 := &fakeEngine{name: "D2", n: post(10, 9, 2, 2), windowed: true, wide: post(10, 10, 2, 2)}
+	d1 := &fakeEngine{name: "D1", err: engines.ErrNotFound, windowed: true}
+	d2 := &fakeEngine{name: "D2", err: engines.ErrNotFound, windowed: true, wide: post(10, 10, 2, 2)}
 	d3 := &fakeEngine{name: "D3", err: engines.ErrNotFound, windowed: true, wide: post(10, 10, 2, 2)}
 	a, _, u := newApp(web, d1, d2, d3)
 	a.WidenTimeout, u.yes = time.Second, true
