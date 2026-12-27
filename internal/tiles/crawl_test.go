@@ -418,3 +418,52 @@ func TestCrawlDays(t *testing.T) {
 		}
 	}
 }
+
+// TestCrawlFillsDates: a day read with names to keep leaves a date point in every slot of
+// the day in the date cache.
+func TestCrawlFillsDates(t *testing.T) {
+	cr, _ := crawlServer(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go cr.Run(ctx)
+	for _, day := range []string{"2016-08-12", "2016-08-05"} { // the post is on the 12th
+		if _, err := cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: day}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, j := range waitJobs(t, cr) {
+		if j.State != StateDone {
+			t.Fatalf("%+v", j)
+		}
+	}
+	slots := map[int]map[int]bool{}
+	for _, p := range cr.Dates("test").Points("alt.binaries.test") {
+		u := p.Date.UTC()
+		if slots[u.Day()] == nil {
+			slots[u.Day()] = map[int]bool{}
+		}
+		slots[u.Day()][u.Hour()/3] = true
+	}
+	if len(slots[12]) != 8 {
+		t.Fatalf("day 12: slots %v", slots[12])
+	}
+}
+
+func TestSlotPoints(t *testing.T) {
+	base := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	var lines []seenLine
+	for i := 0; i < 9; i++ { // slot 0: articles 100..108; 104 has a wrong clock (another slot)
+		d := base.Add(time.Duration(i) * time.Minute)
+		if i == 4 {
+			d = base.Add(30 * time.Hour)
+		}
+		lines = append(lines, seenLine{date: d, article: 100 + i})
+	}
+	for i := 0; i < 3; i++ { // slot 1: too few lines
+		lines = append(lines, seenLine{date: base.Add(4 * time.Hour), article: 200 + i})
+	}
+	pts := slotPoints(lines)
+	if len(pts) != 1 || pts[0].Article != 105 || !pts[0].Date.Equal(base.Add(5*time.Minute)) {
+		t.Fatalf("%v", pts)
+	}
+}

@@ -43,6 +43,13 @@ async function post(path, body) {
 const daysIn = m => { const [y, mo] = ym(m).split('-').map(Number); return new Date(Date.UTC(y, mo, 0)).getUTCDate(); };
 const bits = x => { let n = 0; for (let d = 0; d < 31; d++) if (x & (1 << d)) n++; return n; };
 const share = (g, m) => bits(g.days[m]) / daysIn(m); // part of the month read
+// dayDated: every day of month m that is over (UTC) has a date point
+const dayDated = (g, m) => {
+  const today = new Date().toISOString().slice(0, 10), mo = ym(m);
+  let over = 0;
+  for (let d = 1; d <= daysIn(m); d++) if (`${mo}-${String(d).padStart(2, '0')}` < today) over++;
+  return over > 0 && bits(g.dated_some[m]) >= over;
+};
 let selDay = 0;
 function cost(g, months) { let n = 0; for (const i of months) n += g.articles[i] * (1 - share(g, i)); return n; }
 // needsMap: a group whose month counts are guessed somewhere (or not known at all), without
@@ -93,14 +100,14 @@ ${V.groups.length} groups · ~${num(all)} articles · ${size(bytes)} / ~${size(n
     for (let m = 0; m < V.months; m++) {
       const on = sel && (sel.g === gi || sel.g === null) && sel.months.includes(m) ? ' on' : '';
       const has = g.articles[m] > 0, f = share(g, m);
-      let ch = has ? '·' : ' ', c = g.rough[m] ? 'rough' : 'dot';
+      let ch = has ? (dayDated(g, m) ? '•' : '·') : ' ', c = g.rough[m] ? 'rough' : 'dot';
       if (f === 1) { ch = '█'; c = 'full'; } else if (f > 0 || g.imported[m]) { ch = '▒'; c = 'half'; }
       a += `<span class="cell ${c}${on}" data-g="${gi}" data-m="${m}">${ch}</span>`;
       if (m % 12 === 11) a += ' ';
     }
     s += a + '\n' + rule;
   });
-  s += `<span class="full">█ names of all days read</span> <span class="half">▒ names of some days, or only from your searches</span> <span class="dot">·</span> <span class="dim">bright: no names read yet, article count known</span> <span class="rough">·</span> <span class="dim">dark: no names read yet, article count only guessed (map the months)   blank: no articles known
+  s += `<span class="full">█ names of all days read</span> <span class="half">▒ names of some days, or only from your searches</span> <span class="dot">·</span> <span class="dim">bright: no names read yet, article count known</span> <span class="dot">•</span> <span class="dim">and dates of every day known</span> <span class="rough">·</span> <span class="dim">dark: no names read yet, article count only guessed (map the months)   blank: no articles known
 space: what the index takes now / about what it would take with every day read</span>`;
   const map = $('map');
   map.innerHTML = s;
@@ -189,7 +196,7 @@ Click a month for month and year actions, a year to see only that year, the grou
     const dated = g.dated[m], some = g.dated_some[m];
     for (let d = 1; d <= dn; d++) {
       const b = 1 << (d - 1);
-      dstrip += dated & b ? '<span class="net">•</span>' : some & b ? '<span class="part">∙</span>' : '<span class="dim">·</span>';
+      dstrip += dated & b ? '<span class="net">•</span>' : some & b ? '<span class="dot">∙</span>' : '<span class="dim">·</span>';
       if (d % 7 === 0) dstrip += ' ';
       const on = d === selDay ? ' on' : '', r = read & (1 << (d - 1));
       const q = !r && J.some(j => j.kind === 'crawl' && j.group === g.name && j.month === mo && (!j.day || j.day === d) && ['queued', 'running', 'paused'].includes(j.state));
@@ -210,7 +217,7 @@ Click a month for month and year actions, a year to see only that year, the grou
     d.innerHTML = `<b>${esc(g.name)}</b>   ${mo}   ~${num(g.articles[m])} articles${g.rough[m] ? ' (guessed: map the months for real counts)' : ''}
 local: ${state} · ${g.records[m]} names · ${size(g.bytes[m])}
 days (UTC): ${strip}  <span class="dim">█ read  ▒ in the queue</span>
-dates:      ${dstrip}  <span class="dim">• ${bits(dated)} of ${dn} days mapped (a point every 3 hours)  <span class="part">∙</span> ${bits(some & ~dated)} partly</span>
+dates:      ${dstrip}  <span class="dim">• ${bits(dated)} of ${dn} days mapped (a point every 3 hours)  <span class="dot">∙</span> ${bits(some & ~dated)} partly</span>
 
 from your news server:  ${randomBtn}  ${dayBtn}
                         ${act(`load ${mo}`, {kind: 'crawl', group: g.name, span: mo}, cost(g, [m]))}  ${act(`load ${y}`, {kind: 'crawl', group: g.name, span: y}, cost(g, yearMonths))}  ${loadAll(g)}

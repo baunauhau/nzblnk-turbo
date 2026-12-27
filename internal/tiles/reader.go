@@ -53,8 +53,9 @@ type part struct {
 }
 
 type seenLine struct {
-	hashes []uint64
-	date   time.Time
+	hashes  []uint64
+	date    time.Time
+	article int
 }
 
 // readChunks reads the overview of the ranges with workers connections; commit gets a
@@ -177,7 +178,7 @@ func readChunks(ctx context.Context, pl *pool.Pool, group string, ranges []nntp.
 			err = conn.OverviewPipelined(cctx, []nntp.Range{pt.r}, func(_, _ int, line []byte) error {
 				last.Store(time.Now().UnixNano())
 				if o, err := nzb.ParseOverview(string(line)); err == nil {
-					lines = append(lines, seenLine{subjectHashes(o.Subject), o.Date})
+					lines = append(lines, seenLine{subjectHashes(o.Subject), o.Date, o.Number})
 				}
 				n++
 				for d := pt.done.Load(); n > d; d = pt.done.Load() {

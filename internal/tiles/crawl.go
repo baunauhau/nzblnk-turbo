@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -615,6 +616,7 @@ func (c *Crawler) crawl(ctx context.Context, pl *pool.Pool, dc search.DateCache,
 	}
 	var mu sync.Mutex
 	perDay := map[int]*names{}
+	dayPts := map[int][]search.DatePoint{} // date points from the lines read, per day
 	articles := map[int]int64{}
 	var done uint64
 	var kept int64
@@ -630,6 +632,7 @@ func (c *Crawler) crawl(ctx context.Context, pl *pool.Pool, dc search.DateCache,
 		for _, l := range lines {
 			x.add(l.hashes, l.date)
 		}
+		dayPts[d] = append(dayPts[d], slotPoints(lines)...)
 		articles[d] += n
 		if pending[d]--; pending[d] > 0 {
 			return
@@ -638,7 +641,13 @@ func (c *Crawler) crawl(ctx context.Context, pl *pool.Pool, dc search.DateCache,
 		if err := put(1<<(d-1), articles[d], recs); err != nil && putErr == nil {
 			putErr = err
 		}
+		// the dates read fill the date cache: a point in every slot of the day, if the day
+		// gave names worth keeping
+		if len(recs) > 0 && len(dayPts[d]) > 0 {
+			dc.Add(j.Group, dayPts[d])
+		}
 		delete(perDay, d)
+		delete(dayPts, d)
 		done |= 1 << (d - 1)
 		kept += int64(len(recs))
 		p.names.Store(kept)
@@ -652,6 +661,35 @@ func (c *Crawler) crawl(ctx context.Context, pl *pool.Pool, dc search.DateCache,
 		return "", putErr
 	}
 	return fmt.Sprintf("%s: %d names from %s articles", dayList(done|empty), kept, short(int(p.read.Load()))), nil
+}
+
+// slotPoints: a date point for each slot of the date cache (index.SlotHours) the lines
+// fall in, robust against wrong clocks: the median article and the median date of the
+// slot's lines.
+func slotPoints(lines []seenLine) []search.DatePoint {
+	slot := int64(index.SlotHours * 3600)
+	by := map[int64][]seenLine{}
+	for _, l := range lines {
+		if !l.date.IsZero() && l.article > 0 {
+			k := l.date.Unix() / slot
+			by[k] = append(by[k], l)
+		}
+	}
+	var out []search.DatePoint
+	for _, ls := range by {
+		if len(ls) < 5 { // a few stray dates (reposts, wrong clocks): no point
+			continue
+		}
+		arts := make([]int, len(ls))
+		dates := make([]int64, len(ls))
+		for i, l := range ls {
+			arts[i], dates[i] = l.article, l.date.Unix()
+		}
+		slices.Sort(arts)
+		slices.Sort(dates)
+		out = append(out, search.DatePoint{Article: arts[len(arts)/2], Date: time.Unix(dates[len(dates)/2], 0)})
+	}
+	return out
 }
 
 // names collects the names of a read: only names seen at least twice are kept (single
