@@ -471,8 +471,8 @@ func (c *Crawler) LoadQueue() int {
 		if x.Group == "" || !validKind(x.Kind) {
 			continue
 		}
-		if x.Server != "" && c.backendOf(x.Server) == nil {
-			x.Server = "" // a server no longer set up: the first one
+		if x.Server != "" && (c.backendOf(x.Server) == nil || readLane(x.Kind)) {
+			x.Server = "" // a read runs on any server; a server no longer set up: the first one
 		}
 		c.nextID++
 		j := &Job{ID: c.nextID, Kind: x.Kind, Group: x.Group, Month: x.Month, Day: x.Day, Server: x.Server,
@@ -634,6 +634,9 @@ func (c *Crawler) runOn(ctx context.Context, b *Backend, lane int) {
 		switch {
 		case j.pausing && errors.Is(err, context.Canceled):
 			j.State, j.pausing, j.Ended = StatePaused, false, time.Time{}
+			if readLane(j.Kind) {
+				j.Server = "" // a read runs on whichever server is free when it goes on
+			}
 			j.Note = "paused: the days done are in the index"
 			if j.overBudget {
 				j.State, j.overBudget = StateQueued, false // another server goes on with it
@@ -658,7 +661,8 @@ func (c *Crawler) runOn(ctx context.Context, b *Backend, lane int) {
 }
 
 // preferred: a read of a month that a server with From covers runs there (while its
-// budget lasts); a server with From reads no earlier months. Under c.mu.
+// budget lasts), unless that server is reading another job: then any other server may
+// take it rather than wait; a server with From reads no earlier months. Under c.mu.
 func (c *Crawler) preferred(j *Job, b *Backend) bool {
 	if !readLane(j.Kind) {
 		return true
@@ -672,7 +676,17 @@ func (c *Crawler) preferred(j *Job, b *Backend) bool {
 			best = o
 		}
 	}
-	return best == nil || best == b
+	return best == nil || best == b || c.reading(best)
+}
+
+// reading: the server's read lane runs a job now. Under c.mu.
+func (c *Crawler) reading(b *Backend) bool {
+	for _, j := range c.jobs {
+		if j.State == StateRunning && readLane(j.Kind) && j.Server == b.Host {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Crawler) next(b *Backend, lane int) *Job {

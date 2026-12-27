@@ -718,8 +718,9 @@ connections allow. `index_budget_mb = 2000` stops it after that many MB in one r
 index (for a plan with a quota; the job goes on on the first server). Date points belong
 to a server's articles: "📅 dates on" at the top picks the server a date job runs on.
 `index_from = 2023-09` gives this server the months from September 2023 on (and no earlier
-ones): for a provider whose group overview reaches back only so far but comes faster. Once
-its budget is used up, the first server reads them.
+ones): for a provider whose group overview reaches back only so far but comes faster. While
+it reads another job, or once its budget is used up, a free server takes the next one rather
+than wait. A read is tied to no server: the server shows only while it runs.
 
 ```ini
 [directsearch.second]

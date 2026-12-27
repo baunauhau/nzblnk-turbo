@@ -735,7 +735,9 @@ mit Volumen; der Job geht auf dem ersten Server weiter). Datumspunkte gehören z
 Artikeln eines Servers: „📅 dates on“ oben wählt, auf welchem Server ein Datums-Job läuft.
 `index_from = 2023-09` gibt diesem Server die Monate ab September 2023 (und keine
 früheren): für einen Anbieter, dessen Gruppenübersicht nur so weit zurückreicht, der sie
-aber schneller liefert. Ist sein Budget aufgebraucht, liest der erste Server sie.
+aber schneller liefert. Liest er gerade einen anderen Auftrag oder ist sein Budget
+aufgebraucht, nimmt ein freier Server den nächsten, statt zu warten. Ein Leseauftrag hängt
+an keinem Server: Der Server steht erst dabei, wenn er läuft.
 
 ```ini
 [directsearch.zweiter]

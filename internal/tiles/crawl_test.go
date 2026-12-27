@@ -711,7 +711,7 @@ func TestDropDays(t *testing.T) {
 // the earlier ones; once its budget is used up, the first one reads them as well.
 func TestCrawlPreferred(t *testing.T) {
 	c := &Crawler{}
-	first, late := &Backend{}, &Backend{From: "2023-09"}
+	first, late := &Backend{Host: "first"}, &Backend{Host: "late", From: "2023-09"}
 	c.all = []*Backend{first, late}
 	old, recent := &Job{Kind: KindCrawl, Month: "2016-08"}, &Job{Kind: KindCrawl, Month: "2024-01"}
 	if !c.preferred(old, first) || c.preferred(old, late) || c.preferred(recent, first) || !c.preferred(recent, late) {
@@ -720,6 +720,17 @@ func TestCrawlPreferred(t *testing.T) {
 	if dates := (&Job{Kind: KindMap, Month: "2024-01"}); !c.preferred(dates, first) {
 		t.Fatal("date jobs are not read jobs")
 	}
+	// the late server reads another job: the first one takes this rather than wait
+	busy := &Job{Kind: KindCrawl, Month: "2024-02", State: StateRunning, Server: "late"}
+	c.jobs = []*Job{busy, recent}
+	if !c.preferred(recent, first) || c.preferred(old, late) {
+		t.Fatal("busy: the first server should read the recent month")
+	}
+	busy.Kind = KindDays // its date lane busy: its read lane is free
+	if c.preferred(recent, first) {
+		t.Fatal("a date job does not make the read lane busy")
+	}
+	c.jobs = nil
 	late.Budget = 1
 	late.read.Store(2)
 	if !c.preferred(recent, first) {
