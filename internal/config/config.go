@@ -177,7 +177,7 @@ func Default() Config {
 		NZBGet:  NZBGet{Host: "localhost", Port: 6789},
 		Check:   Check{MaxMissingSegmentsPercent: 1, MaxMissingFiles: 1, Merge: true},
 		Sources: []string{"nzbindex", "binsearch", "directsearch"},
-		DirectSearch: DirectSearch{Source: "directsearch", Port: 563, SSL: true, Connections: 20, Hours: 72, ForwardHours: 72,
+		DirectSearch: DirectSearch{Source: "directsearch", Port: 563, SSL: true, Connections: 20, Hours: 30, ForwardHours: 12,
 			DateCache: true, HeaderIndex: true},
 	}
 }

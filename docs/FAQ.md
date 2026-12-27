@@ -159,9 +159,12 @@ Programm. Konfiguration, Caches und Logs bleiben. Mehr in [INSTALL.md](INSTALL.m
    `password_in_name = true`), an SABnzbd oder an NZBGet.
 
 **Was bedeuten `hours` und `forward_hours`?** So viele Stunden vor bzw. nach dem Datum
-des Links liest die Direktsuche (Standard je 72). Weil sie vom Datum nach außen liest,
+des Links liest die Direktsuche (Standard 30 und 12; bei einem Link mit nur einem Tag liest
+sie höchstens 4 Stunden über den Tag hinaus). Weil sie vom Datum nach außen liest,
 ist ein Post nahe am Datum auch in einem großen Fenster schnell gefunden. Ein größeres
 Fenster kostet nur dann Zeit, wenn der Post fehlt oder das Datum im Link falsch ist.
+Gemessen an 59 Links mit einem Tag als Datum: kein Post lag nach dem Tag (der Forenbeitrag
+kommt nach dem Upload), 9 lagen am Vortag, einer davon 25,5 Stunden davor.
 
 **Warum dauert eine Suche manchmal viel länger, obwohl das Datum stimmt?** Meist, weil
 die grobe Stichprobe den Post verfehlt hat. In einem großen Fenster liest das Programm
@@ -745,7 +748,7 @@ Standardwert. Texte in Anführungszeichen, Zahlen und `true`/`false` ohne.
 | `ssl` | `true` | verschlüsselt (Port meist 563); `false` meist mit Port 119 |
 | `username`, `password` | – | Zugang beim Anbieter (wird für weitere Server *nicht* übernommen) |
 | `connections` | `20` | höchstens so viele Verbindungen; nicht mehr, als der Tarif erlaubt |
-| `hours`, `forward_hours` | `72`, `72` | Stunden vor bzw. nach dem Datum des Links |
+| `hours`, `forward_hours` | `30`, `12` | Stunden vor bzw. nach dem Datum des Links |
 | `date_cache` | `true` | merkt sich, wo in einer Gruppe welcher Tag beginnt |
 | `header_index` | `true` | nimmt die Postnamen, die eine Suche liest, in den lokalen Index auf |
 

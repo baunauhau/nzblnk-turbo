@@ -28,7 +28,7 @@ func TestLoad(t *testing.T) {
 		c.DirectSearch.Connections != 40 || !reflect.DeepEqual(c.Sources, []string{"binsearch", "directsearch"}) {
 		t.Fatalf("%+v", c)
 	}
-	if c.DirectSearch.Hours != 72 || c.Check.MaxMissingFiles != 1 { // defaults kept
+	if c.DirectSearch.Hours != 30 || c.DirectSearch.ForwardHours != 12 || c.Check.MaxMissingFiles != 1 { // defaults kept
 		t.Fatalf("%+v", c)
 	}
 }

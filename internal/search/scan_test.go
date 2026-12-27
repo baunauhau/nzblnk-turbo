@@ -423,3 +423,75 @@ func TestScanProbeWindowAt(t *testing.T) {
 		}
 	}
 }
+
+// outageFetch reads fake articles, but every request fails at once while down() says so.
+func outageFetch(down func() bool, requests *atomic.Int64) FetchFunc {
+	return func(ctx context.Context, first, last int, line func(int, []byte)) error {
+		requests.Add(1)
+		if down() {
+			return errors.New("connection reset by peer")
+		}
+		for n := first; n <= last; n++ {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			line(n, []byte(fmt.Sprintf("subject %d", n)))
+			time.Sleep(10 * time.Microsecond)
+		}
+		return nil
+	}
+}
+
+// TestScanOutage: the server answers nothing for 1.5 s in the middle of a scan: no range is
+// given up, the scan pauses instead of sending everything again at once, and reads it all.
+func TestScanOutage(t *testing.T) {
+	t0 := time.Now()
+	var reads atomic.Int64
+	var requests atomic.Int64
+	down := func() bool {
+		if reads.Add(1) <= 20 { // the first requests work
+			return false
+		}
+		d := time.Since(t0)
+		return d > 0 && time.Since(t0) < 1500*time.Millisecond
+	}
+	got := map[int]int{}
+	st, err := Scan(context.Background(), quick(ScanOptions{First: 1, Last: 100_000, Chunk: 1000, Workers: 8}),
+		outageFetch(down, &requests), func(n int, _ []byte) bool { got[n]++; return false })
+	if err != nil || st.ChunksFailed != 0 || st.FailedArticles != 0 || len(got) != 100_000 || st.Waited == 0 {
+		t.Fatalf("err %v, got %d, %+v", err, len(got), st)
+	}
+	// without pauses, 8 workers fail thousands of requests in 1.5 s
+	if r := requests.Load(); r > 300 {
+		t.Fatalf("%d requests: the scan did not pause (%+v)", r, st)
+	}
+}
+
+// TestScanServerDown: a server that stops answering for good ends the scan after Outage.
+func TestScanServerDown(t *testing.T) {
+	var reads, requests atomic.Int64
+	down := func() bool { return reads.Add(1) > 5 }
+	t0 := time.Now()
+	_, err := Scan(context.Background(), quick(ScanOptions{First: 1, Last: 100_000, Chunk: 1000, Workers: 4, Outage: 800 * time.Millisecond}),
+		outageFetch(down, &requests), func(int, []byte) bool { return false })
+	if !errors.Is(err, ErrServerDown) {
+		t.Fatalf("want ErrServerDown, got %v", err)
+	}
+	if took := time.Since(t0); took > 6*time.Second {
+		t.Fatalf("took %v", took)
+	}
+}
+
+// TestScanFinal: an answer no retry changes (login refused) ends the scan at once.
+func TestScanFinal(t *testing.T) {
+	var requests atomic.Int64
+	fetch := func(ctx context.Context, first, last int, line func(int, []byte)) error {
+		requests.Add(1)
+		return nntp.ErrAuth
+	}
+	_, err := Scan(context.Background(), quick(ScanOptions{First: 1, Last: 100_000, Chunk: 1000, Workers: 4}),
+		fetch, func(int, []byte) bool { return false })
+	if !errors.Is(err, nntp.ErrAuth) || requests.Load() > 10 {
+		t.Fatalf("%v after %d requests", err, requests.Load())
+	}
+}

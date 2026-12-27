@@ -155,9 +155,12 @@ and logs stay. More in [INSTALL.md](INSTALL.md#uninstall).
    to SABnzbd or to NZBGet.
 
 **What do `hours` and `forward_hours` mean?** The direct search reads this many hours
-before and after the date of the link (72 each by default). As it reads outward from the
+before and after the date of the link (30 and 12 by default; for a link with a day only it
+reads at most 4 hours past that day). As it reads outward from the
 date, a post near its date is found fast even in a large window. A larger window only
-costs time when the post is missing or the date in the link is wrong.
+costs time when the post is missing or the date in the link is wrong. Measured on 59 links
+with a day as their date: no post was after that day (the forum post comes after the upload),
+9 were on the day before, one of them 25.5 hours before.
 
 **Why does a search sometimes take much longer, although the date is right?** Mostly
 because the coarse sampling missed the post. In a large window the program first reads a
@@ -731,7 +734,7 @@ numbers and `true`/`false` without.
 | `ssl` | `true` | encrypted (port mostly 563); `false` mostly with port 119 |
 | `username`, `password` | – | your login at the provider (*not* taken over by further servers) |
 | `connections` | `20` | at most this many connections; no more than your plan allows |
-| `hours`, `forward_hours` | `72`, `72` | hours before and after the date of the link |
+| `hours`, `forward_hours` | `30`, `12` | hours before and after the date of the link |
 | `date_cache` | `true` | remembers where each day starts in a group |
 | `header_index` | `true` | adds the post names a search reads to the local index |
 

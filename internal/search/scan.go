@@ -3,10 +3,13 @@ package search
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/baunauhau/nzblnk-turbo/internal/nntp"
 )
 
 // FetchFunc reads the lines of articles first..last in ascending order and calls line for
@@ -51,6 +54,12 @@ type ScanOptions struct {
 	// (default 3; first split in pieces that get as many tries each); the scan goes on
 	// without it.
 	Retries int
+	// Outage: while no request at all has got data for a moment, the server or the line is
+	// down: failures are not counted against their ranges, and the scan sends nothing new
+	// for a pause that grows from 0.5 to 8 s. After Outage without any data the scan ends
+	// with ErrServerDown (default 60 s; < 0 = never). Answers that no retry can change (login
+	// refused, no such group, command unknown) end it at once.
+	Outage time.Duration
 
 	// Battleship probing: before scanning outward, workers read ProbeWindow lines at each
 	// of Probes (a coarse grid first, then finer ones). Large posts span many articles, so
@@ -97,6 +106,9 @@ func (o *ScanOptions) defaults() {
 	if o.Retries <= 0 {
 		o.Retries = 3
 	}
+	if o.Outage == 0 {
+		o.Outage = time.Minute
+	}
 	if o.ProbeWindow <= 0 {
 		o.ProbeWindow = 100
 	}
@@ -118,9 +130,13 @@ type ScanStats struct {
 	Stopped                          bool // the sink ended the scan early
 	Split                            int  // chunks split into pieces after failing
 	Dead                             int  // chunks (or pieces) silent past DeadAfter
-	Probes                           int  // probe requests sent
-	ProbeHit                         int  // article of the first probe hit (0 = none)
-	ProbeHitAfter                    time.Duration
+	// Waited: failed requests not counted, as the server answered nothing at the time
+	Waited int
+	// LastErr: the last failure of a request, for the debug log
+	LastErr       string
+	Probes        int // probe requests sent
+	ProbeHit      int // article of the first probe hit (0 = none)
+	ProbeHitAfter time.Duration
 	// how long each request took: complete chunk reads (a whole copy) and probes; for the
 	// debug log and a model of the server
 	ChunkTimes, ProbeTimes []time.Duration
@@ -128,6 +144,37 @@ type ScanStats struct {
 
 // ErrScanFailed: more than half of the chunks were given up.
 var ErrScanFailed = errors.New("search: most of the range could not be read")
+
+// ErrServerDown: no request got any data for ScanOptions.Outage.
+var ErrServerDown = errors.New("search: the server answered nothing")
+
+// failKind is why a request failed.
+type failKind int
+
+const (
+	failRange  failKind = iota // this range, or our own abort: counted against the range
+	failServer                 // the connection or the server: an outage if nothing else gets data
+	failFinal                  // no retry can change it: the scan ends
+)
+
+func classify(err error) failKind {
+	var pe *nntp.ProtocolError
+	switch {
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return failRange
+	case errors.Is(err, nntp.ErrAuth), errors.Is(err, nntp.ErrNoGroup):
+		return failFinal
+	case errors.As(err, &pe):
+		switch {
+		case pe.Code == 480 || pe.Code == 500 || pe.Code == 501: // login needed, command unknown
+			return failFinal
+		case pe.Code >= 400 && pe.Code < 410, pe.Code >= 502: // service down, temporary
+			return failServer
+		}
+		return failRange
+	}
+	return failServer // network, broken or stalled connection
+}
 
 type chunk struct {
 	first, last int
@@ -282,8 +329,54 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 		probing   = opts.Workers // workers still probing
 		start     = time.Now()
 		deadAfter = opts.DeadAfter // grows with the p90 of the chunk times
+
+		lastOK     = time.Now() // the last time any request got data
+		good       int          // an article the server delivered (0 = none yet)
+		checking   bool         // a request for it is out
+		aliveAt    time.Time    // when it came: failures soon after are their ranges'
+		pauseUntil time.Time    // an outage: nothing new is sent before this
+		pause      time.Duration
+		probeAgain []int // probes lost to an outage, sent again first
 	)
 	signal := func() { close(changed); changed = make(chan struct{}) } // holds mu
+	gotData := func(t time.Time) { lastOK, pause = t, 0 }              // holds mu
+	// outage tells whether a request sent at sent failed because the server or the line is
+	// down rather than its range: no request got data since it was sent, and the server
+	// did not deliver an article it delivered before in the last 2 s either (asked in the
+	// background; until it answers, failures do not count). Then nothing new is sent for a
+	// pause (0.5 s, doubling to 8 s), and after opts.Outage without data the scan ends.
+	// Holds mu.
+	outage := func(err error, sent time.Time) bool {
+		if classify(err) != failServer || lastOK.After(sent) || time.Since(aliveAt) < 2*time.Second {
+			return false
+		}
+		if good > 0 && !checking {
+			checking = true
+			go func(n int) {
+				got := false
+				err := fetch(ctx, n, n, func(int, []byte) { got = true })
+				mu.Lock()
+				checking = false
+				if got || err == nil {
+					aliveAt = time.Now()     // the server answers: the next failures count,
+					pauseUntil = time.Time{} // and there is no need to wait
+				}
+				signal()
+				mu.Unlock()
+			}(good)
+		}
+		now := time.Now()
+		st.Waited++
+		if !now.Before(pauseUntil) { // once per round, not for each request of it
+			pause = min(max(2*pause, 500*time.Millisecond), 8*time.Second)
+			pauseUntil = now.Add(pause)
+		}
+		if opts.Outage > 0 && now.Sub(lastOK) > opts.Outage && now.Sub(aliveAt) > opts.Outage && fatal == nil {
+			fatal, stopped = fmt.Errorf("%w for %s (%v)", ErrServerDown, opts.Outage, err), true
+			cancelAll()
+		}
+		return true
+	}
 
 	finish := func(c *chunk) { // holds mu
 		c.done = true
@@ -332,6 +425,9 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 		}
 		reap()
 		now := time.Now()
+		if now.Before(pauseUntil) {
+			return nil, 0, changed, false // the workers look again within IdleHedge/4
+		}
 		idle := next == len(chunks) && len(retry) == 0
 		for _, x := range chunks[:next] {
 			if x.done || len(x.copies) == 0 {
@@ -376,12 +472,17 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 			if stopped || probeDone || probeNext >= len(opts.Probes) || doneN == len(chunks) {
 				return 0, false
 			}
-			if probeNext >= opts.ProbeCoarse && probing > opts.KeepProbing {
-				probing-- // coarse grid done: this worker scans now
-				return 0, false
+			var p int
+			if len(probeAgain) > 0 {
+				p, probeAgain = probeAgain[0], probeAgain[1:]
+			} else {
+				if probeNext >= opts.ProbeCoarse && probing > opts.KeepProbing {
+					probing-- // coarse grid done: this worker scans now
+					return 0, false
+				}
+				p = opts.Probes[probeNext]
+				probeNext++
 			}
-			p := opts.Probes[probeNext]
-			probeNext++
 			if c := chunkAt(p); skipped(p) || c != nil && (c.done || !c.sentAt.IsZero()) {
 				continue // the scan is already there
 			}
@@ -398,17 +499,33 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 				w = x
 			}
 		}
-		hit := 0
+		hit, got := 0, false
 		sent := time.Now()
 		err := fetch(pctx, p, min(p+w-1, opts.Last), func(n int, v []byte) {
+			got = true
 			if hit == 0 && opts.Probe(v) {
 				hit = n
 				cancel()
 			}
 		})
 		mu.Lock()
+		if got || err == nil {
+			gotData(time.Now())
+		}
 		if err == nil && hit == 0 {
 			st.ProbeTimes = append(st.ProbeTimes, time.Since(sent))
+		}
+		if err != nil && !got && ctx.Err() == nil {
+			st.LastErr = err.Error()
+			switch {
+			case classify(err) == failFinal:
+				if fatal == nil {
+					fatal, stopped = err, true
+					cancelAll()
+				}
+			case outage(err, sent):
+				probeAgain = append(probeAgain, p)
+			}
 		}
 		if opts.OnProbe != nil {
 			opts.OnProbe(p, min(p+w-1, opts.Last), hit)
@@ -436,6 +553,15 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 		prober := len(opts.Probes) > 0
 		for {
 			mu.Lock()
+			if prober && time.Now().Before(pauseUntil) {
+				mu.Unlock()
+				select {
+				case <-time.After(opts.IdleHedge / 4):
+				case <-ctx.Done():
+					return
+				}
+				continue
+			}
 			if prober {
 				if p, ok := nextProbe(); ok {
 					mu.Unlock()
@@ -475,6 +601,7 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 				}
 				run.readTo = n
 				c.lastData = time.Now()
+				gotData(c.lastData)
 				if opts.OnChunk != nil && n-run.shownTo >= 500 {
 					opts.OnChunk(run.shownTo+1, n) // the live display fills as the copy reads
 					run.shownTo = n
@@ -503,6 +630,8 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 			switch {
 			case c.done || stopped:
 			case err == nil:
+				gotData(time.Now())
+				good = c.last
 				if from == c.first {
 					st.ChunkTimes = append(st.ChunkTimes, time.Since(sent))
 					if n := len(st.ChunkTimes); opts.DeadAfter > 0 && n >= 16 && n&(n-1) == 0 {
@@ -533,11 +662,22 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 				if c.dead {
 					c.fails = max(c.fails, opts.Retries) // no further copy of the same range
 				}
+				st.LastErr = err.Error()
 				if run.readTo < from {
 					// this copy read nothing. Counted for every copy, not only the last one
 					// standing: with overlapping copies there is always another one running,
-					// and a range the server never answers was never given up.
-					c.fails++
+					// and a range the server never answers was never given up. Not while
+					// the whole server is silent: then nothing is sent for a pause.
+					switch {
+					case classify(err) == failFinal:
+						if fatal == nil {
+							fatal, stopped = err, true
+							cancelAll()
+						}
+					case !c.dead && outage(err, sent):
+					default:
+						c.fails++
+					}
 				}
 				switch {
 				case c.fails >= opts.Retries && !c.piece && c.last-c.covered(finished[c]) > rescueMin:
