@@ -145,8 +145,9 @@ Programm. Konfiguration, Caches und Logs bleiben. Mehr in [INSTALL.md](INSTALL.m
    - Die Gruppen werden nacheinander gelesen, die kleinste zuerst: Crossposts sind
      dieselben Artikel, und in der kleinsten Gruppe ist ein Post am schnellsten komplett.
    - Gelesen wird vom Datum nach außen; ein großes Fenster wird zuerst grob abgetastet.
-     Hat der Link nur einen Tag als Datum, beginnt die Suche um 16 Uhr dieses Tages und
-     liest bis 4 Stunden danach (Posts kommen vor dem Forenbeitrag, meist nachmittags).
+     Hat der Link nur einen Tag als Datum, liest die Suche gleichzeitig ab 12 Uhr und ab
+     6 Uhr dieses Tages nach außen und bis 4 Stunden nach dem Tag (Posts kommen vor dem
+     Forenbeitrag, meist ab mittags, ein Teil früh morgens).
    - Sind alle Teile aller Dateien gefunden, ist Schluss, auch für die übrigen Gruppen.
 4. **Weitere Server**, falls eingerichtet, nur solange noch nichts Vollständiges da ist
    (siehe [Mehrere Server](#mehrere-server)).
@@ -688,6 +689,12 @@ Erledigtes bleibt. Während ein Link gesucht wird, lässt der Index der Suche al
 Verbindungen bis auf 2. Die Seite gibt es nur auf diesem Rechner. Schließt man das Fenster
 des Index, endet er; startet man ihn aus dem Menü, während er läuft, öffnet sich nur die
 Seite.
+
+Gruppe und Jahr lassen sich kombinieren: ein Klick setzt die Auswahl, ein zweiter nimmt sie
+wieder weg. Knöpfe mit 📥 lesen Postnamen, Knöpfe mit 📅 nur Datumspunkte: „map months“
+sucht, wo die Monate beginnen (Artikelzahlen), „map days“ legt für jeden Tag alle 3 Stunden
+einen Punkt an. Damit findet die Direktsuche ihr Zeitfenster schneller (im Mittel etwa 2
+statt 4 Sekunden je Gruppe); ein Monat kostet nur einige Sekunden.
 
 ### Fenster länger offen, immer ein Debug-Log
 

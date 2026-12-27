@@ -141,8 +141,9 @@ and logs stay. More in [INSTALL.md](INSTALL.md#uninstall).
    - The groups are read one after the other, the smallest first: crossposts are the same
      articles, and in the smallest group a post is complete soonest.
    - Reading goes outward from the date; a large window is sampled coarsely first. When the
-     link gives a day only, the search starts at 16:00 that day and reads up to 4 hours
-     after it (posts come before the forum post, mostly in the afternoon).
+     link gives a day only, the search reads outward from noon and from 6:00 of that day at
+     once, up to 4 hours after the day (posts come before the forum post, mostly from noon
+     on, some early in the morning).
    - Once every part of every file is found, it stops, also for the remaining groups.
 4. **Further servers**, if set up, only while nothing complete has been found (see
    [Several servers](#several-servers)).
@@ -675,6 +676,12 @@ after the other, can be paused, and what is done stays. While a link is searched
 gives the search all but 2 connections. The page works only on this machine. Closing the
 window of the index ends it; started again from the menu while it runs, it only opens the
 page.
+
+Group and year combine: a click sets the selection, a second click takes it away. Buttons
+with 📥 read post names, buttons with 📅 only date points: "map months" finds where the
+months start (article counts), "map days" makes a point every 3 hours of each day. With
+them the direct search finds its time window faster (in the median about 2 instead of 4
+seconds per group); a month takes only a few seconds.
 
 ### Window open longer, always a debug log
 
