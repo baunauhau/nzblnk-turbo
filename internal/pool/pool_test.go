@@ -274,3 +274,77 @@ func TestWatchStopIsFinal(t *testing.T) {
 		}
 	}
 }
+
+// TestFreeing: another program holds all connections and gives them free (a paused
+// downloader); after Freeing its refusals are retried soon, and the pool gets all of
+// them, not one for RefusedWait.
+func TestFreeing(t *testing.T) {
+	s := testkit.Start(t, testkit.Options{User: "u", Pass: "p", MaxConns: 2, Groups: groups()})
+	cfg := Config{NNTP: nntp.Config{Addr: s.Addr(), User: "u", Pass: "p"}, MaxConns: 2, AbortGrace: 50 * time.Millisecond,
+		RefusedWait: time.Minute}
+	other := New(cfg)
+	a, b := get(t, other, "alt.binaries.a"), get(t, other, "alt.binaries.a")
+	p := New(cfg)
+	t.Cleanup(p.Close)
+	p.Freeing()
+	time.AfterFunc(300*time.Millisecond, func() {
+		other.Put(a)
+		other.Put(b)
+		other.Close()
+	})
+	start := time.Now()
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			c := get(t, p, "alt.binaries.a")
+			time.Sleep(100 * time.Millisecond)
+			p.Put(c)
+		}()
+	}
+	wg.Wait()
+	if d := time.Since(start); d > 4*time.Second {
+		t.Fatalf("both connections only after %v", d)
+	}
+	if st := p.Stats(); st.Refused != 0 || st.Settling == 0 {
+		t.Fatalf("refusals while freeing: %+v", st)
+	}
+}
+
+// TestSetMax: lowering closes idle connections above the new limit at once and keeps new
+// ones from being dialled; raising lets them be dialled again.
+func TestSetMax(t *testing.T) {
+	p, s := newPool(t, 0, 4, testkit.Faults{}, nil)
+	var cs []*nntp.Conn
+	for range 4 {
+		cs = append(cs, get(t, p, "alt.binaries.a"))
+	}
+	p.Put(cs[0])
+	p.Put(cs[1])
+	p.SetMax(1)
+	if st := p.Stats(); st.Open != 2 || st.Idle != 0 || st.Limit != 1 {
+		t.Fatalf("after lowering %+v", st)
+	}
+	p.Put(cs[2]) // above the limit: closed
+	if st := p.Stats(); st.Open != 1 || st.Idle != 0 {
+		t.Fatalf("after a put above the limit %+v", st)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := p.Get(ctx, "alt.binaries.a"); err == nil {
+		t.Fatal("a connection above the lowered limit")
+	}
+	p.SetMax(3)
+	a, b := get(t, p, "alt.binaries.a"), get(t, p, "alt.binaries.a")
+	if st := p.Stats(); st.Open != 3 || st.Limit != 3 {
+		t.Fatalf("after raising %+v", st)
+	}
+	p.Put(a)
+	p.Put(b)
+	p.Put(cs[3])
+	time.Sleep(50 * time.Millisecond)
+	if n := s.Active(); n != 3 {
+		t.Fatalf("server has %d connections", n)
+	}
+}

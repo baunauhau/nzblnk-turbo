@@ -397,6 +397,12 @@ func Main(ctx context.Context, env Env, args []string) int {
 	}
 	searching := share.Search(env.Dirs.Cache, hosts...)
 	defer searching()
+	// SABnzbd or NZBGet on the same provider: paused while the direct search reads, or
+	// left the connections it uses
+	var gate *downloaderGate
+	if d := downloaderFor(cfg); d != nil {
+		gate = newDownloaderGate(d, cfg.General.PauseDownloader, log)
+	}
 	// the local index (tiles): looked up before the search, filled by the direct search
 	tileStore := tiles.NewStore(filepath.Join(env.Dirs.Cache, "tiles"))
 	convertHeaderIndex(env.Dirs.Cache, tileStore, log)
@@ -423,6 +429,11 @@ func Main(ctx context.Context, env Env, args []string) int {
 				conns = max(1, conns-n)
 				log.Info("an index reads from this server too", "source", d.Source, "its connections", n, "ours", conns)
 			}
+			if n := gate.Busy(ctx, d.Host); n > 0 {
+				conns = max(1, conns-n)
+				log.Info("the downloader loads from this provider (pause_downloader = false)", "source", d.Source,
+					"its connections", n, "ours", conns)
+			}
 			p := pool.New(pool.Config{MaxConns: conns, AbortGrace: 3 * time.Second, NNTP: nntp.Config{Addr: net.JoinHostPort(d.Host, strconv.Itoa(d.Port)),
 				TLS: d.SSL, User: d.Username, Pass: d.Password, Compress: true, DialTimeout: 20 * time.Second}})
 			defer p.Close()
@@ -434,7 +445,7 @@ func Main(ctx context.Context, env Env, args []string) int {
 			}
 			host := d.Host
 			de.Turn = func(ctx context.Context, progress func(string)) (func(), error) {
-				return share.Turn(ctx, env.Dirs.Cache, host, func(ahead int) {
+				release, err := share.Turn(ctx, env.Dirs.Cache, host, func(ahead int) {
 					log.Info("waiting for the direct search of another window", "host", host, "ahead", ahead)
 					msg := "Waiting: another nzblnk-turbo window searches this server (%d ahead); this one follows"
 					if progress != nil {
@@ -443,6 +454,15 @@ func Main(ctx context.Context, env Env, args []string) int {
 						u.Info(msg, ahead)
 					}
 				})
+				if err != nil {
+					return nil, err
+				}
+				note := progress
+				if note == nil {
+					note = func(m string) { u.Info("%s", m) }
+				}
+				leave := gate.Enter(ctx, host, p.Freeing, note)
+				return func() { leave(); release() }, nil
 			}
 			// caches per host: two accounts on one server share them
 			cache := filepath.Join(env.Dirs.Cache)
@@ -505,6 +525,22 @@ func buildTarget(cfg config.Config) targets.Target {
 			BasicUser: s.BasicAuthUser, BasicPass: s.BasicAuthPass, BasePath: s.BasePath, Category: s.Category, AddPaused: s.AddPaused}
 	}
 	return targets.Folder{Path: cfg.Folder.Path, CategoryFolder: cfg.Folder.CategoryFolder, PasswordInName: cfg.Folder.PasswordInName}
+}
+
+// downloaderFor: the downloader to share the news server with: the target, or, with the
+// folder target (a folder the downloader watches), a SABnzbd with an API key or an NZBGet
+// with a user set up anyway. nil: none.
+func downloaderFor(cfg config.Config) targets.Downloader {
+	switch {
+	case cfg.General.Target == "sabnzbd", cfg.General.Target == "folder" && cfg.SABnzbd.APIKey != "":
+		cfg.General.Target = "sabnzbd"
+	case cfg.General.Target == "nzbget", cfg.General.Target == "folder" && cfg.NZBGet.Username != "":
+		cfg.General.Target = "nzbget"
+	default:
+		return nil
+	}
+	d, _ := buildTarget(cfg).(targets.Downloader)
+	return d
 }
 
 // done keeps a terminal window open for a moment, so the result can be read.
@@ -993,6 +1029,11 @@ func (env Env) indexView(ctx context.Context, cfgPath string, port int) int {
 				return index.NewDateCache(filepath.Join(env.Dirs.Cache, "dates"), server)
 			})
 		cr.Share = env.Dirs.Cache
+		// a downloader on the same provider is never paused for hours of reading: the
+		// reads take only the connections it leaves
+		if dl := downloaderFor(cfg); dl != nil {
+			cr.Others = cachedOthers(ctx, newDownloaderGate(dl, false, logging.Discard()), d.Host, 15*time.Second)
+		}
 		go cr.Run(ctx)
 	} else {
 		u.Warn("No news server in the configuration: the index can only be looked at, not filled")

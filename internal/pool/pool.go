@@ -265,6 +265,44 @@ func (p *Pool) release() {
 }
 
 // Stats returns a snapshot of the counters.
+// SetMax changes the most connections while the pool is in use (another program needs
+// some, or gives them back). Idle connections above it are closed at once, busy ones when
+// they come back.
+func (p *Pool) SetMax(n int) {
+	n = max(1, n)
+	p.mu.Lock()
+	if p.closed || n == p.cfg.MaxConns {
+		p.mu.Unlock()
+		return
+	}
+	p.cfg.MaxConns = n
+	if p.raiseAt.IsZero() {
+		p.limit = n
+	} else { // after a refusal: lower at most, raised at raiseAt
+		p.limit = min(p.limit, n)
+	}
+	var drop []*nntp.Conn
+	for p.open > p.limit && len(p.idle) > 0 {
+		drop = append(drop, p.idle[0].c)
+		p.idle = p.idle[1:]
+		p.open--
+	}
+	p.signal()
+	p.mu.Unlock()
+	for _, c := range drop {
+		c.Close()
+	}
+}
+
+// Freeing tells the pool that another program gives its connections free now (a paused
+// downloader): refusals over the next seconds are retried soon, as after own cut
+// connections, instead of keeping the limit low for RefusedWait.
+func (p *Pool) Freeing() {
+	p.mu.Lock()
+	p.lastCut = time.Now()
+	p.mu.Unlock()
+}
+
 func (p *Pool) Stats() Stats {
 	p.mu.Lock()
 	defer p.mu.Unlock()

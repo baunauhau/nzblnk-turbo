@@ -39,6 +39,10 @@ type General struct {
 	// FoundLog: keep a local log of every request (header, groups, date, what was found,
 	// how big, how long it took) in the cache folder, stats/found.jsonl
 	FoundLog bool
+	// PauseDownloader: while a direct search reads from a news server SABnzbd or NZBGet
+	// downloads from too, pause its downloads (resumed right after, or by the downloader
+	// itself after 5 minutes); otherwise the search takes only the connections it leaves
+	PauseDownloader bool
 	// ChooseCategory: offer the categories of the target for a choice by hand
 	ChooseCategory bool
 	// ChooseSeconds: how long the choice waits before the preselected category is taken
@@ -171,7 +175,7 @@ func IsServer(source string) bool {
 // Default returns the configuration used for keys a file does not set.
 func Default() Config {
 	return Config{
-		General: General{Target: "folder", SuccessWait: 3, ErrorWait: 10, ChooseSeconds: 20, DateSeconds: 60},
+		General: General{Target: "folder", SuccessWait: 3, ErrorWait: 10, ChooseSeconds: 20, DateSeconds: 60, PauseDownloader: true},
 		Folder:  Folder{Path: filepath.Join(home(), "Downloads", "nzb"), PasswordInName: true},
 		SABnzbd: SABnzbd{Host: "localhost", Port: 8080},
 		NZBGet:  NZBGet{Host: "localhost", Port: 6789},
@@ -220,6 +224,7 @@ func Load(path string) (Config, error) {
 	r.int("general", "date_prompt_seconds", &c.General.DateSeconds)
 	r.bool("general", "debug", &c.General.Debug)
 	r.bool("general", "found_log", &c.General.FoundLog)
+	r.bool("general", "pause_downloader", &c.General.PauseDownloader)
 	r.str("folder", "path", &c.Folder.Path)
 	r.bool("folder", "category_folder", &c.Folder.CategoryFolder)
 	r.bool("folder", "password_in_name", &c.Folder.PasswordInName)

@@ -235,7 +235,7 @@ die Ausgabe nicht in ein Terminal geht, und unter Windows außerhalb von Windows
 | `The NZB is probably incomplete` | Es fehlen Teile, aber weniger, als `[check]` erlaubt; Par2 repariert das meist. | – |
 | `only incomplete NZBs found: best from … with x/y files` | Es fehlt mehr, als `[check]` erlaubt: es wird nichts abgeliefert. | Einen weiteren Server versuchen, oder die Grenzen in `[check]` lockern. |
 | `no NZB found` | Keine Quelle hat etwas gefunden. | Header, Gruppen und Datum im Link prüfen; sonst das Debug-Log schicken. |
-| `The server of [directsearch] allowed only 8 of the 10 configured connections` | Der Server hat Verbindungen abgelehnt. | Läuft nebenher SABnzbd, ist das normal; sonst `connections` auf die genannte Zahl setzen. |
+| `The server of [directsearch] allowed only 8 of the 10 configured connections` | Der Server hat Verbindungen abgelehnt. Lädt nebenher ein Programm, das nzblnk-turbo nicht kennt, ist das normal; sonst `connections` auf die genannte Zahl setzen. SABnzbd und NZBGet pausiert es selbst, wenn es sie kennt ([mehr](#sabnzbd-oder-nzbget-lädt-nebenher-vom-selben-anbieter)). |
 | `nntp: authentication failed` | Benutzername oder Passwort stimmt nicht. | `[directsearch]` prüfen. |
 | `NZBGet: 401 Unauthorized: check username and password in [nzbget]` | NZBGet hat die Anmeldung abgelehnt. | `username` und `password` unter `[nzbget]` prüfen (NZBGet, Settings, Security). |
 | `NZBKing refused the sign-in: check username and password in [nzbking]` | NZBKing hat die Anmeldung abgelehnt. | Den (kostenlosen) NZBKing-Account unter `[nzbking]` eintragen. |
@@ -289,7 +289,8 @@ connections = 20
 
 Zuerst werden die Suchmaschinen gefragt, dann sucht das Programm selbst auf dem Server.
 `connections` sollte nicht höher sein, als dein Tarif erlaubt (lieber ein paar weniger,
-wenn nebenher SABnzbd lädt).
+wenn nebenher ein anderes Programm lädt; SABnzbd und NZBGet pausiert es selbst, siehe
+[unten](#sabnzbd-oder-nzbget-lädt-nebenher-vom-selben-anbieter)).
 
 ### Ein zweiter Server als Ausweichserver (z. B. ein Block-Account)
 
@@ -516,6 +517,41 @@ Entpack-Passwort als `{{Passwort}}` an den Dateinamen, so lesen es beide Program
 gleichnamigen Kategorie zu. Unter Windows den Pfad in Anführungszeichen, Backslashes
 einfach so schreiben.
 
+### SABnzbd oder NZBGet lädt nebenher vom selben Anbieter
+
+Lädt der Downloader gerade vom selben Anbieter wie die Direktsuche, teilen sich beide die
+Verbindungen des Tarifs. Damit die Suche trotzdem schnell ist und dem Downloader keine
+Verbindungen wegnimmt, pausiert nzblnk-turbo seine Downloads, solange es selbst liest:
+
+- **Vor der Direktsuche** fragt es den Downloader, ob er lädt und wie viele Verbindungen
+  er beim selben Anbieter hat (gleicher Host oder gleiche Domain, z. B. `news.example.com`
+  und `eu.example.com`). Lädt er, pausiert es ihn mit Zeitgeber: Nach 5 Minuten setzt er
+  von selbst fort, auch wenn nzblnk-turbo abstürzt. SABnzbd schließt seine Verbindungen
+  dann sofort, NZBGet nach wenigen Sekunden.
+- **Nach der Suche** setzt es ihn sofort fort, aber nur seine eigene Pause. Hast du
+  inzwischen von Hand pausiert oder fortgesetzt, bleibt das so. Eine Pause von Hand
+  erkennt es daran, dass sie keinen Zeitgeber hat.
+- **Die Suchmaschinen** vorher pausieren nichts: Nur die Direktsuche liest vom Server.
+- **Der lokale Index** pausiert den Downloader nie, denn seine Läufe dauern Stunden. Er
+  nimmt nur die Verbindungen, die der Downloader frei lässt.
+
+Mit `pause_downloader = false` unter `[general]` pausiert es nicht, sondern nimmt nur den
+Rest: Hat der Downloader 45 von 50 Verbindungen, sucht nzblnk-turbo mit 5.
+
+Beim Ziel `target = sabnzbd` oder `nzbget` ist nichts weiter einzustellen. Beim
+Überwachungsordner (`target = folder`) braucht es den Zugang zum Downloader trotzdem:
+
+```ini
+[sabnzbd]
+host = "localhost"
+port = 8080
+# der volle API-Key (Config, General, Security), nicht der NZB-Key
+api_key = "0123456789abcdef0123456789abcdef"
+```
+
+bzw. für NZBGet `[nzbget]` mit `host`, `port`, `username` und `password`. Die NZB geht
+weiter in den Ordner.
+
 ### Kategorie bei jedem Link von Hand wählen
 
 ```ini
@@ -558,7 +594,8 @@ forward_hours = 48
 Weniger Verbindungen machen die Direktsuche langsamer, aber nicht unzuverlässiger. Ein
 kleineres Zeitfenster spart Zeit nur, wenn der Post *nicht* gefunden wird; liegt das Datum
 im Link richtig, ist der Post auch in einem großen Fenster schnell da. Lädt nebenher
-SABnzbd, lass ihm ein paar Verbindungen übrig: Meldet der Server „zu viele Verbindungen“,
+ein anderes Programm, lass ihm ein paar Verbindungen übrig (SABnzbd und NZBGet werden für
+die Suche pausiert): Meldet der Server „zu viele Verbindungen“,
 wartet das Programm und sucht mit den verfügbaren weiter.
 
 ### Alte Posts und Links ohne Datum
@@ -676,6 +713,8 @@ Standardwert. Texte in Anführungszeichen, Zahlen und `true`/`false` ohne.
 | `choose_category` | `false` | bei jedem Link die Kategorien des Ziels zur Wahl anbieten |
 | `choose_category_seconds` | `20` | so lange wartet die Wahl, dann gilt die vorgewählte (`0` = ohne Limit) |
 | `date_prompt_seconds` | `60` | so lange wartet die Frage nach dem Datum, wenn der Link keins hat (`0` = nicht fragen); Tippen hält die Uhr an |
+| `found_log` | `false` | jede Anfrage lokal protokollieren (siehe [Debug-Log und Datenschutz](#debug-log-und-datenschutz)) |
+| `pause_downloader` | `true` | SABnzbd/NZBGet pausieren, solange die Direktsuche vom selben Anbieter liest ([mehr](#sabnzbd-oder-nzbget-lädt-nebenher-vom-selben-anbieter)); `false`: nur die freien Verbindungen nehmen |
 
 **`[folder]`** (für `target = folder`)
 

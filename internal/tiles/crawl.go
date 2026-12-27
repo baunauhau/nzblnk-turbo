@@ -79,6 +79,10 @@ type Crawler struct {
 	// share): while one runs on Host, jobs use only YieldConns connections
 	Share      string
 	YieldConns int // default 2
+	// Others (optional): the connections another program (a downloader) holds on Host's
+	// provider now; jobs leave them free: at most MaxConns minus these, at least one.
+	// Asked about once a second: it should answer from a cache.
+	Others func() int
 	// Hedge: when a part is given a second copy and when a copy that gets no lines is
 	// given up (zero: defaults)
 	Hedge Hedge
@@ -339,6 +343,9 @@ func (c *Crawler) run(ctx context.Context, j *Job, p *progress) (string, error) 
 	conns := c.Connections()
 	// the connections in use: fewer while a search from a link runs on the same server
 	limit := &atomic.Int32{}
+	// idle connections close soon: places given away must be free on the server
+	pl := pool.New(pool.Config{MaxConns: conns, IdleClose: 3 * time.Second, NNTP: c.NNTP})
+	defer pl.Close()
 	update := func() {
 		lim := conns
 		if c.Share != "" && share.Searching(c.Share, c.Host) {
@@ -348,7 +355,13 @@ func (c *Crawler) run(ctx context.Context, j *Job, p *progress) (string, error) 
 			}
 			lim = min(conns, few)
 		}
+		if c.Others != nil {
+			if n := c.Others(); n > 0 {
+				lim = min(lim, max(1, c.MaxConns-n))
+			}
+		}
 		limit.Store(int32(lim))
+		pl.SetMax(lim) // hedged copies and date probes too
 		p.yielding.Store(lim < conns)
 		if c.Share != "" {
 			share.Reading(c.Share, c.Host, lim)
@@ -374,9 +387,6 @@ func (c *Crawler) run(ctx context.Context, j *Job, p *progress) (string, error) 
 			}
 		}
 	}()
-	// idle connections close soon: places given away must be free on the server
-	pl := pool.New(pool.Config{MaxConns: conns, IdleClose: 3 * time.Second, NNTP: c.NNTP})
-	defer pl.Close()
 	conn, err := pl.Get(ctx, j.Group)
 	if err != nil {
 		return "", err

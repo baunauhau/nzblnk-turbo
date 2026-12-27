@@ -25,6 +25,11 @@ debug = %s
 # Keep a log of every request in the cache folder (stats/found.jsonl: header, groups, date,
 # size of the post, how long the search took). Only on this computer, for tuning the search
 found_log = %s
+# While a direct search reads from the news server SABnzbd or NZBGet downloads from, pause
+# its downloads (resumed right after the search, or by the downloader itself after 5 min).
+# false: the search uses only the connections the downloader leaves free. With target =
+# folder this needs [sabnzbd] api_key (or [nzbget] username) of the downloader watching it
+pause_downloader = %s
 # Ask for the category on every link: the categories of SABnzbd or NZBGet (of the folder
 # target: its sub-folders), the one of [categories] preselected
 choose_category = %s
@@ -117,7 +122,7 @@ forward_hours = %d
 # index): faster next time
 date_cache = %s
 header_index = %s
-%s`, q(c.General.Target), c.General.SuccessWait, c.General.ErrorWait, b(c.General.Debug), b(c.General.FoundLog),
+%s`, q(c.General.Target), c.General.SuccessWait, c.General.ErrorWait, b(c.General.Debug), b(c.General.FoundLog), b(c.General.PauseDownloader),
 		b(c.General.ChooseCategory), c.General.ChooseSeconds, c.General.DateSeconds,
 		q(c.Folder.Path), b(c.Folder.CategoryFolder), b(c.Folder.PasswordInName),
 		q(c.SABnzbd.Host), c.SABnzbd.Port, b(c.SABnzbd.SSL), b(c.SABnzbd.SkipCheck), q(c.SABnzbd.APIKey),

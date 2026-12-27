@@ -233,20 +233,20 @@ func (d *dateSearch) run(ctx context.Context) ([]Bracket, error) {
 		for g := 1000; g < d.last-d.first; g *= 4 {
 			seed = append(seed, d.last-g)
 		}
-		if spread := o.Workers - len(seed) - 2; spread > 0 && hasOld(d.targets, o.now()) {
+		if spread := d.workers() - len(seed) - 2; spread > 0 && hasOld(d.targets, o.now()) {
 			step := float64(d.last-d.first) / float64(spread+1)
 			for j := 1; j <= spread; j++ {
 				seed = append(seed, d.first+int(step*float64(j)))
 			}
 		} else if o.Cache != nil {
-			for _, n := range d.mapGaps(max(1, o.Workers/4)) {
+			for _, n := range d.mapGaps(max(1, d.workers()/4)) {
 				seed = append(seed, n)
 				d.stats.Map++
 			}
 		}
 	}
 	for _, n := range seed {
-		if len(d.flight) >= o.Workers {
+		if len(d.flight) >= d.workers() {
 			break
 		}
 		if d.copies(n, false) == 0 && n > d.first && n < d.last {

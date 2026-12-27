@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -317,6 +318,44 @@ func TestCrawlGivesWay(t *testing.T) {
 	}
 	if share.IndexConns(cr.Share, "test") != 0 {
 		t.Fatal("index still says it reads")
+	}
+}
+
+// TestCrawlLeavesDownloader: while a downloader holds connections on the provider, a read
+// uses only the plan's rest, and all again once it is done.
+func TestCrawlLeavesDownloader(t *testing.T) {
+	cr, st, srv := crawlServer2(t, testkit.Faults{DelayFor: func(group, cmd string, first, last int) time.Duration {
+		if cmd == "XOVER" && last-first > 1_000 {
+			return time.Second
+		}
+		return 0
+	}})
+	cr.MaxConns = 6
+	cr.SetConnections(6)
+	var others atomic.Int32
+	others.Store(4)
+	cr.Others = func() int { return int(others.Load()) }
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go cr.Run(ctx)
+	cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016-08"})
+	// from the start: the date lookup too, before the first read
+	deadline := time.Now().Add(20 * time.Second)
+	most, samples := 0, 0
+	for (cr.Jobs()[0].Read == 0 || samples < 50) && time.Now().Before(deadline) {
+		most = max(most, srv.Active())
+		if cr.Jobs()[0].Read > 0 {
+			samples++
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if most > 2 || !cr.Jobs()[0].Yielding {
+		t.Fatalf("used %d connections beside the downloader: %+v", most, cr.Jobs()[0])
+	}
+	others.Store(0)
+	j := waitJobs(t, cr)[0]
+	if j.State != StateDone || j.Yielding || DaysRead(st, "alt.binaries.test", "2016-08") != AllDays("2016-08") {
+		t.Fatalf("%+v", j)
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -818,5 +819,119 @@ func TestIndexView(t *testing.T) {
 	if p := <-page; !strings.Contains(p, "nzblnk-turbo index") ||
 		!strings.Contains(u.text(), "http://127.0.0.1:") {
 		t.Fatalf("%.200s\n%s", p, u.text())
+	}
+}
+
+// TestMainPausesDownloader: with the folder target and a SABnzbd set up beside it that
+// downloads from the same server, the direct search pauses it (with a resume time),
+// closes its connections, and resumes it at the end.
+func TestMainPausesDownloader(t *testing.T) {
+	base := time.Date(2026, 12, 1, 0, 0, 0, 0, time.Local)
+	g := testkit.Group{Name: "alt.binaries.test", First: 1, Last: 20_000, Article: func(n int) testkit.Article {
+		a := testkit.DefaultArticle(n)
+		a.Date = base.Add(time.Duration(n) * 5 * time.Second)
+		if n >= 10_000 && n < 10_002 {
+			a.Subject = fmt.Sprintf(`Dl Post [1/1] - "d.rar" yEnc (%d/2)`, n-10_000+1)
+			a.MessageID = fmt.Sprintf("<d%d@testkit>", n)
+		}
+		return a
+	}}
+	s := testkit.Start(t, testkit.Options{Groups: []testkit.Group{g}, MaxConns: 8})
+	host, port, _ := strings.Cut(s.Addr(), ":")
+	var mu sync.Mutex
+	var calls []string
+	paused, timed := false, false
+	sab := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		q := r.URL.Query()
+		switch q.Get("mode") {
+		case "queue":
+			st := "Downloading"
+			if paused {
+				st = "Paused"
+			}
+			json.NewEncoder(w).Encode(map[string]any{"queue": map[string]any{"status": st, "paused": paused,
+				"pause_int": map[bool]string{true: "4:59", false: "0"}[timed], "noofslots_total": 1}})
+		case "get_config":
+			json.NewEncoder(w).Encode(map[string]any{"config": map[string]any{"servers": []map[string]any{
+				{"name": "a", "displayname": "A", "host": host}}}})
+		case "status":
+			json.NewEncoder(w).Encode(map[string]any{"status": map[string]any{"servers": []map[string]any{
+				{"servername": "A", "serveractive": true, "serveractiveconn": 6, "servertotalconn": 6}}}})
+		default:
+			calls = append(calls, q.Get("mode")+" "+q.Get("name"))
+			switch q.Get("mode") {
+			case "config":
+				paused, timed = true, true
+			case "resume":
+				paused, timed = false, false
+			}
+			json.NewEncoder(w).Encode(map[string]any{"status": true})
+		}
+	}))
+	defer sab.Close()
+	sabHost, sabPort, _ := strings.Cut(strings.TrimPrefix(sab.URL, "http://"), ":")
+	env, u := testEnv(t)
+	out := filepath.Join(t.TempDir(), "nzb")
+	cfg := filepath.Join(env.Dirs.Config, "nzblnk-turbo.conf")
+	os.MkdirAll(env.Dirs.Config, 0o700)
+	os.WriteFile(cfg, []byte(fmt.Sprintf(`[general]
+target = folder
+success_wait = 0
+error_wait = 0
+[folder]
+path = "%s"
+[sabnzbd]
+host = %s
+port = %s
+api_key = SabKey123
+[sources]
+order = directsearch
+[directsearch]
+host = %s
+port = %s
+ssl = false
+connections = 8
+`, out, sabHost, sabPort, host, port)), 0o600)
+	code := Main(context.Background(), env, []string{"--debug", "-s", "Dl Post", "-g", "a.b.test", "-d", fmt.Sprint(base.Add(50_000 * time.Second).Unix())})
+	if code != 0 {
+		t.Fatalf("exit %d\n%s", code, u.text())
+	}
+	mu.Lock()
+	got := strings.Join(calls, ",")
+	mu.Unlock()
+	if got != "config set_pause,disconnect ,resume " {
+		t.Fatalf("calls %q\n%s", got, u.text())
+	}
+	logs, _ := filepath.Glob(filepath.Join(env.Dirs.Logs, "*.log"))
+	lb, _ := os.ReadFile(logs[0])
+	if !strings.Contains(string(lb), "downloader: paused for the search") || !strings.Contains(string(lb), "downloader: resumed") ||
+		strings.Contains(string(lb), "SabKey123") {
+		t.Fatalf("log: %s", lb)
+	}
+	// pause_downloader = false: not paused, the search takes only the connections left
+	b, _ := os.ReadFile(cfg)
+	os.WriteFile(cfg, []byte(strings.Replace(string(b), "error_wait = 0\n", "error_wait = 0\npause_downloader = false\n", 1)), 0o600)
+	mu.Lock()
+	calls = nil
+	mu.Unlock()
+	os.RemoveAll(filepath.Join(env.Dirs.Cache, "tiles"))
+	if code := Main(context.Background(), env, []string{"--debug", "-s", "Dl Post", "-g", "a.b.test", "-d", fmt.Sprint(base.Add(50_000 * time.Second).Unix())}); code != 0 {
+		t.Fatalf("exit %d\n%s", code, u.text())
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(calls) != 0 {
+		t.Fatalf("calls %q", calls)
+	}
+	logs, _ = filepath.Glob(filepath.Join(env.Dirs.Logs, "*.log"))
+	found := false
+	for _, l := range logs {
+		lb, _ := os.ReadFile(l)
+		found = found || strings.Contains(string(lb), "the downloader loads from this provider")
+	}
+	if !found {
+		t.Fatal("no note of the shared connections")
 	}
 }

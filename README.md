@@ -131,6 +131,12 @@ taken over, the search finished) still counts on the server for a moment, so its
 kept free for a few seconds before a new one is opened; refusals in that moment are
 retried soon and not reported.
 
+A SABnzbd or NZBGet that downloads from the same provider is paused while the direct
+search reads (with a timer, so it resumes by itself after 5 minutes if nzblnk-turbo
+crashes) and resumed right after; a pause by hand is left alone. With
+`pause_downloader = false` the search takes only the connections the downloader leaves.
+The local index never pauses it and also takes only the rest.
+
 ## Layout
 
 | Package | Task |
