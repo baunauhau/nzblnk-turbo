@@ -597,11 +597,11 @@ func planGroup(ctx context.Context, p *pool.Pool, req FindRequest, group string,
 	var st DateStats
 	o.Stats = &st
 	t0 := time.Now()
+	// the second start (Also) gets no lookup of its own: it is placed between the points the
+	// lookup of the window and the first start saw (live, its own lookup cost 8 more
+	// requests, 1.4 s in the median, before the first group could start)
 	targets := []time.Time{from, to, center}
 	also := !req.Also.IsZero() && req.Also.After(from) && req.Also.Before(to)
-	if also {
-		targets = append(targets, req.Also)
-	}
 	res, err := Dates(ctx, p, o, targets)
 	if req.Detail != nil {
 		req.Detail(fmt.Sprintf("dates %s: %s, %d probes (%d checks, %d map), err %v", group,
@@ -615,14 +615,14 @@ func planGroup(ctx context.Context, p *pool.Pool, req FindRequest, group string,
 		return pl
 	}
 	pl.First, pl.Last, pl.Center = res[0].Low.Article, res[1].High.Article, interpolate(res[2])
-	if also && len(res) > 3 {
-		if a := interpolate(res[3]); a > pl.First && a < pl.Last && a != pl.Center {
-			pl.Also = a
-			pts := slices.Clone(st.Points)
-			for _, b := range res {
-				pts = append(pts, b.Low, b.High)
-			}
-			pl.times = risingDates(pts)
+	if also {
+		pts := slices.Clone(st.Points)
+		for _, b := range res {
+			pts = append(pts, b.Low, b.High)
+		}
+		pts = risingDates(pts)
+		if a := articleAtTime(pts, req.Also); a > pl.First && a < pl.Last && a != pl.Center {
+			pl.Also, pl.times = a, pts
 		}
 	}
 	lo, hi := res[0].Low.Date, res[1].High.Date
@@ -647,6 +647,21 @@ func risingDates(pts []DatePoint) []DatePoint {
 		out = append(out, p)
 	}
 	return out
+}
+
+// articleAtTime: the article at time t between the points (rising, by article), interpolated;
+// 0 outside them.
+func articleAtTime(pts []DatePoint, t time.Time) int {
+	i := sort.Search(len(pts), func(i int) bool { return !pts[i].Date.Before(t) })
+	if i == len(pts) || (i == 0 && pts[0].Date.After(t)) {
+		return 0
+	}
+	if i == 0 || pts[i].Date.Equal(t) {
+		return pts[i].Article
+	}
+	a, b := pts[i-1], pts[i]
+	f := float64(t.Sub(a.Date)) / float64(b.Date.Sub(a.Date))
+	return a.Article + int(f*float64(b.Article-a.Article))
 }
 
 // dateAt: the time of article n between the points (rising, by article), in Unix seconds.

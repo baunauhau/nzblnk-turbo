@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -501,6 +502,13 @@ func TestRisingDatesAndDateAt(t *testing.T) {
 	if dateAt(pts, 1) != float64(t0.Unix()) || dateAt(pts, 99_999) != float64(t0.Add(5*time.Hour).Unix()) {
 		t.Fatal("outside the points")
 	}
+	if got := articleAtTime(pts, t0.Add(time.Hour)); got != 2000 {
+		t.Fatalf("article at 1:00: %d", got)
+	}
+	if articleAtTime(pts, t0) != 1000 || articleAtTime(pts, t0.Add(5*time.Hour)) != 9000 ||
+		articleAtTime(pts, t0.Add(-time.Minute)) != 0 || articleAtTime(pts, t0.Add(6*time.Hour)) != 0 {
+		t.Fatal("article at the ends or outside")
+	}
 }
 
 // TestFindAlso: a small post 10 h before the start; a second start at its time finds it
@@ -508,8 +516,14 @@ func TestRisingDatesAndDateAt(t *testing.T) {
 func TestFindAlso(t *testing.T) {
 	g := crossGroup("alt.binaries.day", 1_000_000, time.Second, 1, nil)
 	p, _ := findSetup(t, g)
+	probes := map[bool]string{} // the date lookup: the same with a second start
 	read := func(also bool) int {
 		req, log := findReq(g.Name)
+		req.Detail = func(s string) {
+			if strings.HasPrefix(s, "dates ") && strings.Contains(s, " probes") {
+				probes[also] = s[strings.Index(s, ", ")+2:]
+			}
+		}
 		post := dateBase.Add(postAt)
 		req.From, req.To, req.Center = post.Add(-4*time.Hour), post.Add(14*time.Hour), post.Add(10*time.Hour)
 		req.Workers = 4 // few chunks at once: the order shows
@@ -523,6 +537,10 @@ func TestFindAlso(t *testing.T) {
 		return res.Groups[0].Result.ReadToFirst
 	}
 	one, two := read(false), read(true)
+	n := func(s string) int { v, _ := strconv.Atoi(strings.Fields(s + " -1")[0]); return v }
+	if p0, p1 := n(probes[false]), n(probes[true]); p0 <= 0 || p1 <= 0 || p1 > p0+3 { // the workers' order varies a little
+		t.Fatalf("date lookup: one start %q, two %q", probes[false], probes[true])
+	}
 	if two*3 > one {
 		t.Fatalf("read to the first hit: one start %d, two %d", one, two)
 	}
