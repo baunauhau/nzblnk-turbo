@@ -523,7 +523,7 @@ func TestFindAlso(t *testing.T) {
 		return res.Groups[0].Result.ReadToFirst
 	}
 	one, two := read(false), read(true)
-	if two > 20_000 || one < 50_000 {
+	if two*3 > one {
 		t.Fatalf("read to the first hit: one start %d, two %d", one, two)
 	}
 }
