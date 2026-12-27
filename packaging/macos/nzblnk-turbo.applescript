@@ -19,7 +19,7 @@ on run
 		return
 	end try
 	set v to do shell script quoted form of exe & " --version | sed 's/^ *//'"
-	set choices to {"Open config", "Open logs", "Set up again (handler of nzblnk links)", "Uninstall"}
+	set choices to {"Open config", "Open logs", "Check for updates", "Set up again (handler of nzblnk links)", "Uninstall"}
 	set picked to choose from list choices with title "nzblnk-turbo" with prompt v & return & "What do you want to do?" default items {item 1 of choices} OK button name "Open" cancel button name "Close"
 	if picked is false then return
 	set c to item 1 of picked
@@ -28,6 +28,8 @@ on run
 	else if c is item 2 of choices then
 		do shell script quoted form of exe & " --open-logs"
 	else if c is item 3 of choices then
+		runInTerminal("--update")
+	else if c is item 4 of choices then
 		runInTerminal("--install")
 	else
 		runInTerminal("--uninstall")

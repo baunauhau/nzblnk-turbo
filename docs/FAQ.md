@@ -115,7 +115,10 @@ und `--uninstall` sagen, wenn eine andere Kopie die Links bekommt.
 „nzblnk-turbo update“ (oder `nzblnk-turbo --update`): Er fragt GitHub nach dem neuesten
 Release, lädt das Archiv für dein System, prüft es gegen `SHA256SUMS` und ersetzt das
 Programm an seinem Platz. Ein laufender Index behält die alte Version bis zum nächsten
-Start. Auf dem Mac öffnet er nur die Release-Seite. Oder von Hand: genauso installieren
+Start. Auf dem Mac (ab 1.14.0): die App doppelklicken, „Check for updates“; sie lädt die
+neue App, prüft sie gegen `SHA256SUMS` und ihre Signatur und tauscht sie in „Programme“
+aus. Darf der Ordner nicht beschrieben werden (kein Admin), öffnet sich die Release-Seite.
+Ältere Versionen öffnen auf dem Mac nur die Release-Seite. Oder von Hand: genauso installieren
 wie die erste. Konfiguration, Caches und Logs bleiben. Unter Windows die neue `nzblnk-turbo.exe` in
 deinem Ordner gegen die alte tauschen und doppelklicken; woanders entpackt übernimmt sie
 die Konfiguration, beginnt aber mit leeren Caches.

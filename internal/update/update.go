@@ -1,7 +1,7 @@
 // Package update replaces the program with the newest release from GitHub: it reads the
 // latest release, downloads the archive for this system and SHA256SUMS, checks the sum and
-// puts the new program in the place of the running one (Linux and Windows; on macOS the app
-// is replaced by hand).
+// puts the new program in the place of the running one (Linux and Windows) or the new app
+// in the place of the app (macOS, InstallApp).
 package update
 
 import (
@@ -260,10 +260,16 @@ func replace(exe string, prog []byte) error {
 	return nil
 }
 
-// Cleanup removes the program an update on Windows left behind (exe + ".old").
+// Cleanup removes what an update left behind: on Windows the program before (exe +
+// ".old"), on macOS an app put aside that could not be removed then (X.app.old).
 func Cleanup(exe string) {
-	if runtime.GOOS == "windows" {
+	switch runtime.GOOS {
+	case "windows":
 		os.Remove(exe + ".old")
+	case "darwin":
+		if app := BundleOf(exe); app != "" {
+			removeOld(app + ".old")
+		}
 	}
 }
 

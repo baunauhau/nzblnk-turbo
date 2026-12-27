@@ -158,8 +158,8 @@ const usage = `nzblnk-turbo %s - finds the NZB for an NZBLNK link
   --open-config          open the configuration in an editor (written first if there is none)
   --open-logs            open the folder of the debug logs
   --update               download the newest release from GitHub and put it in the place of
-                         this program, after checking its checksum (Linux, Windows; on macOS
-                         the release page opens)
+                         this program, after checking its checksum (on macOS: the app in
+                         the place of the app, if its folder may be written)
   --paths                show where the program, its configuration, caches and logs are
   --index                show the local index in the browser, and fill it from your news
                          server (on this machine only; closing its window ends it; if it
@@ -1143,12 +1143,35 @@ func (env Env) selfUpdate(ctx context.Context) int {
 		u.Success("nzblnk-turbo %s is up to date (the newest release is %s)", env.Version, r.Tag)
 		return 0
 	}
-	if update.ArchiveName(r.Tag, runtime.GOOS, runtime.GOARCH) == "" {
-		u.Info("nzblnk-turbo %s is out (this is %s): opening its page to download the app", r.Tag, env.Version)
+	page := func(why string) int {
+		u.Info("nzblnk-turbo %s is out (this is %s)%s: opening its page to download the app", r.Tag, env.Version, why)
 		if err := env.sys().Open(r.URL, false); err != nil {
 			u.Warn("Opening %s: %v", r.URL, err)
 		}
 		return 0
+	}
+	if runtime.GOOS == "darwin" {
+		app := update.BundleOf(env.Exe)
+		if app == "" {
+			return page("")
+		}
+		if !u.Confirm(fmt.Sprintf("nzblnk-turbo %s is out (this is %s). Download it and replace %s?", r.Tag, env.Version, app), 0, true) {
+			return 0
+		}
+		u.Info("Downloading %s …", r.Tag)
+		if err := update.InstallApp(ctx, c, r, app); err != nil {
+			if errors.Is(err, update.ErrNotWritable) {
+				u.Warn("%v", err)
+				return page(", but the app may not be replaced from here")
+			}
+			u.Error("Update failed, the app is unchanged: %v", err)
+			return 1
+		}
+		u.Success("Updated to %s (%s). A running index keeps the old version until it is started again.", r.Tag, r.URL)
+		return 0
+	}
+	if update.ArchiveName(r.Tag, runtime.GOOS, runtime.GOARCH) == "" {
+		return page("")
 	}
 	if !u.Confirm(fmt.Sprintf("nzblnk-turbo %s is out (this is %s). Download it and replace %s?", r.Tag, env.Version, env.Exe), 0, true) {
 		return 0

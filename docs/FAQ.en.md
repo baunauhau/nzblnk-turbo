@@ -111,8 +111,11 @@ in Applications once. `--install` and `--uninstall` say when another copy gets t
 **How do I get a new version?** On Linux and Windows with the menu entry "nzblnk-turbo
 update" (or `nzblnk-turbo --update`): it asks GitHub for the newest release, downloads the
 archive for your system, checks it against `SHA256SUMS` and replaces the program where it
-is. A running index keeps the old version until it is started again. On a Mac it only
-opens the release page. Or by hand: install it the same way as the first one. Configuration,
+is. A running index keeps the old version until it is started again. On a Mac (from 1.14.0
+on): double-click the app, "Check for updates"; it downloads the new app, checks it
+against `SHA256SUMS` and its signature and puts it in place in Applications. If the folder
+may not be written (no admin), the release page opens. Earlier versions only open the
+release page on a Mac. Or by hand: install it the same way as the first one. Configuration,
 caches and logs stay. On Windows, put the new `nzblnk-turbo.exe` into your folder in
 place of the old one and double-click it; unzipped elsewhere, it takes over the
 configuration, but starts with empty caches.
