@@ -702,6 +702,10 @@ und eine Pixelzeile pro Datumspunkt alle 3 Stunden. Was gerade gelesen oder dati
 leuchtet auf. **▶ now** in der Pipeline startet einen wartenden Job sofort (der laufende
 pausiert).
 
+**Was gelesen wird:** nur der Betreff jedes Artikels (etwa ein Viertel der Bytes der
+ganzen Übersichtszeile, 2–3-mal so schnell); für jeden behaltenen Namen holt der Index
+danach das Datum seines ersten Artikels an diesem Tag, also minutengenau wie zuvor.
+
 **Prüfen:** **🔎 check** (für einen Tag, einen Monat, ein Jahr oder die ganze Gruppe) liest
 drei Stichproben von je 3.000 Zeilen pro gelesenem Tag (etwa 0,6 MB) und vergleicht ihre
 Namen mit dem Index. Fehlen bei einem Tag mehr als 1 % (mindestens 3), wird er neu gelesen
@@ -719,6 +723,9 @@ nächste Job auf dem anderen), so viel schneller, wie der Anbieter Verbindungen 
 `index_budget_mb = 2000` hört nach so vielen MB pro Lauf des Index auf (für einen Tarif
 mit Volumen; der Job geht auf dem ersten Server weiter). Datumspunkte gehören zu den
 Artikeln eines Servers: „📅 dates on“ oben wählt, auf welchem Server ein Datums-Job läuft.
+`index_from = 2023-09` gibt diesem Server die Monate ab September 2023 (und keine
+früheren): für einen Anbieter, dessen Gruppenübersicht nur so weit zurückreicht, der sie
+aber schneller liefert. Ist sein Budget aufgebraucht, liest der erste Server sie.
 
 ```ini
 [directsearch.zweiter]
@@ -728,6 +735,7 @@ password = "…"
 connections = 40
 index = true
 index_budget_mb = 2000
+index_from = 2023-09
 ```
 
 ### Fenster länger offen, immer ein Debug-Log
@@ -838,6 +846,7 @@ Standardwert. Texte in Anführungszeichen, Zahlen und `true`/`false` ohne.
 | `header_index` | `true` | nimmt die Postnamen, die eine Suche liest, in den lokalen Index auf |
 | `index` | `false` | nur `[directsearch.<name>]`: dieser Server liest auch für den lokalen Index (der erste Server immer) |
 | `index_budget_mb` | `0` | höchstens so viele MB liest dieser Server pro Lauf des Index (`0` = ohne Grenze) |
+| `index_from` | – | Monat `JJJJ-MM`: der Index liest die Monate ab diesem auf diesem Server, frühere nie |
 
 Ein weiterer Server übernimmt alles außer `host`, `username` und `password` aus
 `[directsearch]`, siehe [Mehrere Server](#mehrere-server).

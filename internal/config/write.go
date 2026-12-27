@@ -179,6 +179,9 @@ func (c Config) moreServersText() string {
 			d.Hours, d.ForwardHours, d.DateCache, d.HeaderIndex)
 		if d.Index {
 			fmt.Fprintf(&b, "index = true\nindex_budget_mb = %d\n", d.IndexBudgetMB)
+			if d.IndexFrom != "" {
+				fmt.Fprintf(&b, "index_from = %s\n", d.IndexFrom)
+			}
 		}
 	}
 	return b.String()

@@ -145,6 +145,9 @@ type DirectSearch struct {
 	// IndexBudgetMB: the most it reads in one run of the index (0 = no limit)
 	Index         bool
 	IndexBudgetMB int
+	// IndexFrom (YYYY-MM, "" = none): the index reads the months from this one on only on
+	// this server, the earlier ones never (its overview reaches back only so far)
+	IndexFrom string
 }
 
 // Sources known to this version; further servers are directsearch.<name>.
@@ -282,7 +285,7 @@ func Load(path string) (Config, error) {
 		}
 		s := c.DirectSearch
 		s.Source, s.Host, s.Username, s.Password = sec, "", "", ""
-		s.Index, s.IndexBudgetMB = false, 0 // reading for the index is the server's own choice
+		s.Index, s.IndexBudgetMB, s.IndexFrom = false, 0, "" // reading for the index is the server's own choice
 		r.server(sec, &s)
 		c.MoreServers = append(c.MoreServers, s)
 	}

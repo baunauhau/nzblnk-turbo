@@ -688,6 +688,10 @@ green where the names were read, hatched where some come from your searches, and
 row per 3-hour date point. What was just read or dated lights up. **▶ now** in the
 pipeline runs a waiting job at once (the running one is paused).
 
+**What is read:** only each article's subject (about a quarter of the bytes of the whole
+overview line, 2–3 times as fast); for every name it keeps, the index then fetches the
+date of its first article that day, so it is exact to the minute as before.
+
 **Checking:** **🔎 check** (for a day, a month, a year or the whole group) reads three
 samples of 3,000 lines of every day read (about 0.6 MB) and compares their names with the
 index. A day missing more than 1 % of them (at least 3) is read again and replaced. This
@@ -704,6 +708,9 @@ once (a month on one server, the next job on the other), as much faster as the p
 connections allow. `index_budget_mb = 2000` stops it after that many MB in one run of the
 index (for a plan with a quota; the job goes on on the first server). Date points belong
 to a server's articles: "📅 dates on" at the top picks the server a date job runs on.
+`index_from = 2023-09` gives this server the months from September 2023 on (and no earlier
+ones): for a provider whose group overview reaches back only so far but comes faster. Once
+its budget is used up, the first server reads them.
 
 ```ini
 [directsearch.second]
@@ -713,6 +720,7 @@ password = "…"
 connections = 40
 index = true
 index_budget_mb = 2000
+index_from = 2023-09
 ```
 
 ### Window open longer, always a debug log
@@ -823,6 +831,7 @@ numbers and `true`/`false` without.
 | `header_index` | `true` | adds the post names a search reads to the local index |
 | `index` | `false` | only `[directsearch.<name>]`: this server reads for the local index too (the first server always does) |
 | `index_budget_mb` | `0` | the most MB this server reads for the index in one run of it (`0` = no limit) |
+| `index_from` | – | month `YYYY-MM`: the index reads the months from this one on on this server, earlier ones never |
 
 A further server takes everything but `host`, `username` and `password` from
 `[directsearch]`, see [Several servers](#several-servers).

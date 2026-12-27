@@ -1086,10 +1086,13 @@ func (env Env) indexView(ctx context.Context, cfgPath string, port int) int {
 			if s.Index && s.Host != "" {
 				cr.More = append(cr.More, &tiles.Backend{NNTP: nntp.Config{Addr: net.JoinHostPort(s.Host, strconv.Itoa(s.Port)), TLS: s.SSL,
 					User: s.Username, Pass: s.Password, Compress: true, DialTimeout: 20 * time.Second}, Host: s.Host,
-					MaxConns: s.Connections, Budget: int64(s.IndexBudgetMB) << 20})
+					MaxConns: s.Connections, Budget: int64(s.IndexBudgetMB) << 20, From: s.IndexFrom})
 				budget := "no limit"
 				if s.IndexBudgetMB > 0 {
 					budget = fmt.Sprintf("at most %d MB", s.IndexBudgetMB)
+				}
+				if s.IndexFrom != "" {
+					budget += ", the months from " + s.IndexFrom + " on"
 				}
 				u.Info("The index reads from %s too (%d connections, %s)", s.Source, s.Connections, budget)
 			}
