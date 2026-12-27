@@ -702,6 +702,18 @@ und eine Pixelzeile pro Datumspunkt alle 3 Stunden. Was gerade gelesen oder dati
 leuchtet auf. **▶ now** in der Pipeline startet einen wartenden Job sofort (der laufende
 pausiert).
 
+**Welche Namen behalten werden:** Ein Betreff ergibt bis zu zwei Namen, den Dateinamen
+ohne Endung und den Titel davor (ohne Zähler wie `[01/14]`); jeder Name steht pro Tag
+einmal im Index, mit der Minute seines ersten Artikels. Behalten wird ein Name, der
+mindestens zweimal vorkommt oder im ersten Teil einer Datei steht (`yEnc (1/68)`, auch
+`(1/1)`: E-Books und andere kleine Dateien, Dateien, deren übrige Teile in anderen Gruppen
+liegen). Verworfen werden Betreffs ohne Zähler, die nur einmal vorkommen, und die übrigen
+Teile von Posts, die jedem Artikel einen neuen Zufallsnamen geben. Abgeschnitten werden
+bekannte Endungen (`.part01.rar`, `.vol01+02.par2`, `.vol01-03.par2`, `.7z.001`, `.mkv`, …)
+und, wenn keine davon da ist, eine letzte Endung aus 1 bis 8 Buchstaben oder Ziffern
+(`.lfNljNLV`, `.720p`): So teilen die Dateien eines Posts weniger Namen. Die Suche schneidet
+den Link-Header genauso und findet auch Namen, die ältere Versionen gespeichert haben.
+
 **Prüfen:** **🔎 check** (für einen Tag, einen Monat, ein Jahr oder die ganze Gruppe) liest
 drei Stichproben von je 3.000 Zeilen pro gelesenem Tag (etwa 0,6 MB) und vergleicht ihre
 Namen mit dem Index. Fehlen bei einem Tag mehr als 1 % (mindestens 3), wird er neu gelesen

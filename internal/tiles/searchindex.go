@@ -77,15 +77,15 @@ func minTime(a, b time.Time) time.Time {
 	return b
 }
 
-// Collect records the names of a scan (those seen at least twice, or of a file of a single
-// article; by their first article) and writes them when the scan is over.
+// Collect records the names of a scan (those seen at least twice, or seen in the first
+// part of a file, index.FirstSegment; by their first article) and writes them when the scan is over.
 func (x *SearchIndex) Collect(group string) (add func(num int, subject []byte), flush func() error) {
 	var mu sync.Mutex
 	once := map[uint64]int{} // names seen once so far: their article
 	kept := map[uint64]int{} // names seen twice: their first article
 	add = func(num int, subject []byte) {
 		hs := subjectHashes(string(subject))
-		single := index.OneSegment(string(subject))
+		single := index.FirstSegment(string(subject))
 		mu.Lock()
 		defer mu.Unlock()
 		for _, h := range hs {

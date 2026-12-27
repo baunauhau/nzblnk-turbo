@@ -20,6 +20,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -72,13 +73,14 @@ func headerKeys(header string) []string {
 	if len(ks) == 0 {
 		return nil
 	}
-	k := normName(stripSuffixes(header))
-	for _, x := range ks {
-		if x == k {
-			return ks
+	// the header cut as a file name, and cut only of the known suffixes (as names were
+	// stored before endings were cut)
+	for _, k := range []string{normName(stripSuffixes(header)), normName(stripKnown(header))} {
+		if len(k) >= 4 && !slices.Contains(ks, k) {
+			ks = append(ks, k)
 		}
 	}
-	return append(ks, k)
+	return ks
 }
 
 func keyHash(k string) uint64 {

@@ -3,6 +3,7 @@ package index
 import (
 	"math/rand"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -11,20 +12,29 @@ import (
 // stored index depends on the names staying exactly the same.
 var (
 	refQuoted      = regexp.MustCompile(`"([^"]+)"`)
-	refNameSuffix  = regexp.MustCompile(`(?i)(\.vol\d+\+\d+\.par2|\.part\d+\.rar|\.(7z|zip|rar)\.\d+|\.r\d{2,3}|\.\d{3}|\.par2|\.rar|\.7z|\.zip|\.nfo|\.sfv|\.srr|\.nzb|\.mkv|\.mp4|\.avi|\.iso|\.bin|\.exe|\.jpg|\.png|\.txt)$`)
+	refNameSuffix  = regexp.MustCompile(`(?i)(\.vol\d+[+-]\d+\.par2|\.part\d+\.rar|\.(7z|zip|rar)\.\d+|\.r\d{2,3}|\.\d{3}|\.par2|\.rar|\.7z|\.zip|\.nfo|\.sfv|\.srr|\.nzb|\.mkv|\.mp4|\.avi|\.iso|\.bin|\.exe|\.jpg|\.png|\.txt)$`)
 	refSegCounter  = regexp.MustCompile(`\s*\(\d+/\d+\)`)
 	refFileCounter = regexp.MustCompile(`[\[(]\s*\d+\s*(/|of)\s*\d+\s*[\])]`)
 	refYenc        = regexp.MustCompile(`(?i)\byenc\b`)
+	refEnding      = regexp.MustCompile(`\.[A-Za-z0-9]{1,8}$`) // once, when no suffix was cut
 )
 
 func refStrip(name string) string {
+	orig := name
 	for {
 		n := refNameSuffix.ReplaceAllString(name, "")
 		if n == name {
-			return n
+			break
 		}
 		name = n
 	}
+	if name != orig {
+		return name
+	}
+	if loc := refEnding.FindStringIndex(name); loc != nil && loc[0] > 0 {
+		return name[:loc[0]]
+	}
+	return name
 }
 
 func refKeys(subject string) []string {
@@ -113,5 +123,41 @@ func TestOneSegment(t *testing.T) {
 		if got := OneSegment(s); got != want {
 			t.Errorf("%q: %v", s, got)
 		}
+	}
+}
+
+// TestNameRules2026: the rules of 27.12.2026 on the cases they were decided on.
+func TestNameRules2026(t *testing.T) {
+	for s, want := range map[string]string{
+		"kE6uBCRDLsbq3BcnNCH1rnbS1h90sSM0.hbRejNER":        "kE6uBCRDLsbq3BcnNCH1rnbS1h90sSM0", // random ending (6)
+		"39536b3216fdaeeb975729fae923d5a4.vol01-03.par2":   "39536b3216fdaeeb975729fae923d5a4", // vol with minus (7)
+		"pNbvcyrS5kWlTPsZocCIpwvCBX4uS7J6.vol056+053.par2": "pNbvcyrS5kWlTPsZocCIpwvCBX4uS7J6",
+		"VL0olfTDPbGy4E3M6p.r0kTzQa":                       "VL0olfTDPbGy4E3M6p", // looks like .r00 (8)
+		"Some.Movie.2020.7z.097":                           "Some.Movie.2020",    // a known suffix: no more cut
+		"Name.720p":                                        "Name",
+		"Some.Movie.2016.1080p.BluRay.x264-GRP":            "Some.Movie.2016.1080p.BluRay.x264-GRP", // "-" in it
+		"ending.toolongforit":                              "ending.toolongforit",
+		".hidden":                                          ".hidden",
+	} {
+		if got := stripSuffixes(s); got != want {
+			t.Errorf("%q: %q, want %q", s, got, want)
+		}
+	}
+	for s, want := range map[string]bool{
+		`"25ec84d8dbc74254770f58904dba41ec" yEnc (1/68)`:                       true,
+		`"25ec84d8dbc74254770f58904dba41ec" yEnc (30/68)`:                      false,
+		`[48/62] "6MmdpuM0GCGOfDKtBd0S2rdlTAc3TMEu" yEnc (0001/1329)`:          true,
+		`[48/62] "6MmdpuM0GCGOfDKtBd0S2rdlTAc3TMEu" yEnc (0402/1329)`:          false,
+		`[276/299] - "iLTLPdDpOppjCE1xkxip2qag8leWRayq.par2" yEnc (1/1) 22056`: true,
+		`928b5b7a767c76fb`: false,
+	} {
+		if got := FirstSegment(s); got != want {
+			t.Errorf("FirstSegment %q: %v", s, got)
+		}
+	}
+	// a header finds names stored before endings were cut, and after
+	ks := headerKeys("kE6uBCRDLsbq3BcnNCH1rnbS1h90sSM0.hbRejNER")
+	if !slices.Contains(ks, "ke6ubcrdlsbq3bcnnch1rnbs1h90ssm0") || !slices.Contains(ks, "ke6ubcrdlsbq3bcnnch1rnbs1h90ssm0.hbrejner") {
+		t.Errorf("headerKeys: %q", ks)
 	}
 }

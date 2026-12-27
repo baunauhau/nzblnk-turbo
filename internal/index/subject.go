@@ -69,8 +69,8 @@ func suffixStart(s string) int {
 	}
 	n := len(s)
 	d := digitsBefore(s, n)                     // trailing digits s[d:n]
-	if p := hasSuffixFold(s, ".par2"); p >= 0 { // .vol<d>+<d>.par2
-		if a := digitsBefore(s, p); a < p && a > 0 && s[a-1] == '+' {
+	if p := hasSuffixFold(s, ".par2"); p >= 0 { // .vol<d>+<d>.par2, .vol<d>-<d>.par2
+		if a := digitsBefore(s, p); a < p && a > 0 && (s[a-1] == '+' || s[a-1] == '-') {
 			if b := digitsBefore(s, a-1); b < a-1 {
 				take(hasSuffixFold(s[:b], ".vol"))
 			}
@@ -98,10 +98,36 @@ func suffixStart(s string) int {
 // nameSuffix is still used for names with the Kelvin sign or the long s, which the
 // expression's case folding treats as k and s (rare; this keeps the names exactly as before).
 var nameSuffix = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`(?i)(\.vol\d+\+\d+\.par2|\.part\d+\.rar|\.(7z|zip|rar)\.\d+|\.r\d{2,3}|\.\d{3}|\.par2|\.rar|\.7z|\.zip|\.nfo|\.sfv|\.srr|\.nzb|\.mkv|\.mp4|\.avi|\.iso|\.bin|\.exe|\.jpg|\.png|\.txt)$`)
+	return regexp.MustCompile(`(?i)(\.vol\d+[+-]\d+\.par2|\.part\d+\.rar|\.(7z|zip|rar)\.\d+|\.r\d{2,3}|\.\d{3}|\.par2|\.rar|\.7z|\.zip|\.nfo|\.sfv|\.srr|\.nzb|\.mkv|\.mp4|\.avi|\.iso|\.bin|\.exe|\.jpg|\.png|\.txt)$`)
 })
 
+// stripSuffixes cuts the archive and file suffixes off a file name (stripKnown); a name
+// without any of them loses its last ending of 1 to 8 letters or digits instead
+// (cutEnding): random endings of obfuscated posts (".lfNljNLV") and the like.
 func stripSuffixes(name string) string {
+	if n := stripKnown(name); n != name {
+		return n
+	}
+	return cutEnding(name)
+}
+
+// cutEnding cuts a last ".xxx" of 1 to 8 ASCII letters or digits (once).
+func cutEnding(name string) string {
+	i := strings.LastIndexByte(name, '.')
+	if i <= 0 || len(name)-i-1 > 8 || len(name)-i-1 < 1 {
+		return name
+	}
+	for j := i + 1; j < len(name); j++ {
+		if c := name[j] | 0x20; !(c >= 'a' && c <= 'z' || name[j] >= '0' && name[j] <= '9') {
+			return name
+		}
+	}
+	return name[:i]
+}
+
+// stripKnown cuts the known archive and file suffixes (.part01.rar, .vol01+02.par2, .7z.001,
+// .mkv, ...), again and again.
+func stripKnown(name string) string {
 	if strings.Contains(name, "\u212A") || strings.Contains(name, "\u017F") {
 		for {
 			n := nameSuffix().ReplaceAllString(name, "")
@@ -241,6 +267,22 @@ func removeYenc(s string) string {
 	}
 	b.WriteString(s[last:])
 	return b.String()
+}
+
+// FirstSegment: the subject's last segment counter is the first part of its file ("(1/N)",
+// "(01/N)"): its name is kept even when seen only once in a group (the other parts may be in
+// other groups); a file is kept once, and posts with a new random name in every article
+// add only their first parts.
+func FirstSegment(subject string) bool {
+	i := strings.LastIndex(subject, "(")
+	for i >= 0 {
+		if e := segCounterAt(subject, i); e > 0 {
+			a, _, _ := strings.Cut(subject[i+1:e-1], "/")
+			return strings.TrimLeft(a, "0") == "1"
+		}
+		i = strings.LastIndex(subject[:i], "(")
+	}
+	return false
 }
 
 // OneSegment: the subject's last segment counter is "(1/1)": the file is a single article

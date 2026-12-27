@@ -101,7 +101,7 @@ func TestCrawl(t *testing.T) {
 		t.Fatalf("days %b", d)
 	}
 	// the test articles are files of one article "(1/1)": each name is kept
-	if n := len(jobsNames(st)); n < 90_000 || !strings.Contains(jobs[1].Note, " of single-article files)") {
+	if n := len(jobsNames(st)); n < 90_000 || !strings.Contains(jobs[1].Note, " seen once, in the first part of a file)") {
 		t.Fatalf("%d names kept, note %q", n, jobs[1].Note)
 	}
 	cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016-08"})

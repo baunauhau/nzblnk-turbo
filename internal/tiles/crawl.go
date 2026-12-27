@@ -1081,7 +1081,7 @@ func (c *Crawler) crawl(ctx context.Context, pl *pool.Pool, dc search.DateCache,
 	if putErr != nil {
 		return "", putErr
 	}
-	return fmt.Sprintf("%s: %d names (%d of single-article files) from %s articles", dayList(done|empty), kept, ones, short(int(p.read.Load()))), nil
+	return fmt.Sprintf("%s: %d names (%d seen once, in the first part of a file) from %s articles", dayList(done|empty), kept, ones, short(int(p.read.Load()))), nil
 }
 
 // slotPoints: a date point for each slot of the date cache (index.SlotHours) the lines
@@ -1113,15 +1113,16 @@ func slotPoints(lines []seenLine) []search.DatePoint {
 	return out
 }
 
-// names collects the names of a read: names seen at least twice are kept, and the names of
-// files of a single article "(1/1)" (e-books, small files); random subjects of obfuscated
-// posts (one article, no counter) would otherwise fill the tile.
+// names collects the names of a read: names seen at least twice are kept, and names seen
+// in the first part of a file ("(1/N)": e-books and other small files, files whose other
+// parts are in other groups); random subjects of obfuscated posts (no counter, or a new
+// name in every article) would otherwise fill the tile.
 type names struct {
 	mu     sync.Mutex
 	p      *progress
 	seen   map[uint64]nameSeen // this window
 	kept   map[uint64]time.Time
-	one    map[uint64]bool // kept only as the name of a single-article file
+	one    map[uint64]bool // kept only for the first part of a file (seen once)
 	ones   int64           // of the records given out, those
 	window int
 }

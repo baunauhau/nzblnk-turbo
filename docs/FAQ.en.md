@@ -688,6 +688,17 @@ green where the names were read, hatched where some come from your searches, and
 row per 3-hour date point. What was just read or dated lights up. **▶ now** in the
 pipeline runs a waiting job at once (the running one is paused).
 
+**Which names are kept:** a subject gives up to two names, the file name without its
+ending and the title before it (without counters like `[01/14]`); each name is in the
+index once a day, with the minute of its first article. A name is kept if it is seen at
+least twice or in the first part of a file (`yEnc (1/68)`, `(1/1)` too: e-books and other
+small files, files whose other parts are in other groups). Left out are subjects without a
+counter seen only once, and the other parts of posts that give every article a new random
+name. Known endings are cut (`.part01.rar`, `.vol01+02.par2`, `.vol01-03.par2`, `.7z.001`,
+`.mkv`, …), and without one of them a last ending of 1 to 8 letters or digits
+(`.lfNljNLV`, `.720p`), so that the files of a post share fewer names. A search cuts the
+link's header the same way, and finds names older versions stored as well.
+
 **Checking:** **🔎 check** (for a day, a month, a year or the whole group) reads three
 samples of 3,000 lines of every day read (about 0.6 MB) and compares their names with the
 index. A day missing more than 1 % of them (at least 3) is read again and replaced. This

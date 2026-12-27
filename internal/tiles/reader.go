@@ -180,7 +180,7 @@ func readChunks(ctx context.Context, pl *pool.Pool, group string, ranges []nntp.
 			err = conn.OverviewPipelined(cctx, []nntp.Range{pt.r}, func(_, _ int, line []byte) error {
 				last.Store(time.Now().UnixNano())
 				if o, err := nzb.ParseOverview(string(line)); err == nil {
-					lines = append(lines, seenLine{subjectHashes(o.Subject), index.OneSegment(o.Subject), o.Date, o.Number})
+					lines = append(lines, seenLine{subjectHashes(o.Subject), index.FirstSegment(o.Subject), o.Date, o.Number})
 				}
 				n++
 				for d := pt.done.Load(); n > d; d = pt.done.Load() {
