@@ -38,9 +38,9 @@ type ViewGroup struct {
 	// Slots: per month, hex of a byte per day (bit s = a date point in slot s of the day,
 	// UTC, index.SlotHours each); "" = none in the month
 	Slots    []string `json:"slots"`
-	Imported  []bool    `json:"imported"`   // names from the local header index (extent unknown)
-	Records   []int     `json:"records"`
-	Bytes     []int64   `json:"bytes"`
+	Imported []bool   `json:"imported"` // names from the local header index (extent unknown)
+	Records  []int    `json:"records"`
+	Bytes    []int64  `json:"bytes"`
 	// Need: estimated bytes of all its tiles when complete; NamesPerArticle the rate used
 	Need            int64   `json:"need"`
 	NamesPerArticle float64 `json:"names_per_article"`
@@ -303,16 +303,19 @@ func Handler(st *Store, cacheDir string, cr *Crawler, quit func()) http.Handler 
 		cr.Cancel(id)
 		writeJSON(w, cr.Jobs())
 	})
-	for _, act := range []string{"pause", "resume"} {
+	for _, act := range []string{"pause", "resume", "force"} {
 		mux.HandleFunc("POST /api/jobs/{id}/"+act, func(w http.ResponseWriter, r *http.Request) {
 			id, err := strconv.Atoi(r.PathValue("id"))
 			if err != nil || cr == nil {
 				http.Error(w, "no such job", http.StatusNotFound)
 				return
 			}
-			if act == "pause" {
+			switch act {
+			case "pause":
 				cr.Pause(id)
-			} else {
+			case "force":
+				cr.Force(id)
+			default:
 				cr.Resume(id)
 			}
 			writeJSON(w, cr.Jobs())

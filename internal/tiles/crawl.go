@@ -68,6 +68,7 @@ type Job struct {
 	Started  time.Time `json:"started,omitzero"`
 	Ended    time.Time `json:"ended,omitzero"`
 	pausing  bool
+	forced   bool // Force: the next to run
 }
 
 // Crawler runs jobs one after another against one news server.
@@ -280,6 +281,33 @@ func (c *Crawler) Resume(id int) {
 	}
 }
 
+// Force runs a queued or paused job at once: a running job is paused (the days it has read
+// are kept; resume it to go on) and this one runs next.
+func (c *Crawler) Force(id int) {
+	c.mu.Lock()
+	found := false
+	for _, j := range c.jobs {
+		if j.ID == id && (j.State == StateQueued || j.State == StatePaused) {
+			j.State, j.Note, j.forced, found = StateQueued, "", true, true
+		}
+	}
+	if found {
+		for _, j := range c.jobs {
+			if j.State == StateRunning && j.ID != id {
+				j.pausing = true
+				if c.cancel != nil {
+					c.cancel()
+				}
+			}
+		}
+	}
+	c.mu.Unlock()
+	select {
+	case c.wake <- struct{}{}:
+	default:
+	}
+}
+
 // Cancel stops a running job or drops a queued one; id 0 cancels all.
 func (c *Crawler) Cancel(id int) {
 	c.mu.Lock()
@@ -349,10 +377,12 @@ func (c *Crawler) Run(ctx context.Context) {
 func (c *Crawler) next() *Job {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for _, j := range c.jobs {
-		if j.State == StateQueued {
-			j.State, j.Started = StateRunning, c.now()
-			return j
+	for _, forced := range []bool{true, false} {
+		for _, j := range c.jobs {
+			if j.State == StateQueued && (j.forced || !forced) {
+				j.State, j.Started, j.forced = StateRunning, c.now(), false
+				return j
+			}
 		}
 	}
 	return nil

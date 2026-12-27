@@ -467,3 +467,55 @@ func TestSlotPoints(t *testing.T) {
 		t.Fatalf("%v", pts)
 	}
 }
+
+// Force runs a queued job at once: the running one is paused with its days done kept, the
+// forced one finishes, then the queue goes on without the paused one.
+func TestCrawlForce(t *testing.T) {
+	cr, st := crawlServer(t, testkit.Faults{DelayFor: func(group, cmd string, first, last int) time.Duration {
+		if cmd == "XOVER" && last-first > 1_000 {
+			return 150 * time.Millisecond
+		}
+		return 0
+	}})
+	cr.SetConnections(1)
+	cr.Hedge = Hedge{After: time.Minute}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go cr.Run(ctx)
+	add := func(span string) int {
+		jobs, err := cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: span})
+		if err != nil || len(jobs) != 1 {
+			t.Fatal(jobs, err)
+		}
+		return jobs[0].ID
+	}
+	first, mid, last := add("2016-08"), add("2016-08-30"), add("2016-08-31")
+	deadline := time.Now().Add(20 * time.Second)
+	for DayCount(DaysRead(st, "alt.binaries.test", "2016-08")) < 2 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	cr.Force(last)
+	state := func(id int) Job {
+		for _, j := range cr.Jobs() {
+			if j.ID == id {
+				return j
+			}
+		}
+		return Job{}
+	}
+	for state(last).State != StateDone && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if j := state(first); j.State != StatePaused {
+		t.Fatalf("the month: %+v", j)
+	}
+	if j := state(last); j.State != StateDone || DaysRead(st, "alt.binaries.test", "2016-08")&(1<<30) == 0 {
+		t.Fatalf("the forced day: %+v", j)
+	}
+	for state(mid).State != StateDone && time.Now().Before(deadline) { // the queue goes on
+		time.Sleep(10 * time.Millisecond)
+	}
+	if j := state(first); j.State != StatePaused {
+		t.Fatalf("the month after the queue: %+v", j)
+	}
+}

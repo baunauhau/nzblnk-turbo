@@ -247,6 +247,8 @@ function renderJobs() {
   if (!J.length) { el.innerHTML = '<span class="dim">Pipeline: nothing queued. Jobs run one after another; closing the index window ends them (days done are kept).</span>'; return; }
   const active = J.filter(j => j.state === 'queued' || j.state === 'running').length, paused = J.filter(j => j.state === 'paused').length;
   let s = `<b>Pipeline</b>  ${active} waiting or running${paused ? `, ${paused} paused` : ''}  ${active + paused ? '<button data-cancel="0">cancel all</button>' : ''}  <span class="dim">each day is written to the index when it is done: a pause or cancel keeps the days done</span>\n`;
+  const running = J.some(j => j.state === 'running');
+  const force = j => `<button data-act="force" data-id="${j.id}" title="${running ? 'pause the running job (resume it later; its days done are kept) and ' : ''}run this one now">▶ now</button> `;
   // all jobs still to do (running first, then in queue order), then the last ones done
   const live = j => ['running', 'queued', 'paused'].includes(j.state);
   const todo = [...J.filter(j => j.state === 'running'), ...J.filter(j => j.state !== 'running' && live(j))];
@@ -262,9 +264,9 @@ function renderJobs() {
       else line += j.total ? `${bar(j.read / j.total)} ${(100 * j.read / j.total).toFixed(0).padStart(3)} %  ${num(j.read)}/${num(j.total)}  ${num(rate)}/s  ${j.names} names  ~${dur((j.total - j.read) / Math.max(1, rate))} left` : 'looking up where the month starts …';
       line += `  <button data-act="pause" data-id="${j.id}">pause</button> <button data-cancel="${j.id}">cancel</button>`;
     } else if (j.state === 'queued') {
-      line += `<span class="dim">queued</span>  <button data-act="pause" data-id="${j.id}">pause</button> <button data-cancel="${j.id}">cancel</button>`;
+      line += `<span class="dim">queued</span>  ${force(j)}<button data-act="pause" data-id="${j.id}">pause</button> <button data-cancel="${j.id}">cancel</button>`;
     } else if (j.state === 'paused') {
-      line += `<span class="part">paused</span>  <button data-act="resume" data-id="${j.id}">resume</button> <button data-cancel="${j.id}">cancel</button>  <span class="dim">${esc(j.note || '')}</span>`;
+      line += `<span class="part">paused</span>  ${force(j)}<button data-act="resume" data-id="${j.id}">resume</button> <button data-cancel="${j.id}">cancel</button>  <span class="dim">${esc(j.note || '')}</span>`;
     } else {
       const c = j.state === 'done' ? 'full' : j.state === 'failed' ? 'bad' : 'dim';
       line += `<span class="${c}">${j.state}</span>  ${esc(j.note || j.error || '')}`;
