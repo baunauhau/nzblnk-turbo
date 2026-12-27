@@ -44,6 +44,14 @@ type HeaderIndex interface {
 	Collect(group string) (add func(num int, subject []byte), flush func() error)
 }
 
+// CoverIndex is a HeaderIndex that knows the times it has read whole: there it would know
+// the header.
+type CoverIndex interface {
+	// Covered: the spans of from..to read whole in the group, nil if the index knows the
+	// header in the group at all.
+	Covered(group, header string, from, to time.Time) [][2]time.Time
+}
+
 // FindRequest is a search for a header in the groups of a link.
 type FindRequest struct {
 	Header string
@@ -275,6 +283,13 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 			logf("%s: %s articles were read before: only the rest", plan.Group, count(d.Last-d.First+1))
 			detail("%s: articles %d to %d were read before", plan.Group, d.First, d.Last)
 		}
+		if !plan.FromIndex {
+			sreq.SkipAlso = coveredArticles(req, plan)
+			if n := spanArticles(sreq.SkipAlso); n > 0 {
+				logf("%s: the local index read %s of the articles without the post: those last", plan.Group, count(n))
+				detail("%s: known without the post: %v", plan.Group, sreq.SkipAlso)
+			}
+		}
 		if req.Probing && req.Workers >= 8 && plan.Size() >= probeMinRange && plan.Rate > 0 {
 			sreq.ProbeSpacing = max(int(plan.Rate*probeSecondsOfPost), probeMinSpacing)
 		}
@@ -284,6 +299,15 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 		}
 		t0 := time.Now()
 		gr.Result, gr.Err = Search(ctx, p, sreq)
+		if len(sreq.SkipAlso) > 0 && gr.Err == nil && ctx.Err() == nil && !anyComplete(gr.Result.NZBs) {
+			// not (whole) in the rest: the index may miss it (a name it does not keep, a
+			// post across midnight): read the parts it knew as well
+			logf("%s: not in the rest: reading the %s articles the local index knew", plan.Group, count(spanArticles(sreq.SkipAlso)))
+			again := sreq
+			again.SkipAlso = unskipped(plan.First, plan.Last, append([][2]int{sreq.Skip}, sreq.SkipAlso...))
+			again.Known = gr.Result.Matched
+			gr.Result, gr.Err = Search(ctx, p, again)
+		}
 		if req.Detail != nil {
 			r, s := gr.Result, gr.Result.Subjects
 			req.Detail(fmt.Sprintf("%s: %s, err %v; subjects %d in %s (chunks %d, done %d, failed %d, split %d, "+
@@ -647,6 +671,65 @@ func risingDates(pts []DatePoint) []DatePoint {
 		out = append(out, p)
 	}
 	return out
+}
+
+// coverMargin: kept away from the edges of the spans the local index read whole (a day's
+// first articles are dated by the server's points, which may be off by some minutes)
+const (
+	coverMargin   = 30 * time.Minute
+	coverPointGap = 4 * time.Hour // the points around an edge at most this far apart
+	coverMinSpan  = 20_000
+)
+
+// coveredArticles: the articles of the plan in spans the local index has read whole without
+// the header (empty if it cannot place them closely).
+func coveredArticles(req FindRequest, plan Plan) (out [][2]int) {
+	ci, ok := req.Index.(CoverIndex)
+	if !ok || req.Dates == nil {
+		return nil
+	}
+	spans := ci.Covered(plan.Group, req.Header, req.From, req.To)
+	if len(spans) == 0 {
+		return nil
+	}
+	pts := risingDates(append(slices.Clone(req.Dates.Points(plan.Group)), plan.times...))
+	for _, s := range spans {
+		t0, t1 := s[0].Add(coverMargin), s[1].Add(-coverMargin)
+		if !t1.After(t0) || pointGap(pts, t0) > coverPointGap || pointGap(pts, t1) > coverPointGap {
+			continue
+		}
+		a, b := max(articleAtTime(pts, t0), plan.First), min(articleAtTime(pts, t1), plan.Last)
+		if a > 0 && b-a >= coverMinSpan {
+			out = append(out, [2]int{a, b})
+		}
+	}
+	return out
+}
+
+// pointGap: how far apart the points around t are (a day if t is outside them).
+func pointGap(pts []DatePoint, t time.Time) time.Duration {
+	i := sort.Search(len(pts), func(i int) bool { return !pts[i].Date.Before(t) })
+	if i == 0 || i == len(pts) {
+		return 24 * time.Hour
+	}
+	return pts[i].Date.Sub(pts[i-1].Date)
+}
+
+func spanArticles(rs [][2]int) int {
+	n := 0
+	for _, r := range rs {
+		n += r[1] - r[0] + 1
+	}
+	return n
+}
+
+func anyComplete(nzs []*nzbparser.Nzb) bool {
+	for _, nz := range nzs {
+		if nzb.Complete(nz) {
+			return true
+		}
+	}
+	return false
 }
 
 // articleAtTime: the article at time t between the points (rising, by article), interpolated;

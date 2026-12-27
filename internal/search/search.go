@@ -42,6 +42,9 @@ type Request struct {
 	// the new part of the range and still build the whole post.
 	Skip  [2]int
 	Known map[int]string
+	// SkipAlso: articles not to read either (the parts of the window the local index has
+	// read whole without the post)
+	SkipAlso [][2]int
 	// Watch, if set, sees the scan (for a live display)
 	Watch Watcher
 	// tuning for tests
@@ -94,7 +97,7 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (res Result, err err
 		seen.Add(subj)
 	}
 	o := req.scan
-	o.First, o.Last, o.Center, o.Workers, o.Skip = req.First, req.Last, req.Center, req.Workers, req.Skip
+	o.First, o.Last, o.Center, o.Workers, o.Skip, o.SkipAlso = req.First, req.Last, req.Center, req.Workers, req.Skip, req.SkipAlso
 	if a, c := req.Also, req.Center; a > 0 && c > 0 && a != c {
 		pos := func(n int) float64 { return float64(n) }
 		if len(req.Times) >= 2 {

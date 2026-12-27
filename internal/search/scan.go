@@ -17,6 +17,28 @@ import (
 // is cancelled.
 type FetchFunc func(ctx context.Context, first, last int, line func(num int, value []byte)) error
 
+// unskipped: the parts of a..b outside the skipped ranges, ascending.
+func unskipped(a, b int, skips [][2]int) [][2]int {
+	out := [][2]int{{a, b}}
+	for _, s := range skips {
+		var next [][2]int
+		for _, r := range out {
+			if s[1] < r[0] || s[0] > r[1] {
+				next = append(next, r)
+				continue
+			}
+			if s[0] > r[0] {
+				next = append(next, [2]int{r[0], s[0] - 1})
+			}
+			if s[1] < r[1] {
+				next = append(next, [2]int{s[1] + 1, r[1]})
+			}
+		}
+		out = next
+	}
+	return out
+}
+
 // ScanOptions control Scan. Zero values take the defaults.
 type ScanOptions struct {
 	First, Last int
@@ -27,6 +49,9 @@ type ScanOptions struct {
 	// chunks inside it are not read, chunks reaching into it are cut back, and no probe
 	// goes there.
 	Skip [2]int
+	// SkipAlso: more articles not to read, like Skip (the parts of the window the local
+	// index has read whole without the post)
+	SkipAlso [][2]int
 	// Center: chunks are read in order of their distance to it (the article at the date of
 	// the post). 0 = newest first.
 	Center int
@@ -297,30 +322,32 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 		}
 	}
 	var byPos []*chunk // chunk mode: index (n-First)/Chunk, skipped chunks included
-	skipped := func(n int) bool { return opts.Skip[1] > 0 && n >= opts.Skip[0] && n <= opts.Skip[1] }
+	skips := opts.SkipAlso
+	if opts.Skip[1] > 0 {
+		skips = append([][2]int{opts.Skip}, skips...)
+	}
+	skipped := func(n int) bool {
+		for _, r := range skips {
+			if n >= r[0] && n <= r[1] {
+				return true
+			}
+		}
+		return false
+	}
 	if opts.Ranges == nil {
 		for a := opts.First; a <= opts.Last; a += opts.Chunk {
 			b := min(a+opts.Chunk-1, opts.Last)
-			switch {
-			case skipped(a) && skipped(b):
+			parts := unskipped(a, b, skips)
+			if len(parts) == 0 {
 				byPos = append(byPos, &chunk{first: a, last: b, done: true})
 				continue
-			case skipped(a):
-				a2 := opts.Skip[1] + 1
-				c := &chunk{first: a2, last: b, seen: make([]uint64, (b-a2+64)/64)}
-				byPos, chunks = append(byPos, c), append(chunks, c)
-			case skipped(b):
-				b2 := opts.Skip[0] - 1
-				c := &chunk{first: a, last: b2, seen: make([]uint64, (b2-a+64)/64)}
-				byPos, chunks = append(byPos, c), append(chunks, c)
-			case opts.Skip[1] > 0 && a < opts.Skip[0] && opts.Skip[1] < b: // the skipped part lies inside
-				l, r := opts.Skip[0]-1, opts.Skip[1]+1
-				c := &chunk{first: a, last: l, seen: make([]uint64, (l-a+64)/64)}
-				c2 := &chunk{first: r, last: b, seen: make([]uint64, (b-r+64)/64)}
-				byPos, chunks = append(byPos, c), append(chunks, c, c2) // byPos only steers probes
-			default:
-				c := &chunk{first: a, last: b, seen: make([]uint64, (b-a+64)/64)}
-				byPos, chunks = append(byPos, c), append(chunks, c)
+			}
+			for i, r := range parts {
+				c := &chunk{first: r[0], last: r[1], seen: make([]uint64, (r[1]-r[0]+64)/64)}
+				if i == 0 {
+					byPos = append(byPos, c) // byPos only steers probes
+				}
+				chunks = append(chunks, c)
 			}
 		}
 	}

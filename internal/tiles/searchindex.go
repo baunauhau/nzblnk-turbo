@@ -34,14 +34,58 @@ type SearchIndex struct {
 // them up by time before it starts (Store.Seen).
 func (x *SearchIndex) Lookup(group, header string) []int { return nil }
 
-// Collect records the names of a scan (those seen at least twice, by their first article)
-// and writes them when the scan is over.
+// Covered returns the spans of from..to on days the index has read whole in the group,
+// merged (UTC), or nil if the index knows the header in the group at all: a search need
+// not read those spans first.
+func (x *SearchIndex) Covered(group, header string, from, to time.Time) [][2]time.Time {
+	if hits, err := x.Store.Lookup(header, group); err != nil || len(hits) > 0 {
+		return nil
+	}
+	var out [][2]time.Time
+	var masks = map[string]uint64{}
+	for d := from.UTC().Truncate(24 * time.Hour); d.Before(to); d = d.AddDate(0, 0, 1) {
+		m := d.Format("2006-01")
+		mask, ok := masks[m]
+		if !ok {
+			mask = DaysRead(x.Store, group, m)
+			masks[m] = mask
+		}
+		if mask&(1<<(d.Day()-1)) == 0 {
+			continue
+		}
+		a, b := maxTime(d, from), minTime(d.AddDate(0, 0, 1), to)
+		if n := len(out); n > 0 && out[n-1][1].Equal(a) {
+			out[n-1][1] = b
+			continue
+		}
+		out = append(out, [2]time.Time{a, b})
+	}
+	return out
+}
+
+func maxTime(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
+}
+
+func minTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
+}
+
+// Collect records the names of a scan (those seen at least twice, or of a file of a single
+// article; by their first article) and writes them when the scan is over.
 func (x *SearchIndex) Collect(group string) (add func(num int, subject []byte), flush func() error) {
 	var mu sync.Mutex
 	once := map[uint64]int{} // names seen once so far: their article
 	kept := map[uint64]int{} // names seen twice: their first article
 	add = func(num int, subject []byte) {
 		hs := subjectHashes(string(subject))
+		single := index.OneSegment(string(subject))
 		mu.Lock()
 		defer mu.Unlock()
 		for _, h := range hs {
@@ -52,6 +96,10 @@ func (x *SearchIndex) Collect(group string) (add func(num int, subject []byte), 
 			if a, ok := once[h]; ok {
 				kept[h] = min(a, num)
 				delete(once, h)
+				continue
+			}
+			if single {
+				kept[h] = num
 				continue
 			}
 			once[h] = num

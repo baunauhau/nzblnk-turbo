@@ -1,6 +1,7 @@
 package tiles
 
 import (
+	"fmt"
 	"github.com/Tensai75/nzbparser"
 
 	"encoding/json"
@@ -230,5 +231,25 @@ func TestStoreFound(t *testing.T) {
 	st.Found("Spread", n)
 	if c := st.Seen("Spread", nil); len(c) != 0 {
 		t.Fatalf("%+v", c)
+	}
+}
+
+// TestCovered: the days read whole, as spans clipped to the window; none if the header is
+// known in the group.
+func TestCovered(t *testing.T) {
+	st := NewStore(t.TempDir())
+	x := &SearchIndex{Store: st}
+	g := "alt.binaries.test"
+	// days 2, 3 and 5 of August 2016 read; a name on day 3
+	h := index.NameHashes("Known.Name.2016")[0]
+	st.Put(Shard{Header: Header{Group: g, Month: "2016-08", HashBits: 64, Days: 1<<1 | 1<<2 | 1<<4, Source: CrawlSource},
+		Records: []Record{{Hash: h, Minute: 2*24*60 + 60}}})
+	d := func(day, hour int) time.Time { return time.Date(2016, 8, day, hour, 0, 0, 0, time.UTC) }
+	got := x.Covered(g, "Other.Name", d(2, 12), d(6, 0))
+	if fmt.Sprint(got) != fmt.Sprint([][2]time.Time{{d(2, 12), d(4, 0)}, {d(5, 0), d(6, 0)}}) {
+		t.Fatal(got)
+	}
+	if got := x.Covered(g, "Known.Name.2016", d(1, 0), d(6, 0)); got != nil {
+		t.Fatal(got)
 	}
 }

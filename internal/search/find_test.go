@@ -545,3 +545,60 @@ func TestFindAlso(t *testing.T) {
 		t.Fatalf("read to the first hit: one start %d, two %d", one, two)
 	}
 }
+
+// coverIdx: a local index that has read the spans whole and knows no header there.
+type coverIdx struct{ spans [][2]time.Time }
+
+func (c *coverIdx) Lookup(group, header string) []int { return nil }
+func (c *coverIdx) Collect(group string) (func(int, []byte), func() error) {
+	return func(int, []byte) {}, func() error { return nil }
+}
+func (c *coverIdx) Covered(group, header string, from, to time.Time) [][2]time.Time { return c.spans }
+
+func TestUnskipped(t *testing.T) {
+	got := unskipped(1, 100, [][2]int{{0, 0}, {50, 60}, {10, 20}, {95, 200}})
+	if fmt.Sprint(got) != "[[1 9] [21 49] [61 94]]" {
+		t.Fatal(got)
+	}
+	if got := unskipped(10, 20, [][2]int{{1, 30}}); len(got) != 0 {
+		t.Fatal(got)
+	}
+}
+
+// TestFindCovered: the hours the local index read whole (without the post) are read last;
+// if the index was wrong and the post is there, the second pass still finds it.
+func TestFindCovered(t *testing.T) {
+	g := crossGroup("alt.binaries.day", 1_000_000, time.Second, 1, nil)
+	p, _ := findSetup(t, g)
+	post := dateBase.Add(postAt)
+	run := func(spans [][2]time.Time) (FindResult, string) {
+		req, log := findReq(g.Name)
+		req.From, req.To, req.Center = post.Add(-4*time.Hour), post.Add(14*time.Hour), post.Add(10*time.Hour)
+		req.Workers = 4
+		var pts []DatePoint // as the index's reads leave them: points every few hours
+		for n := 1; n <= 1_000_000; n += 3 * 3600 {
+			pts = append(pts, DatePoint{Article: n, Date: dateBase.Add(time.Duration(n) * time.Second)})
+		}
+		req.Dates = &memCache{pts: map[string][]DatePoint{g.Name: pts}}
+		req.Index = &coverIdx{spans}
+		res, err := Find(context.Background(), p, req)
+		if err != nil || !res.Complete {
+			t.Fatalf("%v %v\n%s", err, res.Complete, strings.Join(*log, "\n"))
+		}
+		return res, strings.Join(*log, "\n")
+	}
+	plain, _ := run(nil)
+	// the 9 hours between the start and the post are known: read last
+	skip, log := run([][2]time.Time{{post.Add(time.Hour), post.Add(10 * time.Hour)}})
+	if !strings.Contains(log, "the local index read") || strings.Contains(log, "not in the rest") {
+		t.Fatal(log)
+	}
+	if a, b := plain.Groups[0].Result.ReadToFirst, skip.Groups[0].Result.ReadToFirst; b*3 > a*2 {
+		t.Fatalf("read to the first hit: plain %d, skipping %d", a, b)
+	}
+	// the index is wrong: the post lies in the span it knows
+	_, log = run([][2]time.Time{{post.Add(-4 * time.Hour), post.Add(4 * time.Hour)}})
+	if !strings.Contains(log, "not in the rest") {
+		t.Fatal(log)
+	}
+}
