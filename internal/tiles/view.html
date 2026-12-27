@@ -86,7 +86,7 @@ ${V.groups.length} groups · ~${num(all)} articles · ${size(bytes)} / ~${size(n
     }
     s += a + '\n' + rule;
   });
-  s += `<span class="full">█ complete</span> <span class="part">▒ partly (some days, or names from your searches)</span> <span class="dot">·</span> <span class="dim">nothing yet</span> <span class="rough">·</span> <span class="dim">articles guessed (map the months)   blank: no articles known
+  s += `<span class="full">█ names of all days read</span> <span class="part">▒ names of some days, or only from your searches</span> <span class="dot">·</span> <span class="dim">articles counted, no names read yet</span> <span class="rough">·</span> <span class="dim">articles only estimated (map the months to count them)   blank: no articles known
 space: what the index takes now / about what it would take with every day read</span>`;
   const map = $('map');
   map.innerHTML = s;
@@ -161,7 +161,7 @@ Click a month for month and year actions.`;
       strip += `<span class="cell ${r ? 'full' : q ? 'part' : 'dot'}${on}" data-day="${d}" title="${mo}-${String(d).padStart(2, '0')}${q ? ' (in the queue)' : ''}">${r ? '█' : q ? '▒' : '·'}</span>`;
       if (d % 7 === 0) strip += ' ';
     }
-    const state = bits(read) === dn ? 'complete' : bits(read) > 0 ? `${bits(read)} of ${dn} days read` + (g.imported[m] ? ', and names from your searches' : '') : g.imported[m] ? 'names from your searches only' : 'nothing yet';
+    const state = bits(read) === dn ? 'names of all days read' : bits(read) > 0 ? `${bits(read)} of ${dn} days read` + (g.imported[m] ? ', and names from your searches' : '') : g.imported[m] ? 'names from your searches only' : 'no names read yet';
     const dayStr = selDay ? `${mo}-${String(selDay).padStart(2, '0')}` : '';
     // days neither read nor waiting in the queue (a whole month in the queue covers all)
     const busy = J.filter(j => j.kind === 'crawl' && j.group === g.name && j.month === mo && ['queued', 'running', 'paused'].includes(j.state));
