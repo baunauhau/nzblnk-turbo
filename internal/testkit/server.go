@@ -206,6 +206,7 @@ func (s *Server) accept() {
 
 type session struct {
 	s          *Server
+	n          int // compressed answers sent (RepeatSum)
 	c          net.Conn
 	r          *bufio.Reader
 	w          *bufio.Writer
@@ -456,10 +457,14 @@ func (x *session) ranged(cmd string, args []string) bool {
 		x.w.Write(Compress(body.Bytes(), true, x.s.opts.Faults.Compress4K))
 	case x.compress:
 		out := Compress(body.Bytes(), x.terminator, x.s.opts.Faults.Compress4K)
-		if x.terminator && x.s.opts.Faults.RepeatSum && len(out) >= 4 {
-			out = append(out, out[len(out)-4:]...)
-		}
 		x.w.Write(out)
+		if x.terminator && x.s.opts.Faults.RepeatSum && len(out) >= 4 {
+			if x.n++; x.n%2 == 0 { // every other time in a packet of its own, a little later
+				x.w.Flush()
+				time.Sleep(2 * time.Millisecond)
+			}
+			x.w.Write(out[len(out)-4:])
+		}
 	default:
 		x.w.Write(body.Bytes())
 		x.w.WriteString(".\r\n")

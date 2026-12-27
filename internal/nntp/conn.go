@@ -68,6 +68,8 @@ type Conn struct {
 	r          *bufio.Reader
 	w          *bufio.Writer
 	terminator bool // compression with TERMINATOR is active
+	// lastSum: the checksum of the last compressed answer (a server may send it twice)
+	lastSum []byte
 	// xzhdr, xzver: the server refused XFEATURE COMPRESS but offers these compressed
 	// variants of XHDR and XOVER (see xz.go); they are used instead
 	xzhdr, xzver bool
@@ -242,6 +244,13 @@ func (c *Conn) status() (int, string, error) {
 		return 0, "", c.fail(err)
 	}
 	line = strings.TrimRight(line, "\r\n")
+	// a second copy of the checksum of the compressed answer before, arriving late
+	if sum := c.lastSum; sum != nil {
+		c.lastSum = nil
+		if rest, ok := strings.CutPrefix(line, string(sum)); ok && len(rest) >= 3 {
+			line = rest
+		}
+	}
 	if len(line) < 3 {
 		return 0, line, c.fail(fmt.Errorf("short status %q", line))
 	}

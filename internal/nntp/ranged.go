@@ -298,7 +298,8 @@ func (c *Conn) readCompressed(fn func([]byte) error) error {
 		return c.fail(err)
 	}
 	zr.Close()
-	c.dropRepeatedSum(sum.Sum(nil))
+	c.lastSum = sum.Sum(nil)
+	c.dropRepeatedSum(c.lastSum)
 	return cbErr
 }
 
@@ -315,6 +316,7 @@ func (c *Conn) dropRepeatedSum(sum []byte) {
 	}
 	if p, err := c.r.Peek(len(sum)); err == nil && bytes.Equal(p, sum) {
 		c.r.Discard(len(sum))
+		c.lastSum = nil
 	}
 }
 
