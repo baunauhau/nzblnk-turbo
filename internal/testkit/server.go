@@ -78,6 +78,9 @@ type Faults struct {
 	// 4,096 bytes is never finished; the last block is lost and the server goes on with
 	// the next command.
 	Compress4K bool
+	// RepeatSum: a TERMINATOR stream ends with its Adler-32 checksum twice (one provider's
+	// way)
+	RepeatSum bool
 	// Stall, if set, may stop an answer after `after` lines and then send nothing more
 	// on that connection (the server's backend hangs; seen compressed and uncompressed).
 	Stall func(cmd string, first, last int) (after int, stall bool)
@@ -447,7 +450,11 @@ func (x *session) ranged(cmd string, args []string) bool {
 	case xz:
 		x.w.Write(Compress(body.Bytes(), true, x.s.opts.Faults.Compress4K))
 	case x.compress:
-		x.w.Write(Compress(body.Bytes(), x.terminator, x.s.opts.Faults.Compress4K))
+		out := Compress(body.Bytes(), x.terminator, x.s.opts.Faults.Compress4K)
+		if x.terminator && x.s.opts.Faults.RepeatSum && len(out) >= 4 {
+			out = append(out, out[len(out)-4:]...)
+		}
+		x.w.Write(out)
 	default:
 		x.w.Write(body.Bytes())
 		x.w.WriteString(".\r\n")

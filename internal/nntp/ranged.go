@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/adler32"
 	"io"
 	"strconv"
 	"strings"
@@ -267,7 +268,8 @@ func (c *Conn) readCompressed(fn func([]byte) error) error {
 		}
 		return c.fail(err)
 	}
-	br := bufio.NewReaderSize(zr, 64*1024)
+	sum := adler32.New() // of the data, to know a second copy of the checksum
+	br := bufio.NewReaderSize(io.TeeReader(zr, sum), 64*1024)
 	var cbErr error
 	var long []byte
 	for {
@@ -296,7 +298,24 @@ func (c *Conn) readCompressed(fn func([]byte) error) error {
 		return c.fail(err)
 	}
 	zr.Close()
+	c.dropRepeatedSum(sum.Sum(nil))
 	return cbErr
+}
+
+// dropRepeatedSum: some servers send the stream's Adler-32 checksum twice (seen 2026-12);
+// a copy right after the stream, already arriving, is dropped before the next answer.
+func (c *Conn) dropRepeatedSum(sum []byte) {
+	n := c.r.Buffered()
+	if n == 0 {
+		return
+	}
+	p, _ := c.r.Peek(min(n, len(sum)))
+	if !bytes.HasPrefix(sum, p) {
+		return
+	}
+	if p, err := c.r.Peek(len(sum)); err == nil && bytes.Equal(p, sum) {
+		c.r.Discard(len(sum))
+	}
 }
 
 // guard hands the compressed bytes to the decompressor one at a time (flate reads no

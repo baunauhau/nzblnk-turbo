@@ -295,3 +295,25 @@ func TestCommandTimeoutNotForData(t *testing.T) {
 		t.Fatalf("data answer after a delay longer than the command timeout: %d lines, err %v", n, err)
 	}
 }
+
+// TestRepeatedSum: a server that sends the checksum of a compressed answer twice; reads,
+// pipelined reads and the commands after them go on.
+func TestRepeatedSum(t *testing.T) {
+	s := start(t, testkit.Faults{RepeatSum: true})
+	c := dial(t, s, true)
+	for i := 0; i < 3; i++ {
+		collect(t, c, false, 1000+i*100, 1099+i*100)
+		collect(t, c, true, 5000+i*100, 5099+i*100)
+	}
+	n := 0
+	err := c.HeadersPipelined(context.Background(), []Range{{2000, 2099}, {3000, 3099}, {4000, 4099}}, func(i, num int, _ []byte) error {
+		n++
+		return nil
+	})
+	if err != nil || n != 300 || !c.Usable() {
+		t.Fatalf("pipelined: %v, %d lines", err, n)
+	}
+	if _, err := c.Group(group); err != nil {
+		t.Fatal(err)
+	}
+}
