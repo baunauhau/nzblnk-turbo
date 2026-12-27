@@ -5,7 +5,7 @@
 :root{--bg:#111;--fg:#ccc;--dim:#666;--full:#6c6;--part:#db4;--sel:#fff;--net:#8ab;--rule:#2a2a2a;--bad:#e66;--dot:#aaa;--netdot:#3c3c3c}
 body{background:var(--bg);color:var(--fg);font:11px/1.35 ui-monospace,Menlo,Consolas,monospace;margin:16px}
 pre{margin:0;font:inherit}
-.dim{color:var(--dim)} .dot{color:var(--dot)} .rough{color:#5a5a5a} .netdot{color:var(--netdot)} .full{color:var(--full)} .part{color:var(--part)} .net{color:var(--net)} .bad{color:var(--bad)}
+.dim{color:var(--dim)} .dot{color:var(--dot)} .rough{color:#5a5a5a} .netdot{color:var(--netdot)} .full{color:var(--full)} .half{color:var(--full)} .part{color:var(--part)} .net{color:var(--net)} .bad{color:var(--bad)}
 .cell{cursor:pointer} .cell:hover{background:#333} .on{background:#555;color:var(--sel)}
 .g{cursor:pointer} .g:hover{color:var(--sel)} .yr{cursor:pointer;color:var(--dim)} .yr:hover{color:var(--sel)}
 .rule{color:var(--rule)}
@@ -19,7 +19,8 @@ button:disabled{color:#666;border-color:#333;cursor:default}
 Start it again from the menu (nzblnk-turbo index) or with: nzblnk-turbo --index</pre>
 <pre id="top">loading …</pre>
 <pre class="box">find a header: <input id="q" size="60" placeholder="header from an nzblnk link"> <button id="go">look up</button>    add a group: <input id="ng" size="28" placeholder="alt.binaries.…"> <button id="add">📅 map its months</button>
-<span id="hits" class="dim">Looks only in the tiles on this machine; nothing leaves it.</span></pre>
+<span id="hits" class="dim">Looks only in the tiles on this machine; nothing leaves it.</span>
+<button id="mapall" disabled>📅 map the months of all groups</button> <span class="dim">article counts per month for every group (a few minutes each; searches then find their window faster)</span></pre>
 <pre id="map"></pre>
 <pre id="detail" class="box">Click a month, a group name or a year (group and year combine).</pre>
 <pre id="jobs" class="box"></pre>
@@ -44,6 +45,18 @@ const bits = x => { let n = 0; for (let d = 0; d < 31; d++) if (x & (1 << d)) n+
 const share = (g, m) => bits(g.days[m]) / daysIn(m); // part of the month read
 let selDay = 0;
 function cost(g, months) { let n = 0; for (const i of months) n += g.articles[i] * (1 - share(g, i)); return n; }
+// needsMap: a group whose month counts are guessed somewhere (or not known at all), without
+// a month map waiting or running
+function needsMap(g) {
+  if (J.some(j => j.kind === 'map' && j.group === g.name && !j.month && ['queued', 'running', 'paused'].includes(j.state))) return false;
+  return g.rough.some(Boolean) || !g.articles.some(a => a > 0);
+}
+function mapAllBtn() {
+  if (!V) return;
+  const nm = V.groups.filter(needsMap).length;
+  $('mapall').disabled = !V.crawl || nm === 0;
+  $('mapall').textContent = nm ? `📅 map the months of all groups (${nm} to do)` : '📅 months of all groups mapped or queued';
+}
 function render() {
   const label = g => `${abbrev(g.name)} (${num(sum(g.articles)).replace(' ', '')})`;
   const SW = 22; // the space column
@@ -61,6 +74,7 @@ ${V.groups.length} groups · ~${num(all)} articles · ${size(bytes)} / ~${size(n
     stopped();
   };
   if (V.crawl) $('conns').onchange = async e => { const n = await post('api/connections', {N: +e.target.value}); if (n) { V.connections = n; e.target.value = n; detail(); } };
+  mapAllBtn();
   const yrs = Math.ceil(V.months / 12);
   let s = `<span class="dim">${HEAD.padEnd(W)} ${'space (now / all days)'.padStart(SW)}  `;
   s += '</span>';
@@ -80,13 +94,13 @@ ${V.groups.length} groups · ~${num(all)} articles · ${size(bytes)} / ~${size(n
       const on = sel && (sel.g === gi || sel.g === null) && sel.months.includes(m) ? ' on' : '';
       const has = g.articles[m] > 0, f = share(g, m);
       let ch = has ? '·' : ' ', c = g.rough[m] ? 'rough' : 'dot';
-      if (f === 1) { ch = '█'; c = 'full'; } else if (f > 0 || g.imported[m]) { ch = '▒'; c = 'part'; }
+      if (f === 1) { ch = '█'; c = 'full'; } else if (f > 0 || g.imported[m]) { ch = '▒'; c = 'half'; }
       a += `<span class="cell ${c}${on}" data-g="${gi}" data-m="${m}">${ch}</span>`;
       if (m % 12 === 11) a += ' ';
     }
     s += a + '\n' + rule;
   });
-  s += `<span class="full">█ names of all days read</span> <span class="part">▒ names of some days, or only from your searches</span> <span class="dot">·</span> <span class="dim">bright: no names read yet, article count known</span> <span class="rough">·</span> <span class="dim">dark: no names read yet, article count only guessed (map the months)   blank: no articles known
+  s += `<span class="full">█ names of all days read</span> <span class="half">▒ names of some days, or only from your searches</span> <span class="dot">·</span> <span class="dim">bright: no names read yet, article count known</span> <span class="rough">·</span> <span class="dim">dark: no names read yet, article count only guessed (map the months)   blank: no articles known
 space: what the index takes now / about what it would take with every day read</span>`;
   const map = $('map');
   map.innerHTML = s;
@@ -218,6 +232,7 @@ ${TOOLS}`;
 }
 function bar(f, w = 24) { const n = Math.round(Math.max(0, Math.min(1, f)) * w); return '▕' + '█'.repeat(n) + '░'.repeat(w - n) + '▏'; }
 function renderJobs() {
+  mapAllBtn();
   const el = $('jobs');
   if (!J.length) { el.innerHTML = '<span class="dim">Pipeline: nothing queued. Jobs run one after another; closing the index window ends them (days done are kept).</span>'; return; }
   const active = J.filter(j => j.state === 'queued' || j.state === 'running').length, paused = J.filter(j => j.state === 'paused').length;
@@ -276,6 +291,13 @@ $('go').onclick = async () => {
   out.querySelectorAll('button[data-copy]').forEach(b => b.onclick = () => navigator.clipboard.writeText(b.dataset.copy));
 };
 $('q').onkeydown = e => { if (e.key === 'Enter') $('go').click(); };
+// a month map for every group whose article counts are still guessed somewhere
+$('mapall').onclick = async () => {
+  const todo = V.groups.filter(needsMap);
+  $('mapall').disabled = true;
+  for (const g of todo) if (!await post('api/jobs', {kind: 'map', group: g.name})) break;
+  pollJobs();
+};
 $('add').onclick = async () => { const g = $('ng').value.trim(); if (g && await post('api/jobs', {kind: 'map', group: g})) { $('ng').value = ''; pollJobs(); } };
 function stopped() {
   $('gone').style.display = '';
