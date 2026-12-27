@@ -277,6 +277,27 @@ func readChunks(ctx context.Context, pl *pool.Pool, group string, ranges []nntp.
 	return failed
 }
 
+// dateSamples: the most dates fetched for a day's names; with more names, the others get
+// theirs between the nearest (a date every ~17 s of a day: still the right minute). Each
+// date is a request (~50 ms; 5,000 on 50 connections take ~5 s).
+const dateSamples = 5000
+
+// spread: at most n of the articles, evenly over them (the first and the last included).
+func spread(arts []int, n int) []int {
+	if len(arts) <= n {
+		return arts
+	}
+	slices.Sort(arts)
+	out := make([]int, 0, n)
+	for i := range n {
+		out = append(out, arts[i*(len(arts)-1)/(n-1)])
+	}
+	return out
+}
+
+// dateBatchTimeout: the most a batch of date lookups may take on one connection.
+var dateBatchTimeout = 15 * time.Second
+
 // articleDates reads the Date header of the articles with up to workers connections.
 // Articles close together are asked for in one range (a few lines more cost less than a
 // request); every date read is returned, not only those asked for.
@@ -287,7 +308,7 @@ func articleDates(ctx context.Context, pl *pool.Pool, group string, arts []int, 
 	}
 	slices.Sort(arts)
 	arts = slices.Compact(arts)
-	const gap, span, batch = 64, 5000, 200
+	const gap, span, batch = 4, 64, 50
 	var ranges []nntp.Range
 	for _, a := range arts {
 		if n := len(ranges); n > 0 && a-ranges[n-1].Last <= gap && a-ranges[n-1].First < span {
@@ -316,20 +337,28 @@ func articleDates(ctx context.Context, pl *pool.Pool, group string, arts []int, 
 			defer wg.Done()
 			for rs := range work {
 				var err error
-				for try := 0; try < 3; try++ {
+				for try := 0; try < 4; try++ {
 					var conn *nntp.Conn
 					if conn, err = pl.Get(ctx, group); err != nil {
 						break
 					}
 					got := map[int]time.Time{}
-					err = conn.HeaderPipelined(ctx, "Date", rs, func(_, num int, v []byte) error {
+					// a connection that stops answering is given up: a batch takes ~1 s
+					bctx, cancel := context.WithTimeout(ctx, dateBatchTimeout)
+					stop := context.AfterFunc(bctx, conn.Abort)
+					err = conn.HeaderPipelined(bctx, "Date", rs, func(_, num int, v []byte) error {
 						if t, err := nzb.ParseDate(string(v)); err == nil {
 							got[num] = t
 						}
 						return nil
 					})
+					stop()
+					cancel()
 					if err != nil {
 						pl.Discard(conn)
+						if ctx.Err() != nil {
+							break
+						}
 						continue
 					}
 					pl.Put(conn)

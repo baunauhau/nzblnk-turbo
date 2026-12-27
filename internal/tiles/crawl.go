@@ -1092,7 +1092,7 @@ func (c *Crawler) crawl(ctx context.Context, pl *pool.Pool, dc search.DateCache,
 		dating.Add(1)
 		go func() {
 			defer dating.Done()
-			dates, err := articleDates(ctx, pl, j.Group, x.undated(), min(conns, 8))
+			dates, err := articleDates(ctx, pl, j.Group, spread(x.undated(), dateSamples), conns)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {

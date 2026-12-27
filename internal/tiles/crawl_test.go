@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"slices"
 	"testing"
 	"time"
 
@@ -771,5 +772,16 @@ func TestCrawlPreferred(t *testing.T) {
 	late.read.Store(2)
 	if !c.preferred(recent, first) {
 		t.Fatal("budget used up: the first server should read")
+	}
+}
+
+func TestSpread(t *testing.T) {
+	arts := make([]int, 100)
+	for i := range arts {
+		arts[i] = 1000 - i*10
+	}
+	s := spread(arts, 5)
+	if !slices.Equal(s, []int{10, 250, 500, 750, 1000}) || len(spread(arts[:3], 5)) != 3 {
+		t.Fatal(s)
 	}
 }
