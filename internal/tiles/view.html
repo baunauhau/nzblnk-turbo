@@ -18,10 +18,10 @@ button:disabled{color:#666;border-color:#333;cursor:default}
 <pre id="gone" class="box bad" style="display:none">The index has stopped (its window was closed, or stop was pressed): this page does nothing any more.
 Start it again from the menu (nzblnk-turbo index) or with: nzblnk-turbo --index</pre>
 <pre id="top">loading …</pre>
-<pre class="box">find a header: <input id="q" size="60" placeholder="header from an nzblnk link"> <button id="go">look up</button>    add a group: <input id="ng" size="28" placeholder="alt.binaries.…"> <button id="add">map its months</button>
+<pre class="box">find a header: <input id="q" size="60" placeholder="header from an nzblnk link"> <button id="go">look up</button>    add a group: <input id="ng" size="28" placeholder="alt.binaries.…"> <button id="add">📅 map its months</button>
 <span id="hits" class="dim">Looks only in the tiles on this machine; nothing leaves it.</span></pre>
 <pre id="map"></pre>
-<pre id="detail" class="box">Click a month or a group name.</pre>
+<pre id="detail" class="box">Click a month, a group name or a year (group and year combine).</pre>
 <pre id="jobs" class="box"></pre>
 <script>
 let V = null, sel = null, J = [], lastDone = 0;
@@ -67,14 +67,14 @@ ${V.groups.length} groups · ~${num(all)} articles · ${size(bytes)} / ~${size(n
   for (let y = 0; y < yrs; y++) {
     const yr = String(+V.first.slice(0, 4) + y), on = sel && sel.year === yr ? ' on' : '';
     // the whole column (12 months and the gap) is the year's button
-    s += `<span class="yr${on}" data-y="${yr}" title="select ${yr}">${yr.padEnd(13)}</span>`;
+    s += `<span class="yr${on}" data-y="${yr}" title="select ${yr} (click again to drop the year)">${yr.padEnd(13)}</span>`;
   }
   s += '\n';
   const rule = `<span class="rule">${'─'.repeat(W + SW + 3 + yrs * 13)}</span>\n`;
   s += rule;
   V.groups.forEach((g, gi) => {
     // the whole box (name, articles, space) opens the group's actions
-    let a = `<span class="g${sel && sel.g === gi && sel.month === null && !sel.year ? ' on' : ''}" data-g="${gi}" title="${esc(g.name)}: group actions">${esc(label(g).slice(0, W).padEnd(W))} ` +
+    let a = `<span class="g${sel && sel.g === gi && sel.month === null ? ' on' : ''}" data-g="${gi}" title="${esc(g.name)}: group actions (click again to drop the group)">${esc(label(g).slice(0, W).padEnd(W))} ` +
       `<span class="dim">${(size(sum(g.bytes)) + ' / ~' + size(g.need)).padStart(SW)}</span></span>  `;
     for (let m = 0; m < V.months; m++) {
       const on = sel && (sel.g === gi || sel.g === null) && sel.months.includes(m) ? ' on' : '';
@@ -90,20 +90,26 @@ ${V.groups.length} groups · ~${num(all)} articles · ${size(bytes)} / ~${size(n
 space: what the index takes now / about what it would take with every day read</span>`;
   const map = $('map');
   map.innerHTML = s;
+  // group and year are two filters that combine: a click on a group name or a year sets
+  // that filter (keeping the other) or, clicked again, drops it; a month cell selects just
+  // that month of that group
   map.onclick = e => {
-    const yr = e.target.closest('[data-y]');
-    if (yr) { // a year: in the group selected, else in all groups
-      selDay = 0;
-      const g = sel ? sel.g : null, months = [...Array(V.months).keys()].filter(i => ym(i).startsWith(yr.dataset.y));
-      sel = {g, months, month: null, year: yr.dataset.y};
+    const yr = e.target.closest('[data-y]'), t = e.target.closest('[data-g]');
+    if (!yr && !t) return;
+    selDay = 0;
+    let g = sel ? sel.g : null, year = sel && sel.month === null ? sel.year || null : null;
+    if (yr) {
+      year = year === yr.dataset.y ? null : yr.dataset.y;
+    } else if (t.dataset.m !== undefined) {
+      sel = {g: +t.dataset.g, months: [+t.dataset.m], month: +t.dataset.m};
       render();
       return;
+    } else {
+      const gi = +t.dataset.g;
+      g = g === gi && sel.month === null ? null : gi;
     }
-    const t = e.target.closest('[data-g]');
-    if (!t) return;
-    const gi = +t.dataset.g;
-    selDay = 0;
-    sel = t.dataset.m !== undefined ? {g: gi, months: [+t.dataset.m], month: +t.dataset.m} : {g: gi, months: [...Array(V.months).keys()], month: null};
+    if (g === null && !year) { unselect(); return; }
+    sel = {g, year, month: null, months: [...Array(V.months).keys()].filter(i => !year || ym(i).startsWith(year))};
     render();
   };
   detail();
@@ -116,8 +122,13 @@ function loadAll(g) {
 function act(label, spec, articles) {
   const est = articles > 0 ? ` ~${dur(articles / (V.connections * V.rate))}, ${size(articles * BYTES_PER_LINE)}` : ' complete';
   const dis = !V.crawl || articles <= 0 ? ' disabled' : '';
-  return `<button data-job='${esc(JSON.stringify(spec))}'${dis}>${esc(label + est)}</button>`;
+  return `<button data-job='${esc(JSON.stringify(spec))}'${dis}>📥 ${esc(label + est)}</button>`;
 }
+// dateAct: a button for a date job (where months or days start: faster searches, counts)
+function dateAct(label, spec, note) {
+  return `<button data-job='${esc(JSON.stringify(spec))}'${V.crawl ? '' : ' disabled'} title="date points: where the months or days start on your server (faster direct searches, real article counts)">📅 ${esc(label)}${note ? ` <span class="dim">${esc(note)}</span>` : ''}</button>`;
+}
+const TOOLS = '<span class="dim">📅 dates: where months or days start (faster searches, article counts)   📥 names: read the post names</span>';
 function detail() {
   if (!sel || !V) return;
   const d = $('detail');
@@ -131,8 +142,13 @@ function detail() {
     // every group with something left to read in the year, for one button
     const todo = V.groups.filter(g => cost(g, ms) > 0), total = todo.reduce((n, g) => n + cost(g, ms), 0);
     const allBtn = `<button id="allyear"${V.crawl && todo.length ? '' : ' disabled'}>${esc(`queue ${y} in all groups (${todo.length})`)}${total > 0 ? ` ~${dur(total / (V.connections * V.rate))}, ${size(total * BYTES_PER_LINE)}` : ' complete'}</button>`;
-    d.innerHTML = sel.g !== null ? `<b>${y}</b>   ${row(V.groups[sel.g])}\n\nClick a month for its days, or a year above for another year.`
-      : `<b>${y}</b> in all groups (select a group first to see only its year)   ${allBtn}\n\n` + V.groups.map(row).join('\n');
+    const gy = V.groups[sel.g];
+    d.innerHTML = sel.g !== null ? `<b>${y}</b>   ${row(gy)}
+                                                ${dateAct(`map months of ${y}`, {kind: 'map', group: gy.name, span: y})}  ${dateAct(`map days of ${y}`, {kind: 'days', group: gy.name, span: y})}
+${TOOLS}
+
+Click a month for its days, another year to switch, the year or the group name again to drop it.`
+      : `<b>${y}</b> in all groups (click a group name to see only its year; the year again to drop it)   ${allBtn}\n\n` + V.groups.map(row).join('\n');
     const ab = d.querySelector('#allyear');
     if (ab) ab.onclick = async () => {
       ab.disabled = true;
@@ -146,16 +162,20 @@ function detail() {
   if (sel.month === null) {
     d.innerHTML = `<b>${esc(g.name)}</b>   ~${num(sum(g.articles))} articles · ${sum(g.records)} names · ${size(sum(g.bytes))} / ~${size(g.need)} (${(g.names_per_article * 1000).toFixed(1)} names per 1,000 articles, ${g.names_per_article === 0.003 ? 'assumed' : 'measured'})
 
-from your news server:  <button data-job='${esc(JSON.stringify({kind: 'map', group: g.name}))}'${V.crawl ? '' : ' disabled'}>map its months (article counts per month, a few minutes)</button>  ${loadAll(g)}
+from your news server:  ${dateAct('map its months', {kind: 'map', group: g.name}, 'article counts per month, a few minutes')}  ${loadAll(g)}
+${TOOLS}
 
-Click a month for month and year actions.`;
+Click a month for month and year actions, a year to see only that year, the group name again to drop it.`;
   } else {
     const m = sel.month, mo = ym(m), y = mo.slice(0, 4);
     const yearMonths = [...Array(V.months).keys()].filter(i => ym(i).startsWith(y));
     const dn = daysIn(m), read = g.days[m], today = new Date().toISOString().slice(0, 10);
     if (selDay > dn) selDay = 0;
-    let strip = '';
+    let strip = '', dstrip = '';
+    const dated = g.dated[m];
     for (let d = 1; d <= dn; d++) {
+      dstrip += `<span class="${dated & (1 << (d - 1)) ? 'net' : 'dim'}">${dated & (1 << (d - 1)) ? '•' : '·'}</span>`;
+      if (d % 7 === 0) dstrip += ' ';
       const on = d === selDay ? ' on' : '', r = read & (1 << (d - 1));
       const q = !r && J.some(j => j.kind === 'crawl' && j.group === g.name && j.month === mo && (!j.day || j.day === d) && ['queued', 'running', 'paused'].includes(j.state));
       strip += `<span class="cell ${r ? 'full' : q ? 'part' : 'dot'}${on}" data-day="${d}" title="${mo}-${String(d).padStart(2, '0')}${q ? ' (in the queue)' : ''}">${r ? '█' : q ? '▒' : '·'}</span>`;
@@ -175,9 +195,13 @@ Click a month for month and year actions.`;
     d.innerHTML = `<b>${esc(g.name)}</b>   ${mo}   ~${num(g.articles[m])} articles${g.rough[m] ? ' (guessed: map the months for real counts)' : ''}
 local: ${state} · ${g.records[m]} names · ${size(g.bytes[m])}
 days (UTC): ${strip}  <span class="dim">█ read  ▒ in the queue</span>
+dates:      ${dstrip}  <span class="dim">• ${bits(dated)} of ${dn} days have a date point</span>
 
 from your news server:  ${randomBtn}  ${dayBtn}
-                        ${act(`load ${mo}`, {kind: 'crawl', group: g.name, span: mo}, cost(g, [m]))}  ${act(`load ${y}`, {kind: 'crawl', group: g.name, span: y}, cost(g, yearMonths))}  ${loadAll(g)}`;
+                        ${act(`load ${mo}`, {kind: 'crawl', group: g.name, span: mo}, cost(g, [m]))}  ${act(`load ${y}`, {kind: 'crawl', group: g.name, span: y}, cost(g, yearMonths))}  ${loadAll(g)}
+                        ${dateAct(`map month ${mo}`, {kind: 'map', group: g.name, span: mo}, 'its start and end')}  ${dateAct(`map months of ${y}`, {kind: 'map', group: g.name, span: y})}
+                        ${dateAct(`map days of ${mo}`, {kind: 'days', group: g.name, span: mo}, `${dn - bits(dated)} without a point`)}  ${dateAct(`map days of ${y}`, {kind: 'days', group: g.name, span: y})}
+${TOOLS}`;
   }
   const rnd = d.querySelector('#rnd');
   if (rnd) rnd.onclick = async () => {
@@ -198,7 +222,7 @@ function renderJobs() {
   const active = J.filter(j => j.state === 'queued' || j.state === 'running').length, paused = J.filter(j => j.state === 'paused').length;
   let s = `<b>Pipeline</b>  ${active} waiting or running${paused ? `, ${paused} paused` : ''}  ${active + paused ? '<button data-cancel="0">cancel all</button>' : ''}  <span class="dim">each day is written to the index when it is done: a pause or cancel keeps the days done</span>\n`;
   for (const j of J.slice(-30).reverse()) {
-    const what = j.kind === 'map' ? `map months  ${j.group}` : `read ${j.day ? `${j.month}-${String(j.day).padStart(2, '0')}` : j.month}  ${j.group}`;
+    const what = j.kind === 'map' ? `📅 map months ${j.month || ''}  ${j.group}` : j.kind === 'days' ? `📅 map days ${j.month}  ${j.group}` : `📥 read ${j.day ? `${j.month}-${String(j.day).padStart(2, "0")}` : j.month}  ${j.group}`;
     let line = esc(what.padEnd(48));
     if (j.state === 'running') {
       const secs = (Date.now() - Date.parse(j.started)) / 1000, rate = j.read / Math.max(1, secs);
@@ -262,7 +286,7 @@ setInterval(() => fetch('api/jobs').then(r => { if (!r.ok) throw 0; }).catch(sto
 function unselect() {
   if (!sel) return;
   sel = null; selDay = 0;
-  $('detail').innerHTML = 'Click a month or a group name.';
+  $('detail').innerHTML = 'Click a month, a group name or a year (group and year combine).';
   render();
 }
 document.addEventListener('click', e => {

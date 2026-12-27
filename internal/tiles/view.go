@@ -31,6 +31,7 @@ type ViewGroup struct {
 	Articles []float64 `json:"articles"` // estimated articles per month (0 = unknown or none)
 	Rough    []bool    `json:"rough"`    // the estimate interpolates over more than a month
 	Days     []uint64  `json:"days"`     // days read: bit d-1 = day d (UTC)
+	Dated    []uint64  `json:"dated"`    // days with a date point (of the server with the most), same bits
 	Imported []bool    `json:"imported"` // names from the local header index (extent unknown)
 	Records  []int     `json:"records"`
 	Bytes    []int64   `json:"bytes"`
@@ -71,7 +72,7 @@ func BuildView(st *Store, cacheDir string, connections int, now time.Time, live 
 	get := func(name string) *ViewGroup {
 		g := groups[name]
 		if g == nil {
-			g = &ViewGroup{Name: name, Articles: make([]float64, n), Rough: make([]bool, n), Days: make([]uint64, n),
+			g = &ViewGroup{Name: name, Articles: make([]float64, n), Rough: make([]bool, n), Days: make([]uint64, n), Dated: make([]uint64, n),
 				Imported: make([]bool, n), Records: make([]int, n), Bytes: make([]int64, n)}
 			groups[name] = g
 		}
@@ -99,6 +100,13 @@ func BuildView(st *Store, cacheDir string, connections int, now time.Time, live 
 	}
 	for name, pts := range best {
 		g := get(name)
+		for _, pt := range pts {
+			if u := pt.Date.UTC(); !u.Before(first) {
+				if i := monthIndex(first, u); i < n {
+					g.Dated[i] |= 1 << (u.Day() - 1)
+				}
+			}
+		}
 		for i := 0; i < n; i++ {
 			a, sa, ok1 := pts.atTime(first.AddDate(0, i, 0))
 			b, sb, ok2 := pts.atTime(first.AddDate(0, i+1, 0))

@@ -21,8 +21,11 @@ const CrawlSource = "crawl"
 
 // Job kinds.
 const (
-	KindMap   = "map"   // look up where every month of a group starts (date points)
+	KindMap   = "map"   // look up where the months of a group start (date points): all, or Job.Month's year or month
 	KindCrawl = "crawl" // read the days of a month not read yet (or one day)
+	// KindDays: a date point in every day of a year or a month (Job.Month is YYYY or
+	// YYYY-MM), into the date cache the direct search starts its lookup from
+	KindDays = "days"
 )
 
 // Job states.
@@ -151,7 +154,18 @@ func (c *Crawler) Add(s JobSpec) ([]Job, error) {
 	}
 	var crawl []Job
 	switch s.Kind {
-	case KindMap:
+	case KindMap, KindDays:
+		cur := MonthOf(c.now())
+		ok := len(s.Span) == 4 && s.Span <= cur[:4]
+		if len(s.Span) == 7 {
+			ok = Days(s.Span) > 0 && s.Span <= cur
+		}
+		if !ok {
+			if s.Kind == KindMap && s.Span == "" {
+				break // every month
+			}
+			return nil, errors.New("map a year (YYYY) or a month (YYYY-MM) up to now")
+		}
 	case KindCrawl:
 		cur := MonthOf(c.now())
 		switch len(s.Span) {
@@ -190,7 +204,10 @@ func (c *Crawler) Add(s JobSpec) ([]Job, error) {
 		out = append(out, *j)
 	}
 	if s.Kind == KindMap {
-		add(&Job{Kind: KindMap, Group: s.Group})
+		add(&Job{Kind: KindMap, Group: s.Group, Month: s.Span})
+	}
+	if s.Kind == KindDays {
+		add(&Job{Kind: KindDays, Group: s.Group, Month: s.Span})
 	}
 	for _, cj := range crawl {
 		add(&Job{Kind: KindCrawl, Group: s.Group, Month: cj.Month, Day: cj.Day})
@@ -397,8 +414,11 @@ func (c *Crawler) run(ctx context.Context, j *Job, p *progress) (string, error) 
 		return "", err
 	}
 	dc := c.Dates(c.Host)
-	if j.Kind == KindMap {
+	switch j.Kind {
+	case KindMap:
 		return c.mapGroup(ctx, pl, dc, j, p, info, conns, limit)
+	case KindDays:
+		return c.mapDays(ctx, pl, dc, j, p, info, conns, limit)
 	}
 	return c.crawl(ctx, pl, dc, j, p, info, conns, limit)
 }
@@ -406,8 +426,17 @@ func (c *Crawler) run(ctx context.Context, j *Job, p *progress) (string, error) 
 // mapGroup looks up where every month starts, from the first one the view shows to now.
 func (c *Crawler) mapGroup(ctx context.Context, pl *pool.Pool, dc search.DateCache, j *Job, p *progress, info nntp.GroupInfo, conns int, limit *atomic.Int32) (string, error) {
 	first, _ := MonthStart(FirstMonth)
+	end := c.now()
+	switch len(j.Month) { // only a year (its 12 starts and the next year's) or a month (its two ends)
+	case 4:
+		first, _ = MonthStart(j.Month + "-01")
+		end = first.AddDate(1, 0, 1)
+	case 7:
+		first, _ = MonthStart(j.Month)
+		end = first.AddDate(0, 1, 1)
+	}
 	var targets []time.Time
-	for t := first; t.Before(c.now()); t = t.AddDate(0, 1, 0) {
+	for t := first; t.Before(end) && t.Before(c.now()); t = t.AddDate(0, 1, 0) {
 		targets = append(targets, t)
 	}
 	p.total.Store(int64(len(targets)))
@@ -426,6 +455,66 @@ func (c *Crawler) mapGroup(ctx context.Context, pl *pool.Pool, dc search.DateCac
 		return "", err
 	}
 	return fmt.Sprintf("%d months mapped, %s articles in the group", len(targets), short(info.Last-info.First+1)), nil
+}
+
+// mapDays looks up a date point in every day of the job's year or month that has none in
+// the date cache yet (days over, UTC), a month at a time, so a pause keeps the months done.
+// Each day's noon is looked up to within 6 hours: both points around it lie in the day.
+func (c *Crawler) mapDays(ctx context.Context, pl *pool.Pool, dc search.DateCache, j *Job, p *progress, info nntp.GroupInfo, conns int, limit *atomic.Int32) (string, error) {
+	months := []string{j.Month}
+	if len(j.Month) == 4 {
+		months = nil
+		for m := 1; m <= 12; m++ {
+			months = append(months, fmt.Sprintf("%s-%02d", j.Month, m))
+		}
+	}
+	have := map[int64]bool{}
+	for _, pt := range dc.Points(j.Group) {
+		have[pt.Date.Unix()/86400] = true
+	}
+	today := c.now().UTC().Truncate(24 * time.Hour)
+	var todo [][]time.Time
+	total := 0
+	for _, m := range months {
+		start, err := MonthStart(m)
+		if err != nil {
+			continue
+		}
+		var ts []time.Time
+		for d := start; d.Before(start.AddDate(0, 1, 0)) && d.Before(today); d = d.AddDate(0, 0, 1) {
+			if !have[d.Unix()/86400] {
+				ts = append(ts, d.Add(12*time.Hour))
+			}
+		}
+		if len(ts) > 0 {
+			todo = append(todo, ts)
+			total += len(ts)
+		}
+	}
+	if total == 0 {
+		return "every day has a date point already", nil
+	}
+	p.total.Store(int64(total))
+	done, outside := 0, 0
+	for _, ts := range todo {
+		res, err := search.Dates(ctx, pl, search.DateOptions{Group: j.Group, First: info.First, Last: info.Last,
+			Workers: conns, Tolerance: 6 * time.Hour, MinSpan: 100, Cache: dc, Cap: limit}, ts)
+		if err != nil {
+			return "", err
+		}
+		for _, b := range res { // a day before the group's oldest article, or after the newest
+			if b.Low.Date.IsZero() || b.High.Date.IsZero() {
+				outside++
+			}
+		}
+		done += len(ts)
+		p.read.Store(int64(done))
+	}
+	note := fmt.Sprintf("%d days mapped", total-outside)
+	if outside > 0 {
+		note += fmt.Sprintf(" (%d outside the articles the server keeps)", outside)
+	}
+	return note, nil
 }
 
 func short(n int) string {
