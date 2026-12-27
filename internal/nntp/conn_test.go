@@ -67,6 +67,10 @@ func TestDialErrors(t *testing.T) {
 	if _, err := Dial(context.Background(), Config{Addr: s.Addr(), User: "u", Pass: "x"}); !errors.Is(err, ErrAuth) {
 		t.Fatalf("wrong password: %v", err)
 	}
+	// the refused login's connection is freed on the server a moment later
+	for deadline := time.Now().Add(5 * time.Second); s.Active() > 0 && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
 	c := dial(t, s, false)
 	if _, err := c.Group("alt.binaries.none"); !errors.Is(err, ErrNoGroup) {
 		t.Fatalf("missing group: %v", err)
