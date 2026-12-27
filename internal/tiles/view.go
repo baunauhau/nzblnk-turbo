@@ -399,7 +399,8 @@ func Serve(ctx context.Context, port int, h http.Handler, ready func(url string)
 		srv.Shutdown(sctx)
 	}()
 	if ready != nil {
-		ready("http://" + ln.Addr().String() + "/")
+		// the page is answered while ready opens the browser (which may take long)
+		go ready("http://" + ln.Addr().String() + "/")
 	}
 	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err

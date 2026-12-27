@@ -223,9 +223,19 @@ func RemoveEntries() error {
 }
 
 // Open shows a file in the desktop's editor for it, or a folder in the file manager.
+// Its messages go to a file, not a pipe: a browser that xdg-open starts keeps a pipe open
+// until it ends, and waiting for that would wait for the browser.
 func Open(path string, text bool) error {
-	out, err := exec.Command("xdg-open", path).CombinedOutput()
+	f, err := os.CreateTemp("", "nzblnk-open-*.txt")
 	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	defer f.Close()
+	cmd := exec.Command("xdg-open", path)
+	cmd.Stdout, cmd.Stderr = f, f
+	if err := cmd.Run(); err != nil {
+		out, _ := os.ReadFile(f.Name())
 		return fmt.Errorf("xdg-open: %v %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
