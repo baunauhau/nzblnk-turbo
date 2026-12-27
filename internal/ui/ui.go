@@ -4,10 +4,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -32,6 +34,9 @@ type Terminal struct {
 	rest   []byte      // input not used yet
 	skipLF bool        // a \r was the end of a line: a \n right after it belongs to it
 	esc    bool        // inside an escape sequence (cursor keys)
+	// cancelled: Ctrl+C was pressed at a question; this and every later question then
+	// return at once without an answer (the program is ending)
+	cancelled atomic.Bool
 }
 
 // Console returns a Terminal on stdout/stdin; colours and the live line only on a terminal.
@@ -74,6 +79,16 @@ func (t *Terminal) clearLine() {
 	t.open = 0
 }
 
+// Title names the terminal window (in the task bar and the window list), on a terminal
+// that understands it; the shell sets its own again at its next prompt.
+func (t *Terminal) Title(s string) {
+	if t.Live && t.VT {
+		t.mu.Lock()
+		fmt.Fprintf(t.Out, "\x1b]0;%s\x07", s)
+		t.mu.Unlock()
+	}
+}
+
 func (t *Terminal) Step(format string, a ...any)    { t.print(bold, "", format, a...) }
 func (t *Terminal) Info(format string, a ...any)    { t.print("", "   ", format, a...) }
 func (t *Terminal) Warn(format string, a ...any)    { t.print(yellow, "   ", format, a...) }
@@ -105,6 +120,14 @@ func (t *Terminal) Progress(msg string) {
 }
 
 func (t *Terminal) readLine(timeout time.Duration) (string, bool) {
+	if t.cancelled.Load() {
+		return "", false
+	}
+	// Ctrl+C ends the question (the terminal is restored by the deferred restore below);
+	// without this the question would wait on while the program is told to stop
+	intr := make(chan os.Signal, 1)
+	signal.Notify(intr, os.Interrupt)
+	defer signal.Stop(intr)
 	t.startReading()
 	var timer <-chan time.Time
 	if timeout > 0 {
@@ -166,6 +189,10 @@ func (t *Terminal) readLine(timeout time.Duration) (string, bool) {
 			}
 			t.rest = b
 		case <-timer:
+			return "", false
+		case <-intr:
+			t.cancelled.Store(true)
+			show("\n")
 			return "", false
 		}
 	}
@@ -238,6 +265,9 @@ func (t *Terminal) Choose(question string, options []string, none string, preset
 	wait := timeout
 	for {
 		s, ok := t.readLine(wait)
+		if t.cancelled.Load() {
+			return -1
+		}
 		if !ok {
 			fmt.Fprintln(t.Out, name(preset))
 			return preset
@@ -315,6 +345,10 @@ func (t *Terminal) Confirm(question string, timeout time.Duration, onTimeout boo
 	}
 	t.mu.Unlock()
 	s, ok := t.readLine(timeout)
+	if t.cancelled.Load() {
+		fmt.Fprintln(t.Out, "   no (Ctrl+C)")
+		return false
+	}
 	if !ok {
 		fmt.Fprintln(t.Out, word[onTimeout])
 		return onTimeout
