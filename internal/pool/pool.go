@@ -124,7 +124,9 @@ func (p *Pool) Get(ctx context.Context, group string) (*nntp.Conn, error) {
 			}
 			p.mu.Lock()
 			p.open--
-			if errors.Is(err, nntp.ErrTooManyConnections) {
+			// a server that closes a new connection before its greeting while others of
+			// ours are open: taken as a refusal, as 502 (with none open it is an error)
+			if errors.Is(err, nntp.ErrTooManyConnections) || errors.Is(err, nntp.ErrNoGreeting) && p.open > 0 {
 				p.limit = max(1, p.open)
 				wait := p.cfg.RefusedWait
 				if !p.lastCut.IsZero() && time.Since(p.lastCut) < settleTime {

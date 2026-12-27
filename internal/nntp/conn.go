@@ -6,11 +6,13 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -18,6 +20,9 @@ import (
 var (
 	// ErrTooManyConnections: the server refused the connection (502/482); wait and retry.
 	ErrTooManyConnections = errors.New("nntp: too many connections")
+	// ErrNoGreeting: the server closed the connection before its greeting (some do so
+	// instead of 502 when an account has too many connections).
+	ErrNoGreeting = errors.New("nntp: closed before the greeting")
 	// ErrAuth: the server rejected the login.
 	ErrAuth = errors.New("nntp: authentication failed")
 	// ErrNoGroup: the group does not exist.
@@ -127,6 +132,10 @@ func Dial(ctx context.Context, cfg Config) (*Conn, error) {
 }
 
 func (c *Conn) handshake(cfg Config) error {
+	if _, err := c.r.Peek(1); errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) {
+		c.broken = true
+		return fmt.Errorf("%w: %v", ErrNoGreeting, err)
+	}
 	code, line, err := c.status()
 	if err != nil {
 		return err

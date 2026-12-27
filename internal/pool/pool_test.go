@@ -123,6 +123,43 @@ func TestRefused(t *testing.T) {
 	}
 }
 
+// TestRefusedSilently: as TestRefused, the server closing the connection unanswered.
+func TestRefusedSilently(t *testing.T) {
+	s := testkit.Start(t, testkit.Options{User: "u", Pass: "p", MaxConns: 2, RefuseSilently: true, Groups: groups()})
+	p := New(Config{NNTP: nntp.Config{Addr: s.Addr(), User: "u", Pass: "p", Compress: true}, MaxConns: 4, RefusedWait: 1500 * time.Millisecond})
+	t.Cleanup(p.Close)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	maxInUse, inUse := 0, 0
+	for range 6 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			c := get(t, p, "alt.binaries.a")
+			mu.Lock()
+			inUse++
+			maxInUse = max(maxInUse, inUse)
+			mu.Unlock()
+			c.Headers(context.Background(), 1, 2000, func(int, []byte) error { return nil })
+			time.Sleep(50 * time.Millisecond)
+			mu.Lock()
+			inUse--
+			mu.Unlock()
+			p.Put(c)
+		}()
+	}
+	wg.Wait()
+	st := p.Stats()
+	if st.Refused == 0 || maxInUse > 2 || st.Limit > 2 || st.Lowest != 2 {
+		t.Fatalf("refusal not handled: %+v, max in use %d", st, maxInUse)
+	}
+	time.Sleep(1600 * time.Millisecond)
+	get(t, p, "alt.binaries.a") // raises the limit again
+	if st := p.Stats(); st.Limit != 4 {
+		t.Fatalf("limit not raised again: %+v", st)
+	}
+}
+
 func TestDiscardAndPing(t *testing.T) {
 	p, s := newPool(t, 0, 2, testkit.Faults{}, func(c *Config) { c.CheckAfter = 50 * time.Millisecond })
 	a := get(t, p, "alt.binaries.a")

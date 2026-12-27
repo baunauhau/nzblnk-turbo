@@ -97,9 +97,12 @@ type Faults struct {
 type Options struct {
 	User, Pass string // empty: no login needed
 	MaxConns   int    // more connections are refused with 502; 0 = no limit
-	Groups     []Group
-	Faults     Faults
-	Now        func() time.Time // for DATE; nil = time.Now
+	// RefuseSilently: more connections are closed before the greeting instead (one
+	// provider's way)
+	RefuseSilently bool
+	Groups         []Group
+	Faults         Faults
+	Now            func() time.Time // for DATE; nil = time.Now
 	// CutLinger: a connection closed without QUIT still counts against MaxConns for this
 	// long, as on a real server that notices the cut late.
 	CutLinger time.Duration
@@ -185,7 +188,9 @@ func (s *Server) accept() {
 			}()
 			if n := s.active.Add(1); s.opts.MaxConns > 0 && int(n) > s.opts.MaxConns {
 				s.active.Add(-1)
-				io.WriteString(c, "502 too many connections\r\n")
+				if !s.opts.RefuseSilently {
+					io.WriteString(c, "502 too many connections\r\n")
+				}
 				return
 			}
 			x := &session{s: s, c: c, r: bufio.NewReader(c), w: bufio.NewWriter(c)}
