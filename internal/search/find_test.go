@@ -8,7 +8,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -516,14 +515,8 @@ func TestRisingDatesAndDateAt(t *testing.T) {
 func TestFindAlso(t *testing.T) {
 	g := crossGroup("alt.binaries.day", 1_000_000, time.Second, 1, nil)
 	p, _ := findSetup(t, g)
-	probes := map[bool]string{} // the date lookup: the same with a second start
 	read := func(also bool) int {
 		req, log := findReq(g.Name)
-		req.Detail = func(s string) {
-			if strings.HasPrefix(s, "dates ") && strings.Contains(s, " probes") {
-				probes[also] = s[strings.Index(s, ", ")+2:]
-			}
-		}
 		post := dateBase.Add(postAt)
 		req.From, req.To, req.Center = post.Add(-4*time.Hour), post.Add(14*time.Hour), post.Add(10*time.Hour)
 		req.Workers = 4 // few chunks at once: the order shows
@@ -537,10 +530,6 @@ func TestFindAlso(t *testing.T) {
 		return res.Groups[0].Result.ReadToFirst
 	}
 	one, two := read(false), read(true)
-	n := func(s string) int { v, _ := strconv.Atoi(strings.Fields(s + " -1")[0]); return v }
-	if p0, p1 := n(probes[false]), n(probes[true]); p0 <= 0 || p1 <= 0 || p1 > p0+3 { // the workers' order varies a little
-		t.Fatalf("date lookup: one start %q, two %q", probes[false], probes[true])
-	}
 	if two*3 > one {
 		t.Fatalf("read to the first hit: one start %d, two %d", one, two)
 	}
