@@ -151,8 +151,11 @@ function loadAll(g) {
   const months = [...Array(V.months).keys()].filter(i => g.articles[i] > 0 && share(g, i) < 1);
   return act(`load all (${months.length} months)`, {kind: 'crawl', group: g.name, spans: months.map(ym)}, cost(g, months));
 }
+// disk: what reading these articles adds to the index (names kept per article × 10 bytes)
+const disk = (g, articles) => articles * (g ? g.names_per_article : 0.003) * 10;
 function act(label, spec, articles) {
-  const est = articles > 0 ? ` ~${dur(articles / (V.connections * V.rate))}, ${size(articles * BYTES_PER_LINE)}` : ' complete';
+  const g = V.groups.find(x => x.name === spec.group);
+  const est = articles > 0 ? ` ~${dur(articles / (V.connections * V.rate))}, ~${size(articles * BYTES_PER_LINE)} download, ~${size(disk(g, articles))} on disk` : ' complete';
   const dis = !V.crawl || articles <= 0 ? ' disabled' : '';
   return `<button data-job='${esc(JSON.stringify(spec))}'${dis}>📥 ${esc(label + est)}</button>`;
 }
@@ -176,8 +179,8 @@ function detail() {
         act(`load ${y}`, {kind: 'crawl', group: g.name, span: y}, cost(g, ms));
     };
     // every group with something left to read in the year, for one button
-    const todo = V.groups.filter(g => cost(g, ms) > 0), total = todo.reduce((n, g) => n + cost(g, ms), 0);
-    const allBtn = `<button id="allyear"${V.crawl && todo.length ? '' : ' disabled'}>${esc(`queue ${y} in all groups (${todo.length})`)}${total > 0 ? ` ~${dur(total / (V.connections * V.rate))}, ${size(total * BYTES_PER_LINE)}` : ' complete'}</button>`;
+    const todo = V.groups.filter(g => cost(g, ms) > 0), total = todo.reduce((n, g) => n + cost(g, ms), 0), space = todo.reduce((n, g) => n + disk(g, cost(g, ms)), 0);
+    const allBtn = `<button id="allyear"${V.crawl && todo.length ? '' : ' disabled'}>${esc(`queue ${y} in all groups (${todo.length})`)}${total > 0 ? ` ~${dur(total / (V.connections * V.rate))}, ~${size(total * BYTES_PER_LINE)} download, ~${size(space)} on disk` : ' complete'}</button>`;
     const gy = V.groups[sel.g];
     d.innerHTML = sel.g !== null ? `<b>${y}</b>   ${row(gy)}
                                                 ${dateAct(`map months of ${y}`, {kind: 'map', group: gy.name, span: y})}  ${dateAct(`map days of ${y}`, {kind: 'days', group: gy.name, span: y})}
