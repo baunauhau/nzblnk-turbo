@@ -298,26 +298,10 @@ func (c *Conn) readCompressed(fn func([]byte) error) error {
 		return c.fail(err)
 	}
 	zr.Close()
+	// some servers send the stream's Adler-32 checksum twice (seen 2026-12): status drops
+	// the copy before the next answer
 	c.lastSum = sum.Sum(nil)
-	c.dropRepeatedSum(c.lastSum)
 	return cbErr
-}
-
-// dropRepeatedSum: some servers send the stream's Adler-32 checksum twice (seen 2026-12);
-// a copy right after the stream, already arriving, is dropped before the next answer.
-func (c *Conn) dropRepeatedSum(sum []byte) {
-	n := c.r.Buffered()
-	if n == 0 {
-		return
-	}
-	p, _ := c.r.Peek(min(n, len(sum)))
-	if !bytes.HasPrefix(sum, p) {
-		return
-	}
-	if p, err := c.r.Peek(len(sum)); err == nil && bytes.Equal(p, sum) {
-		c.r.Discard(len(sum))
-		c.lastSum = nil
-	}
 }
 
 // guard hands the compressed bytes to the decompressor one at a time (flate reads no

@@ -2,6 +2,7 @@ package nntp
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -239,18 +240,19 @@ func (c *Conn) fail(err error) error {
 }
 
 func (c *Conn) status() (int, string, error) {
+	// a second copy of the checksum of the compressed answer before (a status always
+	// follows one: it is waited for anyway); the checksum may hold "\n"
+	if sum := c.lastSum; sum != nil {
+		c.lastSum = nil
+		if p, err := c.r.Peek(len(sum)); err == nil && bytes.Equal(p, sum) {
+			c.r.Discard(len(sum))
+		}
+	}
 	line, err := c.r.ReadString('\n')
 	if err != nil {
 		return 0, "", c.fail(err)
 	}
 	line = strings.TrimRight(line, "\r\n")
-	// a second copy of the checksum of the compressed answer before, arriving late
-	if sum := c.lastSum; sum != nil {
-		c.lastSum = nil
-		if rest, ok := strings.CutPrefix(line, string(sum)); ok && len(rest) >= 3 {
-			line = rest
-		}
-	}
 	if len(line) < 3 {
 		return 0, line, c.fail(fmt.Errorf("short status %q", line))
 	}

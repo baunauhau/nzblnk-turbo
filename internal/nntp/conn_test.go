@@ -1,6 +1,7 @@
 package nntp
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -315,5 +316,20 @@ func TestRepeatedSum(t *testing.T) {
 	}
 	if _, err := c.Group(group); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestRepeatedSumNewline: the copy of a checksum holding "\n" or "\r\n" is dropped whole.
+func TestRepeatedSumNewline(t *testing.T) {
+	for _, sum := range [][]byte{{0x2a, 0xcb, 0x9c, 0x0a}, {0xb2, 0x94, 0x0d, 0x0a}, {0x0a, 0x31, 0x31, 0x31}} {
+		c := &Conn{r: bufio.NewReader(strings.NewReader(string(sum) + "111 20261227190520\r\n")), lastSum: sum}
+		if code, _, err := c.status(); err != nil || code != 111 {
+			t.Fatalf("% x: %d %v", sum, code, err)
+		}
+	}
+	// no copy: the status is read as it is
+	c := &Conn{r: bufio.NewReader(strings.NewReader("221 Subject follows\r\n")), lastSum: []byte{1, 2, 3, 4}}
+	if code, _, err := c.status(); err != nil || code != 221 {
+		t.Fatalf("%d %v", code, err)
 	}
 }
