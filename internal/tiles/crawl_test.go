@@ -30,6 +30,10 @@ func crawlServer(t *testing.T, faults ...testkit.Faults) (*Crawler, *Store) {
 }
 
 func crawlServer2(t *testing.T, faults ...testkit.Faults) (*Crawler, *Store, *testkit.Server) {
+	return crawlServerTuned(t, nil, faults...)
+}
+
+func crawlServerTuned(t *testing.T, tune func(*testkit.Options), faults ...testkit.Faults) (*Crawler, *Store, *testkit.Server) {
 	base := time.Date(2016, 8, 1, 0, 0, 0, 0, time.UTC)
 	g := testkit.Group{Name: "alt.binaries.test", First: 1, Last: 100_000, Article: func(n int) testkit.Article {
 		a := testkit.DefaultArticle(n)
@@ -43,6 +47,9 @@ func crawlServer2(t *testing.T, faults ...testkit.Faults) (*Crawler, *Store, *te
 	o := testkit.Options{Groups: []testkit.Group{g}, MaxConns: 8}
 	if len(faults) > 0 {
 		o.Faults = faults[0]
+	}
+	if tune != nil {
+		tune(&o)
 	}
 	s := testkit.Start(t, o)
 	cache := t.TempDir()
@@ -903,4 +910,37 @@ func (s *syncBuffer) String() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.b.String()
+}
+
+// TestCrawlConnectionsSayGoodbye: with no job left the connections are closed with QUIT
+// (a server that counts a cut connection for a while has them free at once), and so they
+// are when the index ends.
+func TestCrawlConnectionsSayGoodbye(t *testing.T) {
+	cr, _, s := crawlServerTuned(t, func(o *testkit.Options) { o.CutLinger = time.Minute })
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { cr.Run(ctx); close(done) }()
+	if _, err := cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016-08-03"}); err != nil {
+		t.Fatal(err)
+	}
+	if j := waitJobs(t, cr)[0]; j.State != StateDone {
+		t.Fatalf("%+v", j)
+	}
+	gone := func(what string) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for s.Active() != 0 {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: %d connections still counted by the server", what, s.Active())
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	gone("no job left")
+	// a second job, and the index ends while its connections are idle
+	cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016-08-04"})
+	waitJobs(t, cr)
+	cancel()
+	<-done
+	gone("index ended")
 }

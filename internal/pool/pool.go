@@ -334,6 +334,22 @@ func (p *Pool) Close() {
 	}
 }
 
+// DropIdle closes the idle connections now (with QUIT), so the server has their places
+// free; later Gets dial again.
+func (p *Pool) DropIdle() {
+	p.mu.Lock()
+	idle := p.idle
+	p.idle = nil
+	p.open -= len(idle)
+	if len(idle) > 0 {
+		p.signal()
+	}
+	p.mu.Unlock()
+	for _, ic := range idle {
+		ic.c.Close()
+	}
+}
+
 // janitor closes connections that were idle too long.
 func (p *Pool) janitor() {
 	defer close(p.done)

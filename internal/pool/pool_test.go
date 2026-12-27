@@ -385,3 +385,26 @@ func TestSetMax(t *testing.T) {
 		t.Fatalf("server has %d connections", n)
 	}
 }
+
+// TestDropIdle: idle connections are closed with QUIT at once (the server does not count
+// them on, unlike cut ones); a later Get dials again.
+func TestDropIdle(t *testing.T) {
+	s := testkit.Start(t, testkit.Options{User: "u", Pass: "p", Groups: groups(), CutLinger: time.Minute})
+	p := New(Config{NNTP: nntp.Config{Addr: s.Addr(), User: "u", Pass: "p", Compress: true}, MaxConns: 3, IdleClose: time.Hour})
+	t.Cleanup(p.Close)
+	a, b := get(t, p, "alt.binaries.a"), get(t, p, "alt.binaries.a")
+	p.Put(a)
+	p.Put(b)
+	p.DropIdle()
+	deadline := time.Now().Add(5 * time.Second)
+	for s.Active() != 0 || p.Stats().Open != 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("server %d, pool %+v", s.Active(), p.Stats())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	p.Put(get(t, p, "alt.binaries.a"))
+	if st := p.Stats(); st.Dials != 3 || st.Open != 1 {
+		t.Fatalf("%+v", st)
+	}
+}

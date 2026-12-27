@@ -616,12 +616,15 @@ func (c *Crawler) runOn(ctx context.Context, b *Backend, lane int) {
 	if lane == laneDates {
 		most = dateConns(b.MaxConns)
 	}
-	// idle connections close soon: places given away must be free on the server
-	pl := pool.New(pool.Config{MaxConns: max(1, most), IdleClose: 3 * time.Second, NNTP: b.NNTP})
+	// connections are kept between the requests and jobs (each new one is a login, which
+	// some servers count against an account when many come); they are given up when no job
+	// is left, and lowering the limit (a search from a link) closes the idle ones at once
+	pl := pool.New(pool.Config{MaxConns: max(1, most), IdleClose: time.Minute, NNTP: b.NNTP})
 	defer pl.Close()
 	for {
 		j := c.next(b, lane)
 		if j == nil {
+			pl.DropIdle()
 			select {
 			case <-ctx.Done():
 				return
@@ -642,6 +645,7 @@ func (c *Crawler) runOn(ctx context.Context, b *Backend, lane int) {
 		}
 		c.log().Info("job start", "id", j.ID, "kind", j.Kind, "group", j.Group, "month", j.Month, "day", j.Day,
 			"again", j.Again, "server", b.Host, "lane", laneName(lane))
+		s0 := pl.Stats()
 		note, err := c.run(jctx, b, j, p, pl, lane)
 		if lane == laneDates {
 			b.datesBusy.Store(false)
@@ -673,8 +677,11 @@ func (c *Crawler) runOn(ctx context.Context, b *Backend, lane int) {
 		default:
 			j.State, j.Error = StateFailed, err.Error()
 		}
+		s1 := pl.Stats() // (logins, cut connections and refusals of this job)
 		c.log().Info("job end", "id", j.ID, "state", j.State, "server", b.Host, "read", j.Read, "total", j.Total,
-			"names", j.Names, "took", j.Ended.Sub(j.Started).Round(time.Second), "note", note, "err", err)
+			"names", j.Names, "took", j.Ended.Sub(j.Started).Round(time.Second), "note", note, "err", err,
+			"dials", s1.Dials-s0.Dials, "cut", s1.Discarded-s0.Discarded, "refused", s1.Refused-s0.Refused,
+			"refused_settling", s1.Settling-s0.Settling)
 		if ctx.Err() == nil { // (the index ending: the file keeps the job, to run again)
 			c.saveQueue()
 		}

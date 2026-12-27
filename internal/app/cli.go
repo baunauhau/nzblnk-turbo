@@ -1124,7 +1124,17 @@ func (env Env) indexView(ctx context.Context, cfgPath string, port int, debug bo
 		if n := cr.LoadQueue(); n > 0 {
 			u.Info("%d jobs of the last run are in the queue again", n)
 		}
-		go cr.Run(ctx)
+		ran := make(chan struct{})
+		go func() { cr.Run(ctx); close(ran) }()
+		// at the end the jobs stop and the connections say goodbye (QUIT) before the
+		// program ends: a server then frees them at once, for the next start
+		defer func() {
+			quit()
+			select {
+			case <-ran:
+			case <-time.After(5 * time.Second):
+			}
+		}()
 	} else {
 		u.Warn("No news server in the configuration: the index can only be looked at, not filled")
 	}
