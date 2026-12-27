@@ -90,8 +90,11 @@ type Backend struct {
 
 	primary bool
 	conns   *atomic.Int32
-	read    atomic.Int64 // bytes received (compressed, as on the line)
-	wake    chan struct{}
+	// the connections each lane uses now (reads, dates), and whether a date job runs
+	readLim, dateLim atomic.Int32
+	datesBusy        atomic.Bool
+	read             atomic.Int64 // bytes received (compressed, as on the line)
+	wake             chan struct{}
 }
 
 // Read is the bytes the server sent in this run of the index.
@@ -330,7 +333,7 @@ func (c *Crawler) Force(id int) {
 		}
 		for _, j := range c.jobs {
 			b := c.backendOf(j.Server)
-			if j.State != StateRunning || j.ID == id || b == nil || !b.canRun(target) {
+			if j.State != StateRunning || j.ID == id || b == nil || !b.canRun(target) || laneOf(j) != laneOf(target) {
 				continue
 			}
 			if pause == nil || j.Started.After(pause.Started) {
@@ -417,6 +420,24 @@ func (c *Crawler) backendOf(host string) *Backend {
 	return nil
 }
 
+// Two lanes run on each server at once: reads, and date jobs beside them on a few
+// connections (a date job sends small requests and waits for answers: alone it leaves the
+// line nearly idle).
+const (
+	laneRead = iota
+	laneDates
+)
+
+func laneOf(j *Job) int {
+	if j.Kind == KindCrawl {
+		return laneRead
+	}
+	return laneDates
+}
+
+// dateConns: the connections of the date lane (of conns in all).
+func dateConns(conns int) int { return max(2, min(8, conns/6)) }
+
 // canRun: a read runs on any server whose budget is not used up; a map only on its own.
 func (b *Backend) canRun(j *Job) bool {
 	if j == nil || b.over() {
@@ -432,18 +453,29 @@ func (b *Backend) canRun(j *Job) bool {
 func (c *Crawler) Run(ctx context.Context) {
 	var wg sync.WaitGroup
 	for _, b := range c.backends() {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			c.runOn(ctx, b)
-		}()
+		for _, lane := range []int{laneRead, laneDates} {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				c.runOn(ctx, b, lane)
+			}()
+		}
 	}
 	wg.Wait()
 }
 
-func (c *Crawler) runOn(ctx context.Context, b *Backend) {
+// runOn runs the jobs of one lane on one server; its connections stay open from one job
+// to the next (a new set for every job cost the logins each time).
+func (c *Crawler) runOn(ctx context.Context, b *Backend, lane int) {
+	most := b.MaxConns
+	if lane == laneDates {
+		most = dateConns(b.MaxConns)
+	}
+	// idle connections close soon: places given away must be free on the server
+	pl := pool.New(pool.Config{MaxConns: max(1, most), IdleClose: 3 * time.Second, NNTP: b.NNTP})
+	defer pl.Close()
 	for {
-		j := c.next(b)
+		j := c.next(b, lane)
 		if j == nil {
 			select {
 			case <-ctx.Done():
@@ -460,7 +492,13 @@ func (c *Crawler) runOn(ctx context.Context, b *Backend) {
 		c.cancels[j.ID] = cancel
 		c.live[j.ID] = p
 		c.mu.Unlock()
-		note, err := c.run(jctx, b, j, p)
+		if lane == laneDates {
+			b.datesBusy.Store(true)
+		}
+		note, err := c.run(jctx, b, j, p, pl, lane)
+		if lane == laneDates {
+			b.datesBusy.Store(false)
+		}
 		if err != nil && jctx.Err() != nil {
 			err = context.Canceled // a cancel cuts connections: their errors mean the cancel
 		}
@@ -493,12 +531,12 @@ func (c *Crawler) runOn(ctx context.Context, b *Backend) {
 	}
 }
 
-func (c *Crawler) next(b *Backend) *Job {
+func (c *Crawler) next(b *Backend, lane int) *Job {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, forced := range []bool{true, false} {
 		for _, j := range c.jobs {
-			if j.State == StateQueued && (j.forced || !forced) && b.canRun(j) {
+			if j.State == StateQueued && (j.forced || !forced) && laneOf(j) == lane && b.canRun(j) {
 				j.State, j.Started, j.forced = StateRunning, c.now(), false
 				if j.Kind == KindCrawl || j.Server == "" {
 					j.Server = b.Host
@@ -510,25 +548,45 @@ func (c *Crawler) next(b *Backend) *Job {
 	return nil
 }
 
-func (c *Crawler) run(ctx context.Context, b *Backend, j *Job, p *progress) (string, error) {
-	conns := int(b.conns.Load())
-	// the connections in use: fewer while a search from a link runs on the same server
+func (c *Crawler) run(ctx context.Context, b *Backend, j *Job, p *progress, pl *pool.Pool, lane int) (string, error) {
+	all := int(b.conns.Load())
+	conns := all
+	if lane == laneDates {
+		conns = dateConns(all)
+	}
+	// the connections in use: fewer while a search from a link runs on the same server,
+	// and the reads leave the date lane its share while a date job runs
 	limit := &atomic.Int32{}
-	// idle connections close soon: places given away must be free on the server
-	pl := pool.New(pool.Config{MaxConns: conns, IdleClose: 3 * time.Second, NNTP: b.NNTP})
-	defer pl.Close()
+	mine := &b.readLim
+	if lane == laneDates {
+		mine = &b.dateLim
+	}
 	update := func() {
 		lim := conns
+		if lane == laneRead && b.datesBusy.Load() {
+			lim = max(1, all-dateConns(all))
+		}
 		if c.Share != "" && share.Searching(c.Share, b.Host) {
 			few := c.YieldConns
 			if few <= 0 {
 				few = 2
 			}
-			lim = min(conns, few)
+			if lane == laneDates {
+				lim = 1
+			} else if b.datesBusy.Load() {
+				lim = min(lim, max(1, few-1))
+			} else {
+				lim = min(lim, few)
+			}
 		}
 		if b.Others != nil {
 			if n := b.Others(); n > 0 {
-				lim = min(lim, max(1, b.MaxConns-n))
+				free := max(1, b.MaxConns-n)
+				if lane == laneDates {
+					lim = min(lim, max(1, free/6))
+				} else {
+					lim = min(lim, max(1, free-int(b.dateLim.Load())))
+				}
 			}
 		}
 		if b.over() {
@@ -543,17 +601,19 @@ func (c *Crawler) run(ctx context.Context, b *Backend, j *Job, p *progress) (str
 		}
 		limit.Store(int32(lim))
 		pl.SetMax(lim) // hedged copies and date probes too
-		p.yielding.Store(lim < conns)
+		p.yielding.Store(lim < conns && !(lane == laneRead && b.datesBusy.Load() && lim == all-dateConns(all)))
+		mine.Store(int32(lim))
 		if c.Share != "" {
-			share.Reading(c.Share, b.Host, lim)
+			share.Reading(c.Share, b.Host, int(b.readLim.Load()+b.dateLim.Load()))
 		}
 	}
 	update()
 	stop := make(chan struct{})
 	defer func() {
 		close(stop)
+		mine.Store(0)
 		if c.Share != "" {
-			share.Reading(c.Share, b.Host, 0)
+			share.Reading(c.Share, b.Host, int(b.readLim.Load()+b.dateLim.Load()))
 		}
 	}()
 	go func() {
@@ -781,7 +841,7 @@ func (c *Crawler) crawl(ctx context.Context, pl *pool.Pool, dc search.DateCache,
 	dayPts := map[int][]search.DatePoint{} // date points from the lines read, per day
 	articles := map[int]int64{}
 	var done uint64
-	var kept int64
+	var kept, ones int64
 	var putErr error
 	commit := func(d int, lines []seenLine, n int64) {
 		mu.Lock()
@@ -792,7 +852,7 @@ func (c *Crawler) crawl(ctx context.Context, pl *pool.Pool, dc search.DateCache,
 			perDay[d] = x
 		}
 		for _, l := range lines {
-			x.add(l.hashes, l.date)
+			x.add(l.hashes, l.date, l.single)
 		}
 		dayPts[d] = append(dayPts[d], slotPoints(lines)...)
 		articles[d] += n
@@ -812,6 +872,9 @@ func (c *Crawler) crawl(ctx context.Context, pl *pool.Pool, dc search.DateCache,
 		delete(dayPts, d)
 		done |= 1 << (d - 1)
 		kept += int64(len(recs))
+		x.mu.Lock()
+		ones += x.ones
+		x.mu.Unlock()
 		p.names.Store(kept)
 	}
 	err = readChunks(ctx, pl, j.Group, ranges, owner, conns, limit, p, c.hedge(), commit)
@@ -822,7 +885,7 @@ func (c *Crawler) crawl(ctx context.Context, pl *pool.Pool, dc search.DateCache,
 	if putErr != nil {
 		return "", putErr
 	}
-	return fmt.Sprintf("%s: %d names from %s articles", dayList(done|empty), kept, short(int(p.read.Load()))), nil
+	return fmt.Sprintf("%s: %d names (%d of single-article files) from %s articles", dayList(done|empty), kept, ones, short(int(p.read.Load()))), nil
 }
 
 // slotPoints: a date point for each slot of the date cache (index.SlotHours) the lines
@@ -854,13 +917,16 @@ func slotPoints(lines []seenLine) []search.DatePoint {
 	return out
 }
 
-// names collects the names of a read: only names seen at least twice are kept (single
-// random subjects of obfuscated posts would otherwise fill the tile).
+// names collects the names of a read: names seen at least twice are kept, and the names of
+// files of a single article "(1/1)" (e-books, small files); random subjects of obfuscated
+// posts (one article, no counter) would otherwise fill the tile.
 type names struct {
 	mu     sync.Mutex
 	p      *progress
 	seen   map[uint64]nameSeen // this window
 	kept   map[uint64]time.Time
+	one    map[uint64]bool // kept only as the name of a single-article file
+	ones   int64           // of the records given out, those
 	window int
 }
 
@@ -870,14 +936,15 @@ type nameSeen struct {
 }
 
 func newNames(p *progress) *names {
-	return &names{p: p, seen: map[uint64]nameSeen{}, kept: map[uint64]time.Time{}, window: 2_000_000}
+	return &names{p: p, seen: map[uint64]nameSeen{}, kept: map[uint64]time.Time{}, one: map[uint64]bool{}, window: 2_000_000}
 }
 
-func (x *names) add(hs []uint64, date time.Time) {
+func (x *names) add(hs []uint64, date time.Time, single bool) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	for _, h := range hs {
 		if t, ok := x.kept[h]; ok {
+			delete(x.one, h) // seen again
 			if !date.IsZero() && date.Before(t) {
 				x.kept[h] = date
 			}
@@ -888,7 +955,10 @@ func (x *names) add(hs []uint64, date time.Time) {
 		if s.first.IsZero() || (!date.IsZero() && date.Before(s.first)) {
 			s.first = date
 		}
-		if s.n >= 2 {
+		if s.n >= 2 || single {
+			if s.n < 2 {
+				x.one[h] = true
+			}
 			x.kept[h] = s.first
 			delete(x.seen, h)
 			continue
@@ -915,6 +985,9 @@ func (x *names) records(start time.Time, days uint64) []Record {
 			m = uint16(d / time.Minute)
 		}
 		out = append(out, Record{Hash: h, Minute: m})
+		if x.one[h] {
+			x.ones++
+		}
 	}
 	return out
 }

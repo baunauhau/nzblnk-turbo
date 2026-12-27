@@ -242,3 +242,18 @@ func removeYenc(s string) string {
 	b.WriteString(s[last:])
 	return b.String()
 }
+
+// OneSegment: the subject's last segment counter is "(1/1)": the file is a single article
+// (a small file such as an e-book or an .nfo). Fully obfuscated articles carry no counter.
+func OneSegment(subject string) bool {
+	i := strings.LastIndex(subject, "(")
+	for i >= 0 {
+		if e := segCounterAt(subject, i); e > 0 {
+			c := subject[i+1 : e-1]
+			a, b, _ := strings.Cut(c, "/")
+			return strings.TrimLeft(a, "0") == "1" && strings.TrimLeft(b, "0") == "1"
+		}
+		i = strings.LastIndex(subject[:i], "(")
+	}
+	return false
+}

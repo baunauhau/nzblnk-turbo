@@ -99,9 +99,9 @@ func TestCrawl(t *testing.T) {
 	if d := DaysRead(st, "alt.binaries.test", "2016-08"); d != AllDays("2016-08") {
 		t.Fatalf("days %b", d)
 	}
-	// single subjects are not kept
-	if n := len(jobsNames(st)); n > 10 {
-		t.Fatalf("%d names kept", n)
+	// the test articles are files of one article "(1/1)": each name is kept
+	if n := len(jobsNames(st)); n < 90_000 || !strings.Contains(jobs[1].Note, " of single-article files)") {
+		t.Fatalf("%d names kept, note %q", n, jobs[1].Note)
 	}
 	cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016-08"})
 	if j := waitJobs(t, cr)[2]; j.State != StateDone || j.Note != "already read" {
@@ -585,5 +585,58 @@ func TestCrawlTwoServers(t *testing.T) {
 		if j.State != StateDone || j.Server != "test" {
 			t.Fatalf("after the budget: %+v", j)
 		}
+	}
+}
+
+// TestNamesSingle: a name seen once is dropped, unless its file is a single article.
+func TestNamesSingle(t *testing.T) {
+	x := newNames(&progress{})
+	at := time.Date(2016, 8, 2, 10, 0, 0, 0, time.UTC)
+	x.add([]uint64{1}, at, false) // a random subject, once
+	x.add([]uint64{2}, at, true)  // "book.epub" yEnc (1/1)
+	x.add([]uint64{3}, at, false) // a file of two articles
+	x.add([]uint64{3}, at.Add(time.Minute), false)
+	if _, ok := x.kept[1]; ok || len(x.kept) != 2 {
+		t.Fatalf("kept %v", x.kept)
+	}
+}
+
+// TestCrawlDatesBeside: a date job runs beside a read on the same server, not after it.
+func TestCrawlDatesBeside(t *testing.T) {
+	cr, _ := crawlServer(t, testkit.Faults{DelayFor: func(group, cmd string, first, last int) time.Duration {
+		if cmd == "XOVER" && last-first > 1_000 {
+			return 150 * time.Millisecond
+		}
+		return 0
+	}})
+	cr.SetConnections(6)
+	cr.Hedge = Hedge{After: time.Minute}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go cr.Run(ctx)
+	read, err := cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016-08"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dates, err := cr.Add(JobSpec{Kind: KindDays, Group: "alt.binaries.test", Span: "2016-08"})
+	if err != nil || len(read) != 1 || len(dates) != 1 {
+		t.Fatal(read, dates, err)
+	}
+	state := func(id int) Job {
+		for _, j := range cr.Jobs() {
+			if j.ID == id {
+				return j
+			}
+		}
+		return Job{}
+	}
+	deadline := time.Now().Add(60 * time.Second)
+	both := false // seen running at the same time
+	for (state(dates[0].ID).State != StateDone || state(read[0].ID).State != StateDone) && time.Now().Before(deadline) {
+		both = both || (state(dates[0].ID).State == StateRunning && state(read[0].ID).State == StateRunning)
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !both || state(dates[0].ID).State != StateDone || state(read[0].ID).State != StateDone {
+		t.Fatalf("together %v: %+v\n%+v", both, state(read[0].ID), state(dates[0].ID))
 	}
 }

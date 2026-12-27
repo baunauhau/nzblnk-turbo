@@ -100,3 +100,18 @@ func FuzzSubjectFunctions(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, s string) { checkSame(t, s) })
 }
+
+func TestOneSegment(t *testing.T) {
+	for s, want := range map[string]bool{
+		`[1/3] - "a book.epub" yEnc (1/1) 51234`: true,
+		`"a book.epub" yEnc (01/001)`:            true,
+		`[2/9] - "show.part01.rar" yEnc (1/120)`: false,
+		`(1/1) "x.nfo" yEnc (3/7)`:               false,
+		`Xk3PqzL0aR8vTn2WsY5dE9`:                 false,
+		`"x.nfo" yEnc`:                           false,
+	} {
+		if got := OneSegment(s); got != want {
+			t.Errorf("%q: %v", s, got)
+		}
+	}
+}

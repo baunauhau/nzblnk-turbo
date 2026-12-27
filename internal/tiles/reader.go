@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/baunauhau/nzblnk-turbo/internal/index"
 	"github.com/baunauhau/nzblnk-turbo/internal/nntp"
 	"github.com/baunauhau/nzblnk-turbo/internal/nzb"
 	"github.com/baunauhau/nzblnk-turbo/internal/pool"
@@ -54,6 +55,7 @@ type part struct {
 
 type seenLine struct {
 	hashes  []uint64
+	single  bool // the file is one article "(1/1)": its name is kept though seen once
 	date    time.Time
 	article int
 }
@@ -178,7 +180,7 @@ func readChunks(ctx context.Context, pl *pool.Pool, group string, ranges []nntp.
 			err = conn.OverviewPipelined(cctx, []nntp.Range{pt.r}, func(_, _ int, line []byte) error {
 				last.Store(time.Now().UnixNano())
 				if o, err := nzb.ParseOverview(string(line)); err == nil {
-					lines = append(lines, seenLine{subjectHashes(o.Subject), o.Date, o.Number})
+					lines = append(lines, seenLine{subjectHashes(o.Subject), index.OneSegment(o.Subject), o.Date, o.Number})
 				}
 				n++
 				for d := pt.done.Load(); n > d; d = pt.done.Load() {
