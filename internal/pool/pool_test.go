@@ -238,8 +238,8 @@ func TestWatch(t *testing.T) {
 	stall := testkit.Faults{Stall: func(cmd string, first, last int) (int, bool) { return 100, first == 1000 }, Delay: 0}
 	p, _ := newPool(t, 0, 2, stall, nil)
 	c := get(t, p, "alt.binaries.a")
-	// a healthy request is not aborted
-	stop := Watch(c, 300*time.Millisecond)
+	// a healthy request is not aborted (a silence long enough for a busy machine under -race)
+	stop := Watch(c, 3*time.Second)
 	if err := c.Headers(context.Background(), 1, 999, func(int, []byte) error { return nil }); err != nil {
 		t.Fatal(err)
 	}

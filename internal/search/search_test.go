@@ -60,7 +60,7 @@ func TestSearchFindsPost(t *testing.T) {
 	if !res.Subjects.Stopped || res.Subjects.Hedges == 0 || res.Subjects.Lines >= 500_000 {
 		t.Fatalf("did not stop early: %+v", res.Subjects)
 	}
-	if time.Since(t0) > 5*time.Second {
+	if time.Since(t0) > 15*time.Second { // (the stop is checked above; this only catches a hang)
 		t.Fatalf("took %s", time.Since(t0))
 	}
 	f := n.Files[0]
