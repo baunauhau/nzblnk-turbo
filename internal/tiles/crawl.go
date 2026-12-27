@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/baunauhau/nzblnk-turbo/internal/index"
 	"github.com/baunauhau/nzblnk-turbo/internal/match"
 	"github.com/baunauhau/nzblnk-turbo/internal/nntp"
 	"github.com/baunauhau/nzblnk-turbo/internal/pool"
@@ -457,9 +458,10 @@ func (c *Crawler) mapGroup(ctx context.Context, pl *pool.Pool, dc search.DateCac
 	return fmt.Sprintf("%d months mapped, %s articles in the group", len(targets), short(info.Last-info.First+1)), nil
 }
 
-// mapDays looks up a date point in every day of the job's year or month that has none in
-// the date cache yet (days over, UTC), a month at a time, so a pause keeps the months done.
-// Each day's noon is looked up to within 6 hours: both points around it lie in the day.
+// mapDays looks up a date point in every slot of the date cache (index.SlotHours) of the
+// days of the job's year or month that has none yet (days over, UTC), a month at a time,
+// so a pause keeps the months done. Each slot's middle is looked up to within half a slot:
+// the points around it lie in the slot.
 func (c *Crawler) mapDays(ctx context.Context, pl *pool.Pool, dc search.DateCache, j *Job, p *progress, info nntp.GroupInfo, conns int, limit *atomic.Int32) (string, error) {
 	months := []string{j.Month}
 	if len(j.Month) == 4 {
@@ -468,9 +470,10 @@ func (c *Crawler) mapDays(ctx context.Context, pl *pool.Pool, dc search.DateCach
 			months = append(months, fmt.Sprintf("%s-%02d", j.Month, m))
 		}
 	}
+	slot := int64(index.SlotHours * 3600)
 	have := map[int64]bool{}
 	for _, pt := range dc.Points(j.Group) {
-		have[pt.Date.Unix()/86400] = true
+		have[pt.Date.Unix()/slot] = true
 	}
 	today := c.now().UTC().Truncate(24 * time.Hour)
 	var todo [][]time.Time
@@ -482,8 +485,10 @@ func (c *Crawler) mapDays(ctx context.Context, pl *pool.Pool, dc search.DateCach
 		}
 		var ts []time.Time
 		for d := start; d.Before(start.AddDate(0, 1, 0)) && d.Before(today); d = d.AddDate(0, 0, 1) {
-			if !have[d.Unix()/86400] {
-				ts = append(ts, d.Add(12*time.Hour))
+			for s := d; s.Before(d.Add(24 * time.Hour)); s = s.Add(time.Duration(slot) * time.Second) {
+				if !have[s.Unix()/slot] {
+					ts = append(ts, s.Add(time.Duration(slot)*time.Second/2))
+				}
 			}
 		}
 		if len(ts) > 0 {
@@ -492,13 +497,13 @@ func (c *Crawler) mapDays(ctx context.Context, pl *pool.Pool, dc search.DateCach
 		}
 	}
 	if total == 0 {
-		return "every day has a date point already", nil
+		return "every day has its date points already", nil
 	}
 	p.total.Store(int64(total))
 	done, outside := 0, 0
 	for _, ts := range todo {
 		res, err := search.Dates(ctx, pl, search.DateOptions{Group: j.Group, First: info.First, Last: info.Last,
-			Workers: conns, Tolerance: 6 * time.Hour, MinSpan: 100, Cache: dc, Cap: limit}, ts)
+			Workers: conns, Tolerance: time.Duration(slot) * time.Second / 2, MinSpan: 100, Cache: dc, Cap: limit}, ts)
 		if err != nil {
 			return "", err
 		}
@@ -510,9 +515,9 @@ func (c *Crawler) mapDays(ctx context.Context, pl *pool.Pool, dc search.DateCach
 		done += len(ts)
 		p.read.Store(int64(done))
 	}
-	note := fmt.Sprintf("%d days mapped", total-outside)
+	note := fmt.Sprintf("%d points mapped (%d a day)", total-outside, 24/index.SlotHours)
 	if outside > 0 {
-		note += fmt.Sprintf(" (%d outside the articles the server keeps)", outside)
+		note += fmt.Sprintf(", %d outside the articles the server keeps", outside)
 	}
 	return note, nil
 }

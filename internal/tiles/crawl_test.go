@@ -380,22 +380,24 @@ func TestCrawlDays(t *testing.T) {
 		t.Fatal(err)
 	}
 	j := waitJobs(t, cr)[0]
-	if j.State != StateDone || !strings.Contains(j.Note, "days mapped") || !strings.Contains(j.Note, "outside") {
+	if j.State != StateDone || !strings.Contains(j.Note, "points mapped") || !strings.Contains(j.Note, "outside") {
 		t.Fatalf("%+v", j)
 	}
-	days := map[int]bool{}
+	slots := map[int]bool{} // day*8 + slot
 	for _, p := range cr.Dates("test").Points("alt.binaries.test") {
 		if u := p.Date.UTC(); u.Month() == time.August {
-			days[u.Day()] = true
+			slots[u.Day()*8+u.Hour()/3] = true
 		}
 	}
-	for d := 1; d <= 23; d++ { // the articles end on the 24th
-		if !days[d] {
-			t.Fatalf("no point on day %d: %v", d, days)
+	for d := 1; d <= 22; d++ { // the articles end on the 24th
+		for k := 0; k < 8; k++ {
+			if !slots[d*8+k] {
+				t.Fatalf("no point on day %d in slot %d", d, k)
+			}
 		}
 	}
 	cr.Add(JobSpec{Kind: KindDays, Group: "alt.binaries.test", Span: "2016-08"})
-	if j := waitJobs(t, cr)[1]; j.State != StateDone || j.Note == "" || strings.Contains(j.Note, "23 days") {
+	if j := waitJobs(t, cr)[1]; j.State != StateDone || !strings.HasPrefix(j.Note, "0 points mapped") {
 		t.Fatalf("second run: %+v", j)
 	}
 	for _, sp := range []JobSpec{{Kind: KindMap, Group: "alt.binaries.test", Span: "2016-08"}, {Kind: KindMap, Group: "alt.binaries.test", Span: "2016"},

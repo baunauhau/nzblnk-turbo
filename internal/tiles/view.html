@@ -172,9 +172,10 @@ Click a month for month and year actions, a year to see only that year, the grou
     const dn = daysIn(m), read = g.days[m], today = new Date().toISOString().slice(0, 10);
     if (selDay > dn) selDay = 0;
     let strip = '', dstrip = '';
-    const dated = g.dated[m];
+    const dated = g.dated[m], some = g.dated_some[m];
     for (let d = 1; d <= dn; d++) {
-      dstrip += `<span class="${dated & (1 << (d - 1)) ? 'net' : 'dim'}">${dated & (1 << (d - 1)) ? '•' : '·'}</span>`;
+      const b = 1 << (d - 1);
+      dstrip += dated & b ? '<span class="net">•</span>' : some & b ? '<span class="part">∙</span>' : '<span class="dim">·</span>';
       if (d % 7 === 0) dstrip += ' ';
       const on = d === selDay ? ' on' : '', r = read & (1 << (d - 1));
       const q = !r && J.some(j => j.kind === 'crawl' && j.group === g.name && j.month === mo && (!j.day || j.day === d) && ['queued', 'running', 'paused'].includes(j.state));
@@ -195,12 +196,12 @@ Click a month for month and year actions, a year to see only that year, the grou
     d.innerHTML = `<b>${esc(g.name)}</b>   ${mo}   ~${num(g.articles[m])} articles${g.rough[m] ? ' (guessed: map the months for real counts)' : ''}
 local: ${state} · ${g.records[m]} names · ${size(g.bytes[m])}
 days (UTC): ${strip}  <span class="dim">█ read  ▒ in the queue</span>
-dates:      ${dstrip}  <span class="dim">• ${bits(dated)} of ${dn} days have a date point</span>
+dates:      ${dstrip}  <span class="dim">• ${bits(dated)} of ${dn} days mapped (a point every 3 hours)  <span class="part">∙</span> ${bits(some & ~dated)} partly</span>
 
 from your news server:  ${randomBtn}  ${dayBtn}
                         ${act(`load ${mo}`, {kind: 'crawl', group: g.name, span: mo}, cost(g, [m]))}  ${act(`load ${y}`, {kind: 'crawl', group: g.name, span: y}, cost(g, yearMonths))}  ${loadAll(g)}
                         ${dateAct(`map month ${mo}`, {kind: 'map', group: g.name, span: mo}, 'its start and end')}  ${dateAct(`map months of ${y}`, {kind: 'map', group: g.name, span: y})}
-                        ${dateAct(`map days of ${mo}`, {kind: 'days', group: g.name, span: mo}, `${dn - bits(dated)} without a point`)}  ${dateAct(`map days of ${y}`, {kind: 'days', group: g.name, span: y})}
+                        ${dateAct(`map days of ${mo}`, {kind: 'days', group: g.name, span: mo}, `${dn - bits(dated)} not mapped`)}  ${dateAct(`map days of ${y}`, {kind: 'days', group: g.name, span: y})}
 ${TOOLS}`;
   }
   const rnd = d.querySelector('#rnd');

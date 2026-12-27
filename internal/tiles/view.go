@@ -27,14 +27,15 @@ const FirstMonth = "2009-01"
 
 // ViewGroup is one group in the view: per month from FirstMonth to the current month.
 type ViewGroup struct {
-	Name     string    `json:"name"`
-	Articles []float64 `json:"articles"` // estimated articles per month (0 = unknown or none)
-	Rough    []bool    `json:"rough"`    // the estimate interpolates over more than a month
-	Days     []uint64  `json:"days"`     // days read: bit d-1 = day d (UTC)
-	Dated    []uint64  `json:"dated"`    // days with a date point (of the server with the most), same bits
-	Imported []bool    `json:"imported"` // names from the local header index (extent unknown)
-	Records  []int     `json:"records"`
-	Bytes    []int64   `json:"bytes"`
+	Name      string    `json:"name"`
+	Articles  []float64 `json:"articles"`   // estimated articles per month (0 = unknown or none)
+	Rough     []bool    `json:"rough"`      // the estimate interpolates over more than a month
+	Days      []uint64  `json:"days"`       // days read: bit d-1 = day d (UTC)
+	Dated     []uint64  `json:"dated"`      // days with a date point in every slot of the cache (of the server with the most), same bits
+	DatedSome []uint64  `json:"dated_some"` // days with a date point in some slots
+	Imported  []bool    `json:"imported"`   // names from the local header index (extent unknown)
+	Records   []int     `json:"records"`
+	Bytes     []int64   `json:"bytes"`
 	// Need: estimated bytes of all its tiles when complete; NamesPerArticle the rate used
 	Need            int64   `json:"need"`
 	NamesPerArticle float64 `json:"names_per_article"`
@@ -72,7 +73,7 @@ func BuildView(st *Store, cacheDir string, connections int, now time.Time, live 
 	get := func(name string) *ViewGroup {
 		g := groups[name]
 		if g == nil {
-			g = &ViewGroup{Name: name, Articles: make([]float64, n), Rough: make([]bool, n), Days: make([]uint64, n), Dated: make([]uint64, n),
+			g = &ViewGroup{Name: name, Articles: make([]float64, n), Rough: make([]bool, n), Days: make([]uint64, n), Dated: make([]uint64, n), DatedSome: make([]uint64, n),
 				Imported: make([]bool, n), Records: make([]int, n), Bytes: make([]int64, n)}
 			groups[name] = g
 		}
@@ -100,10 +101,21 @@ func BuildView(st *Store, cacheDir string, connections int, now time.Time, live 
 	}
 	for name, pts := range best {
 		g := get(name)
+		slots := map[int64]int{} // day -> slots with a point
+		seen := map[int64]bool{}
 		for _, pt := range pts {
-			if u := pt.Date.UTC(); !u.Before(first) {
+			if s := pt.Date.Unix() / (index.SlotHours * 3600); !seen[s] {
+				seen[s] = true
+				slots[pt.Date.Unix()/86400]++
+			}
+		}
+		for d, k := range slots {
+			if u := time.Unix(d*86400, 0).UTC(); !u.Before(first) {
 				if i := monthIndex(first, u); i < n {
-					g.Dated[i] |= 1 << (u.Day() - 1)
+					g.DatedSome[i] |= 1 << (u.Day() - 1)
+					if k >= 24/index.SlotHours {
+						g.Dated[i] |= 1 << (u.Day() - 1)
+					}
 				}
 			}
 		}

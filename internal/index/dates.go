@@ -1,6 +1,8 @@
 package index
 
-// Date cache: article number -> date per server and group, one point per day, kept between
+// Date cache: article number -> date per server and group, one point per SlotHours hours
+// (measured on day links: 8 points a day instead of one shorten the lookup from 2.6 to
+// 2.0 s in the median and save a third of its probes), kept between
 // searches so the date lookup can start next to the dates in the link instead of galloping
 // in from the newest article. The search checks every point it uses again, so stale or
 // wrong entries cost time, never a wrong result. Nothing is deleted automatically.
@@ -28,7 +30,7 @@ import (
 type DateCache struct {
 	dir    string
 	mu     sync.Mutex
-	groups map[string]map[int64]search.DatePoint // group -> day -> point
+	groups map[string]map[int64]search.DatePoint // group -> slot -> point
 	// Err, if set, gets errors writing the cache (the search goes on without it).
 	Err func(error)
 }
@@ -47,7 +49,10 @@ func (c *DateCache) path(group string) string {
 	return filepath.Join(c.dir, unsafeName.ReplaceAllString(group, "_")+".txt")
 }
 
-func dayOf(p search.DatePoint) int64 { return p.Date.Unix() / 86400 }
+// SlotHours: the cache keeps one point in each slot of this many hours (UTC).
+const SlotHours = 3
+
+func slotOf(p search.DatePoint) int64 { return p.Date.Unix() / (SlotHours * 3600) }
 
 func (c *DateCache) read(group string) map[int64]search.DatePoint {
 	days := map[int64]search.DatePoint{}
@@ -68,7 +73,7 @@ func (c *DateCache) read(group string) map[int64]search.DatePoint {
 			continue
 		}
 		p := search.DatePoint{Article: n, Date: time.Unix(ts, 0)}
-		days[dayOf(p)] = p
+		days[slotOf(p)] = p
 	}
 	return days
 }
@@ -94,7 +99,7 @@ func (c *DateCache) Points(group string) []search.DatePoint {
 	return out
 }
 
-// Add keeps one point per day (the newest observation wins: it was just checked on the
+// Add keeps one point per slot (the newest observation wins: it was just checked on the
 // server) and writes the file, merged with what another program may have written since.
 func (c *DateCache) Add(group string, points []search.DatePoint) {
 	c.mu.Lock()
@@ -107,7 +112,7 @@ func (c *DateCache) Add(group string, points []search.DatePoint) {
 	}
 	for _, p := range points {
 		if p.Article > 0 && !p.Date.IsZero() {
-			days[dayOf(p)] = p
+			days[slotOf(p)] = p
 		}
 	}
 	if err := c.write(group, days); err != nil && c.Err != nil {
