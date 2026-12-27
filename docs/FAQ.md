@@ -140,12 +140,16 @@ Programm. Konfiguration, Caches und Logs bleiben. Mehr in [INSTALL.md](INSTALL.m
    - Die Gruppen werden nacheinander gelesen, die kleinste zuerst: Crossposts sind
      dieselben Artikel, und in der kleinsten Gruppe ist ein Post am schnellsten komplett.
    - Gelesen wird vom Datum nach außen; ein großes Fenster wird zuerst grob abgetastet.
+     Hat der Link nur einen Tag als Datum, beginnt die Suche um 16 Uhr dieses Tages und
+     liest bis 4 Stunden danach (Posts kommen vor dem Forenbeitrag, meist nachmittags).
    - Sind alle Teile aller Dateien gefunden, ist Schluss, auch für die übrigen Gruppen.
 4. **Weitere Server**, falls eingerichtet, nur solange noch nichts Vollständiges da ist
    (siehe [Mehrere Server](#mehrere-server)).
-5. **Fenster verdoppeln?** War im Zeitfenster nichts Vollständiges, fragt das Programm
-   einmal, ob es ein doppelt so großes Fenster durchsuchen soll. Enter oder 5 Sekunden
-   Warten heißt Ja, `n` heißt Nein. Gelesen werden dann nur die neuen Ränder.
+5. **Fenster verdoppeln:** Wurde im Zeitfenster nichts gefunden, sucht das Programm ohne
+   Rückfrage ein doppelt so großes Fenster ab (nur die neuen Ränder). Ist auch dort nichts,
+   fragt es, ob es ein viermal so großes absuchen soll: Enter heißt Ja, `n` oder 10 Sekunden
+   Warten heißt Nein. Ein unvollständig gefundener Post wird nicht breiter gesucht; seine
+   übrigen Gruppen werden nur eine Stunde vor und nach ihm gelesen.
 6. **Prüfen und abliefern:** Es gewinnt die beste NZB, vollständig vor unvollständig,
    dann die mit den wenigsten fehlenden Teilen. Haben mehrere Quellen je einen Teil
    desselben Posts gefunden, setzt das Programm sie zu einer NZB zusammen (siehe
@@ -162,7 +166,7 @@ Fenster kostet nur dann Zeit, wenn der Post fehlt oder das Datum im Link falsch 
 **Warum dauert eine Suche manchmal viel länger, obwohl das Datum stimmt?** Meist, weil
 die grobe Stichprobe den Post verfehlt hat. In einem großen Fenster liest das Programm
 zuerst ein paar Zeilen an Punkten, die über das ganze Fenster verteilt sind
-(„Schiffe versenken“). Die Punkte liegen etwa 5 Minuten Datenverkehr der Gruppe
+(„Schiffe versenken“). Die Punkte liegen etwa 2,5 Minuten Datenverkehr der Gruppe
 auseinander: Ein Post, dessen Upload länger gedauert hat, wird in der ersten Runde
 getroffen, egal wo er liegt.
 

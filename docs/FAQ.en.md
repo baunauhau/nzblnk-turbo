@@ -135,13 +135,17 @@ and logs stay. More in [INSTALL.md](INSTALL.md#uninstall).
    - If the local index knows the post name, the hours around that time are read first.
    - The groups are read one after the other, the smallest first: crossposts are the same
      articles, and in the smallest group a post is complete soonest.
-   - Reading goes outward from the date; a large window is sampled coarsely first.
+   - Reading goes outward from the date; a large window is sampled coarsely first. When the
+     link gives a day only, the search starts at 16:00 that day and reads up to 4 hours
+     after it (posts come before the forum post, mostly in the afternoon).
    - Once every part of every file is found, it stops, also for the remaining groups.
 4. **Further servers**, if set up, only while nothing complete has been found (see
    [Several servers](#several-servers)).
-5. **Double the window?** If the time window held nothing complete, the program asks once
-   whether to search a window twice as large. Enter or waiting 5 seconds means yes, `n`
-   means no. Only the new edges are read.
+5. **Doubling the window:** if nothing was found in the time window, the program searches
+   one twice as large without asking (only the new edges). If that holds nothing either, it
+   asks whether to search one 4 times as large: Enter means yes, `n` or waiting 10 seconds
+   means no. A post found incomplete is not searched wider; its other groups are read only
+   one hour before and after it.
 6. **Checking and delivering:** the best NZB wins, complete before incomplete, then the
    one with the fewest missing parts. When several sources each found part of the same
    post, the program puts them together into one NZB (see
@@ -158,7 +162,7 @@ costs time when the post is missing or the date in the link is wrong.
 **Why does a search sometimes take much longer, although the date is right?** Mostly
 because the coarse sampling missed the post. In a large window the program first reads a
 few lines at points spread over the whole window ("battleship"). The points lie about
-5 minutes of the group's traffic apart, so a post that took longer than that to upload is
+2.5 minutes of the group's traffic apart, so a post that took longer than that to upload is
 hit in the first round, wherever it lies.
 
 - **When sampling misses:** a post uploaded faster than that (several GB in a minute or

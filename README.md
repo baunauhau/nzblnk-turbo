@@ -89,7 +89,7 @@ stated with its case, and otherwise estimates for a typical search.
    compressed that way. Commands, formats and measurements:
    [docs/compression.md](docs/compression.md).
 2. **Start at the date, read outward.** The program turns the date of the link into an
-   article number with a few parallel probes (a few seconds), then reads 5,000-article
+   article number with a few parallel probes (a few seconds), then reads 2,500-article
    chunks in order of their distance to it. *A post near its date is reached in seconds
    instead of after the whole window.*
 3. **Stop when complete.** The subjects carry file and part counters
