@@ -50,6 +50,9 @@ type FindRequest struct {
 	Groups []string
 	// From..To is the search window, Center the time the post was most likely made.
 	From, To, Center time.Time
+	// Also (zero = none): a second start, read outward from at the same pace in time as
+	// Center (a link with a day only: the morning as well as noon)
+	Also             time.Time
 	Workers          int
 	StopWhenComplete bool
 	Probing          bool        // battleship probing in large windows
@@ -85,7 +88,9 @@ type Plan struct {
 	Group       string
 	First, Last int
 	Center      int
-	Rate        float64 // articles per second in the window (0 = unknown)
+	Rate        float64     // articles per second in the window (0 = unknown)
+	Also        int         // the article at FindRequest.Also (0 = none)
+	times       []DatePoint // the dates the lookup saw, by article (for the pace of two starts)
 	FromIndex   bool
 	err         error
 	lazy        bool // not planned yet
@@ -260,7 +265,10 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 		detail("Searching %s: articles %d to %d (%d), starting at %d", plan.Group, plan.First, plan.Last, plan.Size(), plan.Center)
 		sreq := Request{Group: plan.Group, Header: req.Header, First: plan.First, Last: plan.Last,
 			Center: plan.Center, Workers: req.Workers, StopWhenComplete: req.StopWhenComplete, scan: req.scan, Watch: req.Watch,
-			ExactCenter: req.ExactCenter && !plan.FromIndex}
+			ExactCenter: req.ExactCenter && !plan.FromIndex, Also: plan.Also, Times: plan.times}
+		if plan.Also > 0 {
+			detail("%s: also starting at %d", plan.Group, plan.Also)
+		}
 		sreq.scan.Trace = req.Detail != nil // every request in the debug log
 		if d, ok := req.Done[plan.Group]; ok {
 			sreq.Skip, sreq.Known = [2]int{d.First, d.Last}, d.Hits
@@ -485,6 +493,7 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 		nreq := req
 		nreq.Workers = max(2, req.Workers/4/max(1, len(rest)))
 		nreq.dateLate = &wg
+		nreq.Also = time.Time{} // around the files found: one start
 		from, to, center := postSpan[0].Add(-narrowMargin), postSpan[1].Add(narrowMargin), postSpan[0]
 		for _, i := range rest {
 			if narrowed[i] != nil || rangeErrs[i] != nil {
@@ -588,7 +597,12 @@ func planGroup(ctx context.Context, p *pool.Pool, req FindRequest, group string,
 	var st DateStats
 	o.Stats = &st
 	t0 := time.Now()
-	res, err := Dates(ctx, p, o, []time.Time{from, to, center})
+	targets := []time.Time{from, to, center}
+	also := !req.Also.IsZero() && req.Also.After(from) && req.Also.Before(to)
+	if also {
+		targets = append(targets, req.Also)
+	}
+	res, err := Dates(ctx, p, o, targets)
 	if req.Detail != nil {
 		req.Detail(fmt.Sprintf("dates %s: %s, %d probes (%d checks, %d map), err %v", group,
 			time.Since(t0).Round(time.Millisecond), st.Probes, st.Checks, st.Map, err))
@@ -601,6 +615,16 @@ func planGroup(ctx context.Context, p *pool.Pool, req FindRequest, group string,
 		return pl
 	}
 	pl.First, pl.Last, pl.Center = res[0].Low.Article, res[1].High.Article, interpolate(res[2])
+	if also && len(res) > 3 {
+		if a := interpolate(res[3]); a > pl.First && a < pl.Last && a != pl.Center {
+			pl.Also = a
+			pts := slices.Clone(st.Points)
+			for _, b := range res {
+				pts = append(pts, b.Low, b.High)
+			}
+			pl.times = risingDates(pts)
+		}
+	}
 	lo, hi := res[0].Low.Date, res[1].High.Date
 	if hi.IsZero() { // the window reaches the newest article
 		hi = time.Now()
@@ -609,6 +633,34 @@ func planGroup(ctx context.Context, p *pool.Pool, req FindRequest, group string,
 		pl.Rate = float64(pl.Size()) / d
 	}
 	return pl
+}
+
+// risingDates: the points with a date, by article, keeping only those whose dates rise
+// (posters' clocks jitter).
+func risingDates(pts []DatePoint) []DatePoint {
+	sort.Slice(pts, func(i, j int) bool { return pts[i].Article < pts[j].Article })
+	var out []DatePoint
+	for _, p := range pts {
+		if p.Date.IsZero() || (len(out) > 0 && (p.Article == out[len(out)-1].Article || p.Date.Before(out[len(out)-1].Date))) {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// dateAt: the time of article n between the points (rising, by article), in Unix seconds.
+func dateAt(pts []DatePoint, n int) float64 {
+	i := sort.Search(len(pts), func(i int) bool { return pts[i].Article >= n })
+	switch {
+	case i == 0:
+		return float64(pts[0].Date.Unix())
+	case i == len(pts):
+		return float64(pts[len(pts)-1].Date.Unix())
+	}
+	a, b := pts[i-1], pts[i]
+	f := float64(n-a.Article) / float64(b.Article-a.Article)
+	return float64(a.Date.Unix()) + f*float64(b.Date.Unix()-a.Date.Unix())
 }
 
 // quantiles: n, p10, p50, p90, p99 and max of request times, for the debug log.

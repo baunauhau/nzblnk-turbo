@@ -487,3 +487,43 @@ func TestPackTrace(t *testing.T) {
 		t.Fatalf("%s\nwant %s", g, want)
 	}
 }
+
+func TestRisingDatesAndDateAt(t *testing.T) {
+	t0 := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	pts := risingDates([]DatePoint{{5000, t0.Add(time.Hour)}, {1000, t0}, {3000, t0.Add(2 * time.Hour)}, {9000, t0.Add(5 * time.Hour)},
+		{9000, t0.Add(6 * time.Hour)}, {7000, time.Time{}}})
+	if len(pts) != 3 || pts[0].Article != 1000 || pts[1].Article != 3000 || pts[2].Article != 9000 {
+		t.Fatalf("%v", pts) // 5000 (earlier than 3000), the second 9000 and the undated 7000 are left out
+	}
+	if got := dateAt(pts, 2000); got != float64(t0.Add(time.Hour).Unix()) {
+		t.Fatalf("between: %v", got)
+	}
+	if dateAt(pts, 1) != float64(t0.Unix()) || dateAt(pts, 99_999) != float64(t0.Add(5*time.Hour).Unix()) {
+		t.Fatal("outside the points")
+	}
+}
+
+// TestFindAlso: a small post 10 h before the start; a second start at its time finds it
+// after a few chunks, a single start only after reading the hours in between on both sides.
+func TestFindAlso(t *testing.T) {
+	g := crossGroup("alt.binaries.day", 1_000_000, time.Second, 1, nil)
+	p, _ := findSetup(t, g)
+	read := func(also bool) int {
+		req, log := findReq(g.Name)
+		post := dateBase.Add(postAt)
+		req.From, req.To, req.Center = post.Add(-4*time.Hour), post.Add(14*time.Hour), post.Add(10*time.Hour)
+		req.Workers = 4 // few chunks at once: the order shows
+		if also {
+			req.Also = post.Add(-time.Minute)
+		}
+		res, err := Find(context.Background(), p, req)
+		if err != nil || !res.Complete {
+			t.Fatalf("also %v: %v %v\n%s", also, err, res.Complete, strings.Join(*log, "\n"))
+		}
+		return res.Groups[0].Result.ReadToFirst
+	}
+	one, two := read(false), read(true)
+	if two > 20_000 || one < 50_000 {
+		t.Fatalf("read to the first hit: one start %d, two %d", one, two)
+	}
+}

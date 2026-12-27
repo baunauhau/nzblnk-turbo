@@ -3,6 +3,7 @@ package search
 import (
 	"context"
 	"fmt"
+	"math"
 	"sort"
 	"time"
 
@@ -30,6 +31,10 @@ type Request struct {
 	// ExactCenter: Center is where the post was made (the link gives its exact time), not a
 	// guess: most workers scan outward at once, only a few probe the window.
 	ExactCenter bool
+	// Also (0 = none): a second start, read outward from at the same pace in time as Center
+	// (Times: dates by article for that pace; without them the same pace in articles)
+	Also  int
+	Times []DatePoint
 	// Subjects, if set, gets every subject read (for the header index).
 	Subjects func(num int, subject []byte)
 	// Skip: articles an earlier search of this header has read (zero = none); Known: the
@@ -90,6 +95,18 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (res Result, err err
 	}
 	o := req.scan
 	o.First, o.Last, o.Center, o.Workers, o.Skip = req.First, req.Last, req.Center, req.Workers, req.Skip
+	if a, c := req.Also, req.Center; a > 0 && c > 0 && a != c {
+		pos := func(n int) float64 { return float64(n) }
+		if len(req.Times) >= 2 {
+			pts := req.Times
+			pos = func(n int) float64 { return dateAt(pts, n) }
+		}
+		pa, pc := pos(a), pos(c)
+		o.Rank = func(lo, hi int) float64 {
+			m := pos((lo + hi) / 2)
+			return math.Min(math.Abs(m-pc), math.Abs(m-pa))
+		}
+	}
 	if req.ProbeSpacing > 0 {
 		center := req.Center
 		if center <= 0 || center > req.Last {
