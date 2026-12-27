@@ -70,11 +70,12 @@ apply from the next link on.
 
 **How do I open the configuration and the logs?** Without looking for the folders:
 - **Linux:** application menu, "nzblnk-turbo config" and "nzblnk-turbo logs" (made by
-  `--install`; "nzblnk-turbo uninstall" is there too).
+  `--install`; "nzblnk-turbo index", "nzblnk-turbo update" and "nzblnk-turbo uninstall"
+  are there too).
 - **macOS:** open the app in Applications (double-click): a small menu offers "Open
   config", "Open logs", "Set up again" and "Uninstall".
 - **Windows:** Start menu, folder "nzblnk-turbo": "nzblnk-turbo config", "nzblnk-turbo
-  logs", "nzblnk-turbo uninstall".
+  logs", "nzblnk-turbo index", "nzblnk-turbo update", "nzblnk-turbo uninstall".
 - **Everywhere:** `nzblnk-turbo --open-config` (writes a configuration first if there is
   none), `--open-logs`, and `--paths` to show where the program, configuration, caches
   and logs are and what opens nzblnk links.
@@ -107,7 +108,11 @@ in the Trash, on a mounted disk image, in Downloads. Which one gets the links is
 macOS. To fix it: delete old copies, empty the Trash, eject disk images, then open the app
 in Applications once. `--install` and `--uninstall` say when another copy gets the links.
 
-**How do I get a new version?** Install it the same way as the first one. Configuration,
+**How do I get a new version?** On Linux and Windows with the menu entry "nzblnk-turbo
+update" (or `nzblnk-turbo --update`): it asks GitHub for the newest release, downloads the
+archive for your system, checks it against `SHA256SUMS` and replaces the program where it
+is. A running index keeps the old version until it is started again. On a Mac it only
+opens the release page. Or by hand: install it the same way as the first one. Configuration,
 caches and logs stay. On Windows, put the new `nzblnk-turbo.exe` into your folder in
 place of the old one and double-click it; unzipped elsewhere, it takes over the
 configuration, but starts with empty caches.

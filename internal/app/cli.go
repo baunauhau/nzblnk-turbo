@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -31,6 +32,7 @@ import (
 	"github.com/baunauhau/nzblnk-turbo/internal/targets"
 	"github.com/baunauhau/nzblnk-turbo/internal/tiles"
 	"github.com/baunauhau/nzblnk-turbo/internal/ui"
+	"github.com/baunauhau/nzblnk-turbo/internal/update"
 	"github.com/baunauhau/nzblnk-turbo/internal/viz"
 )
 
@@ -153,6 +155,9 @@ const usage = `nzblnk-turbo %s - finds the NZB for an NZBLNK link
                          handling nzblnk links); the program stays
   --open-config          open the configuration in an editor (written first if there is none)
   --open-logs            open the folder of the debug logs
+  --update               download the newest release from GitHub and put it in the place of
+                         this program, after checking its checksum (Linux, Windows; on macOS
+                         the release page opens)
   --paths                show where the program, its configuration, caches and logs are
   --index                show the local index in the browser, and fill it from your news
                          server (on this machine only; closing its window ends it; if it
@@ -205,7 +210,8 @@ func Main(ctx context.Context, env Env, args []string) int {
 	fs.BoolVar(&version, "version", false, "")
 	fs.BoolVar(&install, "install", false, "")
 	fs.BoolVar(&uninstall, "uninstall", false, "")
-	var openConfig, openLogs, paths, indexView bool
+	var openConfig, openLogs, paths, indexView, doUpdate bool
+	fs.BoolVar(&doUpdate, "update", false, "")
 	var indexPort int
 	fs.BoolVar(&indexView, "index", false, "")
 	fs.IntVar(&indexPort, "index-port", 0, "")
@@ -223,7 +229,7 @@ func Main(ctx context.Context, env Env, args []string) int {
 	// started without anything (a double click): set up where it is (Windows, like
 	// nzb-monkey-go), else offer to install
 	if fs.NArg() == 0 && header == "" && importPath == "" && !version && !register && !unregister &&
-		!install && !uninstall && !openConfig && !openLogs && !paths && !indexView && env.Wait {
+		!install && !uninstall && !openConfig && !openLogs && !paths && !indexView && !doUpdate && env.Wait {
 		switch {
 		case env.Portable:
 			install = true
@@ -236,7 +242,10 @@ func Main(ctx context.Context, env Env, args []string) int {
 			}
 		}
 	}
+	update.Cleanup(env.Exe)
 	switch {
+	case doUpdate:
+		return env.done(env.selfUpdate(ctx), 15)
 	case openConfig:
 		return env.openConfig(cfgPath)
 	case openLogs:
@@ -1050,6 +1059,38 @@ func (env Env) indexView(ctx context.Context, cfgPath string, port int) int {
 		u.Error("%v", err)
 		return 1
 	}
+	return 0
+}
+
+// selfUpdate replaces the program with the newest release, if it is newer.
+func (env Env) selfUpdate(ctx context.Context) int {
+	u := env.UI
+	c := &http.Client{Timeout: 2 * time.Minute}
+	r, err := update.Latest(ctx, c)
+	if err != nil {
+		u.Error("Looking for a new version: %v", err)
+		return 1
+	}
+	if !update.Newer(r.Tag, env.Version) {
+		u.Success("nzblnk-turbo %s is up to date (the newest release is %s)", env.Version, r.Tag)
+		return 0
+	}
+	if update.ArchiveName(r.Tag, runtime.GOOS, runtime.GOARCH) == "" {
+		u.Info("nzblnk-turbo %s is out (this is %s): opening its page to download the app", r.Tag, env.Version)
+		if err := env.sys().Open(r.URL, false); err != nil {
+			u.Warn("Opening %s: %v", r.URL, err)
+		}
+		return 0
+	}
+	if !u.Confirm(fmt.Sprintf("nzblnk-turbo %s is out (this is %s). Download it and replace %s?", r.Tag, env.Version, env.Exe), 0, true) {
+		return 0
+	}
+	u.Info("Downloading %s …", r.Tag)
+	if err := update.Install(ctx, c, r, env.Exe); err != nil {
+		u.Error("Update failed, the program is unchanged: %v", err)
+		return 1
+	}
+	u.Success("Updated to %s (%s). A running index keeps the old version until it is started again.", r.Tag, r.URL)
 	return 0
 }
 

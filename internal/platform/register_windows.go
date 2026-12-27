@@ -200,6 +200,8 @@ func menuEntries(m string, d Dirs, exe string) []shortcut {
 		{filepath.Join(m, "nzblnk-turbo logs.lnk"), d.Logs, "", "", "", "The debug logs of nzblnk-turbo"},
 		{filepath.Join(m, "nzblnk-turbo index.lnk"), exe, "--index", filepath.Dir(exe), exe + ",0",
 			"The local index of post names in the browser; closing its window ends it"},
+		{filepath.Join(m, "nzblnk-turbo update.lnk"), exe, "--update", filepath.Dir(exe), exe + ",0",
+			"Download the newest version of nzblnk-turbo and put it in place"},
 		{filepath.Join(m, "nzblnk-turbo uninstall.lnk"), exe, "--uninstall", filepath.Dir(exe), exe + ",0",
 			"Stop handling nzblnk links and remove these entries; the folder stays"},
 	}
@@ -274,7 +276,7 @@ func AddEntries(d Dirs, exe, version string) (string, error) {
 	if len(errs) > 0 {
 		return "", errors.New(strings.Join(errs, "; "))
 	}
-	return `Start menu: nzblnk-turbo config, nzblnk-turbo logs, nzblnk-turbo index, nzblnk-turbo uninstall; listed under Installed apps`, nil
+	return `Start menu: nzblnk-turbo config, nzblnk-turbo logs, nzblnk-turbo index, nzblnk-turbo update, nzblnk-turbo uninstall; listed under Installed apps`, nil
 }
 
 func addUninstallEntry(exe, version string) error {

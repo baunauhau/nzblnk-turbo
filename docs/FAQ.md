@@ -73,11 +73,12 @@ gelten ab dem nächsten Link.
 
 **Wie öffne ich Konfiguration und Logs?** Ohne die Ordner zu suchen:
 - **Linux:** im Anwendungsmenü „nzblnk-turbo config“ und „nzblnk-turbo logs“ (legt
-  `--install` an; „nzblnk-turbo uninstall“ steht auch dort).
+  `--install` an; „nzblnk-turbo index“, „nzblnk-turbo update“ und „nzblnk-turbo
+  uninstall“ stehen auch dort).
 - **macOS:** die App in „Programme“ öffnen (Doppelklick): ein kleines Menü bietet
   „Open config“, „Open logs“, „Set up again“ und „Uninstall“.
 - **Windows:** im Startmenü, Ordner „nzblnk-turbo“: „nzblnk-turbo config“, „nzblnk-turbo
-  logs“, „nzblnk-turbo uninstall“.
+  logs“, „nzblnk-turbo index“, „nzblnk-turbo update“, „nzblnk-turbo uninstall“.
 - **Überall:** `nzblnk-turbo --open-config` (schreibt vorher eine Konfiguration, wenn es
   keine gibt), `--open-logs`, und `--paths` zeigt, wo Programm, Konfiguration, Caches und
   Logs liegen und was nzblnk-Links öffnet.
@@ -110,8 +111,12 @@ Welche die Links bekommt, entscheidet macOS. Hilfe: alte Kopien löschen, den Pa
 leeren, Disk-Images auswerfen, dann die App in „Programme“ einmal öffnen. `--install`
 und `--uninstall` sagen, wenn eine andere Kopie die Links bekommt.
 
-**Wie bekomme ich eine neue Version?** Genauso installieren wie die erste.
-Konfiguration, Caches und Logs bleiben. Unter Windows die neue `nzblnk-turbo.exe` in
+**Wie bekomme ich eine neue Version?** Unter Linux und Windows mit dem Menüeintrag
+„nzblnk-turbo update“ (oder `nzblnk-turbo --update`): Er fragt GitHub nach dem neuesten
+Release, lädt das Archiv für dein System, prüft es gegen `SHA256SUMS` und ersetzt das
+Programm an seinem Platz. Ein laufender Index behält die alte Version bis zum nächsten
+Start. Auf dem Mac öffnet er nur die Release-Seite. Oder von Hand: genauso installieren
+wie die erste. Konfiguration, Caches und Logs bleiben. Unter Windows die neue `nzblnk-turbo.exe` in
 deinem Ordner gegen die alte tauschen und doppelklicken; woanders entpackt übernimmt sie
 die Konfiguration, beginnt aber mit leeren Caches.
 

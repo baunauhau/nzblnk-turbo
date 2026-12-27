@@ -159,6 +159,8 @@ var menuEntries = []menuEntry{
 		"folder", false},
 	{"nzblnk-turbo-index.desktop", "nzblnk-turbo index", "The local index of post names in the browser; closing its window ends it",
 		"--index", "system-search", true},
+	{"nzblnk-turbo-update.desktop", "nzblnk-turbo update", "Download the newest version of nzblnk-turbo and put it in place",
+		"--update", "system-software-update", true},
 	{"nzblnk-turbo-uninstall.desktop", "nzblnk-turbo uninstall", "Stop handling nzblnk links and remove nzblnk-turbo",
 		"--uninstall", "edit-delete", true},
 }
@@ -195,7 +197,7 @@ Categories=Network;Utility;
 		}
 	}
 	updateDB(apps)
-	return "Application menu: nzblnk-turbo config, nzblnk-turbo logs, nzblnk-turbo index, nzblnk-turbo uninstall", nil
+	return "Application menu: nzblnk-turbo config, nzblnk-turbo logs, nzblnk-turbo index, nzblnk-turbo update, nzblnk-turbo uninstall", nil
 }
 
 // RemoveEntries takes the entries of AddEntries out of the application menu.
