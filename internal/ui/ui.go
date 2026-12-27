@@ -171,6 +171,14 @@ func (t *Terminal) readLine(timeout time.Duration) (string, bool) {
 	}
 }
 
+// WaitEnter waits for Enter, at most timeout; it says whether Enter came. It reads through
+// the same background reader as the questions (a reader of its own would not see the keys
+// that reader takes).
+func (t *Terminal) WaitEnter(timeout time.Duration) bool {
+	_, ok := t.readLine(timeout)
+	return ok
+}
+
 // startReading reads the input in the background, for all questions: what is typed after
 // a question timed out answers the next one rather than being lost.
 func (t *Terminal) startReading() {

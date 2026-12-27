@@ -560,6 +560,19 @@ func downloaderFor(cfg config.Config) targets.Downloader {
 	return d
 }
 
+// enterWaiter: a console that reads the keys itself (ui.Terminal), so waiting for Enter must
+// go through it.
+type enterWaiter interface{ WaitEnter(time.Duration) bool }
+
+// WaitEnter of the logging console: that of the console it wraps.
+func (l *logUI) WaitEnter(d time.Duration) bool {
+	if w, ok := l.Console.(enterWaiter); ok {
+		return w.WaitEnter(d)
+	}
+	time.Sleep(d)
+	return false
+}
+
 // done keeps a terminal window open for a moment, so the result can be read; Enter or
 // Ctrl+C closes it at once (Ctrl+C is caught for the search, so a plain sleep ignored it).
 func (env Env) done(code, seconds int) int {
@@ -573,7 +586,13 @@ func (env Env) done(code, seconds int) int {
 	env.UI.Info("Enter or Ctrl+C closes this window (else it closes in %d s)", seconds)
 	enter := make(chan struct{})
 	go func() {
-		bufio.NewReader(os.Stdin).ReadString('\n')
+		if w, ok := env.UI.(enterWaiter); ok {
+			if !w.WaitEnter(time.Duration(seconds) * time.Second) {
+				return
+			}
+		} else {
+			bufio.NewReader(os.Stdin).ReadString('\n')
+		}
 		close(enter)
 	}()
 	sig := make(chan os.Signal, 1)
