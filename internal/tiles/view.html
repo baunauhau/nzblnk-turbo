@@ -14,14 +14,26 @@ button,input{font:inherit;background:#222;color:var(--fg);border:1px solid #444;
 button:hover:not(:disabled){border-color:#999}
 button:disabled{color:#666;border-color:#333;cursor:default}
 .box{border:1px solid #333;padding:8px;margin-top:10px;white-space:pre}
+.row{display:flex;gap:10px;align-items:stretch;flex-wrap:wrap}
+.row>.box{margin-top:10px;margin-bottom:0}
+.row>.box:first-child{flex:1 1 auto}
+#hits{white-space:pre-wrap}
 #daymap{margin-top:6px} .dmg{position:relative;margin:6px 0 2px} .dmg canvas{display:block;image-rendering:pixelated} .dmg canvas.glow{position:absolute;left:0;pointer-events:none}
 </style></head><body>
 <pre id="gone" class="box bad" style="display:none">The index has stopped (its window was closed, or stop was pressed): this page does nothing any more.
 Start it again from the menu (nzblnk-turbo index) or with: nzblnk-turbo --index</pre>
 <pre id="top">loading …</pre>
-<pre class="box">find a header: <input id="q" size="60" placeholder="header from an nzblnk link"> <button id="go">look up</button>    add a group: <input id="ng" size="28" placeholder="alt.binaries.…"> <button id="add">📅 map its months</button>
-<span id="hits" class="dim">Looks only in the tiles on this machine; nothing leaves it.</span>
-<button id="mapall" disabled>📅 map the months of all groups</button> <span class="dim">article counts per month for every group (a few minutes each; searches then find their window faster)</span></pre>
+<div class="row">
+<pre class="box">find a header
+<input id="q" size="48" placeholder="header from an nzblnk link"> <button id="go">look up</button>
+<span id="hits" class="dim">Looks only in the tiles on this machine; nothing leaves it.</span></pre>
+<pre class="box">add a group
+<input id="ng" size="28" placeholder="alt.binaries.…"> <button id="add">📅 map its months</button></pre>
+<pre class="box">all groups
+<button id="mapall" disabled>📅 map the months of all groups</button>
+<span class="dim">article counts per month (a few minutes each;
+searches then find their window faster)</span></pre>
+</div>
 <pre id="map"></pre>
 <pre class="box" id="dmbox"><button id="dmtoggle">🗺 day map</button>  <span id="dminfo" class="dim">every day of every group as a cell (a row per year; its 8 pixel rows are the 3-hour date slots): what was just read or dated lights up</span><div id="daymap"></div></pre>
 <pre id="detail" class="box">Click a month, a group name or a year (group and year combine).</pre>
@@ -159,6 +171,12 @@ function act(label, spec, articles) {
   const dis = !V.crawl || articles <= 0 ? ' disabled' : '';
   return `<button data-job='${esc(JSON.stringify(spec))}'${dis}>📥 ${esc(label + est)}</button>`;
 }
+// checkAct: a button for a check of days read (3 samples of 3,000 lines a day)
+const CHECK_LINES = 9000;
+function checkAct(label, spec, days) {
+  const est = days > 0 ? ` ${days} day${days > 1 ? 's' : ''} ~${size(days * CHECK_LINES * BYTES_PER_LINE)}` : ' (nothing read)';
+  return `<button data-job='${esc(JSON.stringify(spec))}'${V.crawl && days > 0 ? '' : ' disabled'} title="reads samples of the days read and compares their names with the index: days that miss names (an older version kept fewer, a read went wrong) are read again">🔎 ${esc(label + est)}</button>`;
+}
 // dateServer: the server date jobs run on (date points are per server: article numbers differ)
 let dateServer = '';
 const onServer = spec => dateServer && V.servers && V.servers.length > 1 && dateServer !== V.servers[0].host ? {...spec, server: dateServer} : spec;
@@ -167,7 +185,7 @@ function dateAct(label, spec, note) {
   spec = onServer(spec);
   return `<button data-job='${esc(JSON.stringify(spec))}'${V.crawl ? '' : ' disabled'} title="date points: where the months or days start on your server (faster direct searches, real article counts)">📅 ${esc(label)}${note ? ` <span class="dim">${esc(note)}</span>` : ''}</button>`;
 }
-const TOOLS = '<span class="dim">📅 dates: where months or days start (faster searches, article counts)   📥 names: read the post names</span>';
+const TOOLS = '<span class="dim">📅 dates: where months or days start (faster searches, article counts)   📥 names: read the post names   🔎 check: samples of the days read; days missing names are read again</span>';
 function detail() {
   if (!sel || !V) return;
   const d = $('detail');
@@ -183,7 +201,7 @@ function detail() {
     const allBtn = `<button id="allyear"${V.crawl && todo.length ? '' : ' disabled'}>${esc(`queue ${y} in all groups (${todo.length})`)}${total > 0 ? ` ~${dur(total / (V.connections * V.rate))}, ~${size(total * BYTES_PER_LINE)} download, ~${size(space)} on disk` : ' complete'}</button>`;
     const gy = V.groups[sel.g];
     d.innerHTML = sel.g !== null ? `<b>${y}</b>   ${row(gy)}
-                                                ${dateAct(`map months of ${y}`, {kind: 'map', group: gy.name, span: y})}  ${dateAct(`map days of ${y}`, {kind: 'days', group: gy.name, span: y})}
+                                                ${dateAct(`map months of ${y}`, {kind: 'map', group: gy.name, span: y})}  ${dateAct(`map days of ${y}`, {kind: 'days', group: gy.name, span: y})}  ${checkAct(`check ${y}`, {kind: 'check', group: gy.name, span: y}, ms.reduce((n, i) => n + bits(gy.days[i]), 0))}
 ${TOOLS}
 
 Click a month for its days, another year to switch, the year or the group name again to drop it.`
@@ -201,7 +219,7 @@ Click a month for its days, another year to switch, the year or the group name a
   if (sel.month === null) {
     d.innerHTML = `<b>${esc(g.name)}</b>   ~${num(sum(g.articles))} articles · ${sum(g.records)} names · ${size(sum(g.bytes))} / ~${size(g.need)} (${(g.names_per_article * 1000).toFixed(1)} names per 1,000 articles, ${g.names_per_article === 0.003 ? 'assumed' : 'measured'})
 
-from your news server:  ${dateAct('map its months', {kind: 'map', group: g.name}, 'article counts per month, a few minutes')}  ${loadAll(g)}
+from your news server:  ${dateAct('map its months', {kind: 'map', group: g.name}, 'article counts per month, a few minutes')}  ${loadAll(g)}  ${checkAct('check', {kind: 'check', group: g.name}, g.days.reduce((n, x) => n + bits(x), 0))}
 ${TOOLS}
 
 Click a month for month and year actions, a year to see only that year, the group name again to drop it.`;
@@ -231,7 +249,7 @@ Click a month for month and year actions, a year to see only that year, the grou
       !(read & (1 << (d - 1))) && !busy.some(j => j.day === d) && `${mo}-${String(d).padStart(2, '0')}` < today);
     const randomBtn = `<button id="rnd"${V.crawl && open.length ? '' : ' disabled'}>random day (${open.length} open)</button>`;
     const dayBtn = !selDay ? '<span class="dim">(click a day to load just that day)</span>'
-      : read & (1 << (selDay - 1)) ? `<span class="dim">${dayStr} is read</span>`
+      : read & (1 << (selDay - 1)) ? `<span class="dim">${dayStr} is read</span> ${checkAct(`check ${dayStr}`, {kind: 'check', group: g.name, span: dayStr}, 1)}`
       : dayStr >= today ? `<span class="dim">${dayStr} is not over yet (UTC)</span>`
       : act(`load ${dayStr}`, {kind: 'crawl', group: g.name, span: dayStr}, g.articles[m] / dn);
     d.innerHTML = `<b>${esc(g.name)}</b>   ${mo}   ~${num(g.articles[m])} articles${g.rough[m] ? ' (guessed: map the months for real counts)' : ''}
@@ -240,7 +258,7 @@ days (UTC): ${strip}  <span class="full">█</span> <span class="dim">read</span
 dates:      ${dstrip}  <span class="dim">• ${bits(dated)} of ${dn} days mapped (a point every 3 hours)  <span class="dot">∙</span> ${bits(some & ~dated)} partly</span>
 
 from your news server:  ${randomBtn}  ${dayBtn}
-                        ${act(`load ${mo}`, {kind: 'crawl', group: g.name, span: mo}, cost(g, [m]))}  ${act(`load ${y}`, {kind: 'crawl', group: g.name, span: y}, cost(g, yearMonths))}  ${loadAll(g)}
+                        ${act(`load ${mo}`, {kind: 'crawl', group: g.name, span: mo}, cost(g, [m]))}  ${act(`load ${y}`, {kind: 'crawl', group: g.name, span: y}, cost(g, yearMonths))}  ${loadAll(g)}  ${checkAct(`check ${mo}`, {kind: 'check', group: g.name, span: mo}, bits(read))}
                         ${dateAct(`map month ${mo}`, {kind: 'map', group: g.name, span: mo}, 'its start and end')}  ${dateAct(`map months of ${y}`, {kind: 'map', group: g.name, span: y})}
                         ${dateAct(`map days of ${mo}`, {kind: 'days', group: g.name, span: mo}, `${dn - bits(dated)} not mapped`)}  ${dateAct(`map days of ${y}`, {kind: 'days', group: g.name, span: y})}
 ${TOOLS}`;
@@ -273,7 +291,9 @@ function renderJobs() {
   const list = [...todo.slice(0, MAXTODO), ...ended];
   for (const j of list) {
     if (j === ended[0] && todo.length > MAXTODO) s += `<span class="dim">… and ${todo.length - MAXTODO} more queued</span>\n`;
-    const what = j.kind === 'map' ? `📅 map months ${j.month || ''}  ${j.group}` : j.kind === 'days' ? `📅 map days ${j.month}  ${j.group}` : `📥 read ${j.day ? `${j.month}-${String(j.day).padStart(2, "0")}` : j.month}  ${j.group}`;
+    const when = j.day ? `${j.month}-${String(j.day).padStart(2, "0")}` : j.month;
+    const what = j.kind === 'map' ? `📅 map months ${j.month || ''}  ${j.group}` : j.kind === 'days' ? `📅 map days ${j.month}  ${j.group}`
+      : j.kind === 'check' ? `🔎 check ${when}  ${j.group}` : `📥 read ${j.again ? 'again ' : ''}${when}  ${j.group}`;
     const on = V && V.servers && V.servers.length > 1 && j.server ? ` @${j.server}` : '';
     let line = esc((what + on).padEnd(48 + (on ? 24 : 0)));
     if (j.state === 'running') {

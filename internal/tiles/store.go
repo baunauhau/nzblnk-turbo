@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math/bits"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -429,4 +431,76 @@ func (sf shardFile) find(h uint64) ([]uint16, error) {
 		out = append(out, m)
 	}
 	return out, nil
+}
+
+// Hashes returns the name hashes of the group's shards in the months.
+func (s *Store) Hashes(group string, months ...string) (map[uint64]bool, error) {
+	sfs, err := s.shards(strings.ToLower(group))
+	if err != nil {
+		return nil, err
+	}
+	out := map[uint64]bool{}
+	for _, sf := range sfs {
+		if !slices.Contains(months, sf.header.Month) {
+			continue
+		}
+		data, err := os.ReadFile(sf.path)
+		if err != nil {
+			return nil, err
+		}
+		sh, err := Decode(data)
+		if err != nil {
+			continue
+		}
+		for _, r := range sh.Records {
+			out[r.Hash] = true
+		}
+	}
+	return out, nil
+}
+
+// DropDays removes what reads of the days (bit d-1 = day d) of the month put in the index:
+// their records and their marks (before the days are read again). A shard of those days
+// only goes whole; one that keeps other days loses their records, and its articles shrink
+// by the share of the days removed.
+func (s *Store) DropDays(group, month string, days uint64) error {
+	sfs, err := s.shards(strings.ToLower(group))
+	if err != nil {
+		return err
+	}
+	for _, sf := range sfs {
+		if sf.header.Month != month || sf.header.Source != CrawlSource || sf.header.Days&days == 0 {
+			continue
+		}
+		data, err := os.ReadFile(sf.path)
+		if err != nil {
+			return err
+		}
+		sh, err := Decode(data)
+		if err != nil {
+			return err
+		}
+		left := sh.Days &^ days
+		var keep []Record
+		for _, r := range sh.Records {
+			if d := int(r.Minute) / 1440; d >= 64 || days&(1<<d) == 0 {
+				keep = append(keep, r)
+			}
+		}
+		if left != 0 {
+			sh.Articles = sh.Articles * int64(bits.OnesCount64(left)) / int64(bits.OnesCount64(sh.Days))
+			sh.Days, sh.Records, sh.Created = left, keep, ""
+			id, err := s.Put(sh)
+			if err != nil {
+				return err
+			}
+			if filepath.Base(sf.path) == id[:24]+ext {
+				continue
+			}
+		}
+		if err := os.Remove(sf.path); err != nil {
+			return err
+		}
+	}
+	return nil
 }

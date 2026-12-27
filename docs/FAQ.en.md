@@ -688,6 +688,16 @@ green where the names were read, hatched where some come from your searches, and
 row per 3-hour date point. What was just read or dated lights up. **▶ now** in the
 pipeline runs a waiting job at once (the running one is paused).
 
+**Checking:** **🔎 check** (for a day, a month, a year or the whole group) reads three
+samples of 3,000 lines of every day read (about 0.6 MB) and compares their names with the
+index. A day missing more than 1 % of them (at least 3) is read again and replaced. This
+brings days read by an older version up to date (up to 1.11.5, files of a single article,
+such as e-books, were left out) and repairs reads that went wrong.
+
+Date jobs run beside the reads on a sixth of the connections (2 to 8); the buttons give
+time, download and space on disk. The direct search reads the hours the index has read
+whole without the name last.
+
 **Reading on a second server:** `index = true` in a `[directsearch.<name>]` section lets
 that server read for the index too, with its own `connections`: jobs then run on both at
 once (a month on one server, the next job on the other), as much faster as the provider's

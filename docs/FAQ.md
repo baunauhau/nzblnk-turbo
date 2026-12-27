@@ -702,6 +702,16 @@ und eine Pixelzeile pro Datumspunkt alle 3 Stunden. Was gerade gelesen oder dati
 leuchtet auf. **▶ now** in der Pipeline startet einen wartenden Job sofort (der laufende
 pausiert).
 
+**Prüfen:** **🔎 check** (für einen Tag, einen Monat, ein Jahr oder die ganze Gruppe) liest
+drei Stichproben von je 3.000 Zeilen pro gelesenem Tag (etwa 0,6 MB) und vergleicht ihre
+Namen mit dem Index. Fehlen bei einem Tag mehr als 1 % (mindestens 3), wird er neu gelesen
+und ersetzt. So kommen Tage auf den neuen Stand, die eine ältere Version gelesen hat (bis
+1.11.5 fehlten Dateien aus einem einzigen Artikel, etwa E-Books), oder deren Lesen schiefging.
+
+Datums-Jobs laufen neben dem Lesen auf einem Sechstel der Verbindungen (2 bis 8); die
+Knöpfe nennen Dauer, Download und Platz auf der Platte. Die Direktsuche liest Stunden, die
+der Index ganz gelesen hat und in denen er den Namen nicht kennt, erst zuletzt.
+
 **Auf einem zweiten Server lesen:** `index = true` in einem Abschnitt
 `[directsearch.<name>]` lässt diesen Server mit seinen eigenen `connections` ebenfalls für
 den Index lesen: Jobs laufen dann auf beiden gleichzeitig (ein Monat auf einem Server, der

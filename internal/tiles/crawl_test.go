@@ -3,6 +3,7 @@ package tiles
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -638,5 +639,66 @@ func TestCrawlDatesBeside(t *testing.T) {
 	}
 	if !both || state(dates[0].ID).State != StateDone || state(read[0].ID).State != StateDone {
 		t.Fatalf("together %v: %+v\n%+v", both, state(read[0].ID), state(dates[0].ID))
+	}
+}
+
+// TestCrawlCheck: a day read, then half its names lost (an older read that kept fewer):
+// the check finds them missing and reads the day again, replacing it (no name twice).
+func TestCrawlCheck(t *testing.T) {
+	cr, st := crawlServer(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go cr.Run(ctx)
+	g := "alt.binaries.test"
+	if _, err := cr.Add(JobSpec{Kind: KindCrawl, Group: g, Span: "2016-08-03"}); err != nil {
+		t.Fatal(err)
+	}
+	waitJobs(t, cr)
+	full := len(jobsNames(st))
+	// nothing missing: nothing queued
+	cr.Add(JobSpec{Kind: KindCheck, Group: g})
+	jobs := waitJobs(t, cr)
+	if j := jobs[len(jobs)-1]; j.State != StateDone || !strings.HasPrefix(j.Note, "1 days checked: 0 of ") {
+		t.Fatalf("%+v", j)
+	}
+	sfs, _ := st.shards(g)
+	for _, sf := range sfs { // lose every second name
+		data, _ := os.ReadFile(sf.path)
+		sh, _ := Decode(data)
+		var half []Record
+		for i, r := range sh.Records {
+			if i%2 == 0 {
+				half = append(half, r)
+			}
+		}
+		sh.Records, sh.Created = half, ""
+		os.Remove(sf.path)
+		st.Put(sh)
+	}
+	cr.Add(JobSpec{Kind: KindCheck, Group: g, Span: "2016-08"})
+	jobs = waitJobs(t, cr)
+	check, again := jobs[len(jobs)-2], jobs[len(jobs)-1]
+	if !strings.Contains(check.Note, "read again: day 3") || again.Kind != KindCrawl || !again.Again || again.State != StateDone {
+		t.Fatalf("%+v\n%+v", check, again)
+	}
+	if n := len(jobsNames(st)); n != full || DaysRead(st, g, "2016-08") != 1<<2 {
+		t.Fatalf("names %d (first read %d), days %b", n, full, DaysRead(st, g, "2016-08"))
+	}
+}
+
+// TestDropDays: the records and marks of the days go; other days stay.
+func TestDropDays(t *testing.T) {
+	st := NewStore(t.TempDir())
+	g := "alt.binaries.test"
+	st.Put(Shard{Header: Header{Group: g, Month: "2016-08", HashBits: 64, Days: 1<<1 | 1<<2, Articles: 1000, Source: CrawlSource},
+		Records: []Record{{Hash: 1, Minute: 1*1440 + 5}, {Hash: 2, Minute: 2*1440 + 5}}})
+	st.Put(Shard{Header: Header{Group: g, Month: "2016-08", HashBits: 64, Days: 1 << 4, Articles: 300, Source: CrawlSource},
+		Records: []Record{{Hash: 3, Minute: 4*1440 + 5}}})
+	if err := st.DropDays(g, "2016-08", 1<<1|1<<4); err != nil {
+		t.Fatal(err)
+	}
+	h, _ := st.Hashes(g, "2016-08")
+	if DaysRead(st, g, "2016-08") != 1<<2 || len(h) != 1 || !h[2] {
+		t.Fatalf("days %b, hashes %v", DaysRead(st, g, "2016-08"), h)
 	}
 }
