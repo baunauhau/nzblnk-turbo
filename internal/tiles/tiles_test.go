@@ -253,3 +253,18 @@ func TestCovered(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// TestViewEmpty: a new index (no group, no cache) sends an empty list of groups, not
+// null: the page lists them and failed on null.
+func TestViewEmpty(t *testing.T) {
+	cache := t.TempDir()
+	st := NewStore(filepath.Join(cache, "tiles"))
+	v, err := BuildView(st, cache, 10, time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(v)
+	if !strings.Contains(string(b), `"groups":[]`) {
+		t.Fatalf("%s", b)
+	}
+}

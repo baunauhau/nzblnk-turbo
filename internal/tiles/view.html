@@ -331,6 +331,7 @@ async function pollJobs() {
 async function load() {
   lastLoad = Date.now();
   V = await (await fetch('api/view')).json();
+  V.groups = V.groups || []; // (an index with no group yet)
   if (!sel) {
     const h = new URLSearchParams(location.hash.slice(1)); // #g=<group>&m=YYYY-MM: preselect
     const gi = V.groups.findIndex(g => g.name === h.get('g'));

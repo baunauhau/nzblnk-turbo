@@ -83,7 +83,8 @@ func BuildView(st *Store, cacheDir string, connections int, now time.Time, live 
 	first, _ := MonthStart(FirstMonth)
 	cur, _ := MonthStart(MonthOf(now))
 	n := monthIndex(first, cur) + 1
-	v := View{First: FirstMonth, Months: n, Connections: connections, Rate: 1700}
+	// (an empty list, not null: a new index has no group yet, and the page lists them)
+	v := View{First: FirstMonth, Months: n, Connections: connections, Rate: 1700, Groups: []ViewGroup{}}
 	groups := map[string]*ViewGroup{}
 	get := func(name string) *ViewGroup {
 		g := groups[name]
