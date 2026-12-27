@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -174,22 +175,28 @@ func TestRunTarget(t *testing.T) {
 }
 
 func TestRunAsksDateForDirect(t *testing.T) {
-	d := &engines.Direct{}
+	d := &fakeEngine{name: "D", err: engines.ErrNotFound, windowed: true} // a direct search
 	a, _, u := newApp(&fakeEngine{name: "A", err: engines.ErrNotFound}, d)
 	a.DateTimeout = time.Second
 	u.date = time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-	// Direct without groups fails fast with ErrNoGroups; the date was asked once before it
-	if _, err := a.Run(context.Background(), link.Link{Header: "Post"}); !errors.Is(err, ErrNothingFound) || u.asked != 1 {
+	// the date is asked once, before the direct search
+	if _, err := a.Run(context.Background(), link.Link{Header: "Post", Groups: []string{"a.b.t"}}); !errors.Is(err, ErrNothingFound) || u.asked != 1 {
 		t.Fatalf("%v asked %d", err, u.asked)
 	}
 	u.date = time.Time{}
-	a.Run(context.Background(), link.Link{Header: "Post"})
+	a.Run(context.Background(), link.Link{Header: "Post", Groups: []string{"a.b.t"}})
 	if !strings.Contains(strings.Join(u.lines, "\n"), "No date: searching back from now") {
 		t.Fatalf("%v", u.lines)
 	}
+	// no group: nothing to ask the date for
+	u.asked = 0
+	a.Run(context.Background(), link.Link{Header: "Post"})
+	if u.asked != 0 {
+		t.Fatalf("asked %d without a group", u.asked)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := a.Run(ctx, link.Link{Header: "Post"}); !errors.Is(err, context.Canceled) {
+	if _, err := a.Run(ctx, link.Link{Header: "Post", Groups: []string{"a.b.t"}}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("%v", err)
 	}
 }
@@ -437,6 +444,28 @@ func TestRunSeen(t *testing.T) {
 	a.Run(context.Background(), link.Link{Header: "Post", Groups: []string{"a.b.t"}, Date: time.Date(2020, 1, 1, 0, 0, 0, 0, time.Local)})
 	if d.q.Seen || !d.q.PostFrom.IsZero() || !strings.Contains(strings.Join(u.lines, "\n"), "none near the link's date") {
 		t.Fatalf("far: %+v\n%v", d.q, u.lines)
+	}
+}
+
+// A link with the header only: the groups come from the index; unknown to it, no date
+// is asked (the direct search cannot run without a group).
+func TestRunSeenNoGroups(t *testing.T) {
+	d := &fakeEngine{name: "D", n: post(10, 10, 2, 2), windowed: true}
+	a, _, u := newApp(d)
+	at := time.Date(2026, 12, 22, 18, 51, 0, 0, time.UTC)
+	a.Seen = fakeSeen{{Time: at, Groups: []string{"a.b.t", "a.b.u"}}}
+	if _, err := a.Run(context.Background(), link.Link{Header: "Post"}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(d.q.Groups, []string{"a.b.t", "a.b.u"}) || !d.q.Date.Equal(at) || u.asked != 0 ||
+		!strings.Contains(strings.Join(u.lines, "\n"), "the link names no group: searching there") {
+		t.Fatalf("%+v\n%v", d.q, u.lines)
+	}
+	a.Seen = fakeSeen{}
+	d.q = engines.Query{}
+	a.Run(context.Background(), link.Link{Header: "Post"})
+	if u.asked != 0 || len(d.q.Groups) != 0 {
+		t.Fatalf("not in the index: asked %d, %+v", u.asked, d.q)
 	}
 }
 

@@ -247,7 +247,7 @@ die Ausgabe nicht in ein Terminal geht, und unter Windows außerhalb von Windows
 | `NZBKing refused the sign-in: check username and password in [nzbking]` | NZBKing hat die Anmeldung abgelehnt. | Den (kostenlosen) NZBKing-Account unter `[nzbking]` eintragen. |
 | `Easynews: 401 Unauthorized: check username and password in [easynews]` | Easynews hat die Anmeldung abgelehnt. | Die Anmeldung der Easynews-Websuche unter `[easynews]` eintragen. |
 | `unknown group …` / `nntp: no such group` | Auf dem Server gibt es diese Gruppe nicht: Tippfehler im Link, oder der Anbieter führt sie nicht. | – |
-| `the link names no groups` | Die Direktsuche braucht `g=` im Link. | – |
+| `the link names no groups` | Die Direktsuche braucht `g=` im Link, oder einen Index, der den Header kennt: dann sucht sie in dessen Gruppen. | – |
 | `the link has 2 different headers (h=)` | Der Link enthält mehrere Header; gesucht wird der erste. | Siehe [links.md](links.md). |
 | `[directsearch.x] is not in [sources] order: not used` | Ein weiterer Server ist eingetragen, steht aber nicht in `order`. | In `[sources] order` aufnehmen. |
 

@@ -241,7 +241,7 @@ the output is not a terminal, and on Windows outside Windows Terminal.
 | `NZBKing refused the sign-in: check username and password in [nzbking]` | NZBKing refused the login. | Enter your (free) NZBKing account under `[nzbking]`. |
 | `Easynews: 401 Unauthorized: check username and password in [easynews]` | Easynews refused the login. | Enter the login of the Easynews web search under `[easynews]`. |
 | `unknown group …` / `nntp: no such group` | The server has no such group: a typo in the link, or the provider does not carry it. | – |
-| `the link names no groups` | The direct search needs `g=` in the link. | – |
+| `the link names no groups` | The direct search needs `g=` in the link, or an index that knows the header: it then searches in that index's groups. | – |
 | `the link has 2 different headers (h=)` | The link holds several headers; the first one is searched. | See [links.md](links.md). |
 | `[directsearch.x] is not in [sources] order: not used` | A further server is set up but not listed in `order`. | Add it to `[sources] order`. |
 

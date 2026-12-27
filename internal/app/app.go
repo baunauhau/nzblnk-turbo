@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -213,6 +214,10 @@ func (a *App) useSeen(q *engines.Query) {
 	if q.Date.IsZero() {
 		q.Date, q.Exact = pick.Time, true
 	}
+	fromIndex := ""
+	if len(q.Groups) == 0 { // a link with the header only: the groups the index saw it in
+		q.Groups, fromIndex = slices.Clone(pick.Groups), " (the link names no group: searching there)"
+	}
 	more := ""
 	if len(cands) > 1 {
 		more = fmt.Sprintf(" (%d posts under this name: the one nearest the link's date)", len(cands))
@@ -221,7 +226,7 @@ func (a *App) useSeen(q *engines.Query) {
 	if pick.SlackHours >= 1 {
 		sl = fmt.Sprintf(" ±%.0f h", pick.SlackHours)
 	}
-	a.UI.Info("Local index: seen %s%s in %s%s", day(pick.Time), sl, strings.Join(pick.Groups, ", "), more)
+	a.UI.Info("Local index: seen %s%s in %s%s%s", day(pick.Time), sl, strings.Join(pick.Groups, ", "), fromIndex, more)
 	a.Log.Info("local index", "time", pick.Time, "slack_hours", pick.SlackHours, "groups", pick.Groups, "posts", len(cands), "weak", pick.Weak)
 }
 
@@ -340,7 +345,8 @@ func (a *App) run(ctx context.Context, l link.Link, rec *stats.Record) (Result, 
 	try := func(e engines.Engine) (done, widen bool) {
 		w, windowed := e.(engines.Windowed)
 		windowed = windowed && w.TimeWindow()
-		if windowed && q.Date.IsZero() && a.DateTimeout > 0 && !asked {
+		// (no groups: the direct search cannot run, a date would not help)
+		if windowed && q.Date.IsZero() && len(q.Groups) > 0 && a.DateTimeout > 0 && !asked {
 			asked = true
 			if d, exact, ok := a.UI.AskDate(a.DateTimeout); ok {
 				q.Date, q.Exact = d, exact
