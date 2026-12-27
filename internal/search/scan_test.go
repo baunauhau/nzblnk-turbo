@@ -374,6 +374,31 @@ func TestScanDeadRange(t *testing.T) {
 	}
 }
 
+// TestScanDeadAfter: a range that never answers is given up after DeadAfter, not after
+// every copy's stall timeout (here 2 s each).
+func TestScanDeadAfter(t *testing.T) {
+	dead := func(first, last int) bool { return first <= 3000 && last >= 2001 }
+	f := &fake{
+		delay: func(first, last int) time.Duration {
+			if dead(first, last) {
+				return 2 * time.Second
+			}
+			return 0
+		},
+		failAt: func(first, last, call int) bool { return dead(first, last) },
+	}
+	got := map[int]int{}
+	t0 := time.Now()
+	st, err := Scan(context.Background(), quick(ScanOptions{First: 1, Last: 10_000, Chunk: 1000, Workers: 3,
+		DeadAfter: 150 * time.Millisecond}), f.fetch, func(n int, _ []byte) bool { got[n]++; return false })
+	if err != nil || st.FailedArticles != 1000 || len(got) != 9000 {
+		t.Fatalf("err %v, got %d, %+v", err, len(got), st)
+	}
+	if took := time.Since(t0); took > 1500*time.Millisecond || st.Dead < 2 {
+		t.Fatalf("took %v, %d dead (chunk and pieces): %+v", took, st.Dead, st)
+	}
+}
+
 // ProbeWindowAt widens the read of a probe: the post lies 500 articles after the only
 // probe position, out of reach of the default 100 lines.
 func TestScanProbeWindowAt(t *testing.T) {

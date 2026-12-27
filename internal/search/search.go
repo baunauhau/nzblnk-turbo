@@ -95,7 +95,7 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (res Result, err err
 		if center <= 0 || center > req.Last {
 			center = req.Last
 		}
-		o.Probes, o.ProbeCoarse = ProbeGrid(center, req.First, req.Last, req.ProbeSpacing, 10_000, 20_000)
+		o.Probes, o.ProbeCoarse = ProbeGrid(center, req.First, req.Last, req.ProbeSpacing, 5_000, 40_000)
 		if req.ExactCenter {
 			o.ProbeCoarse = 0
 		}

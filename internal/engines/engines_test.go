@@ -148,8 +148,15 @@ func TestWindow(t *testing.T) {
 	now := time.Date(2026, 12, 21, 15, 0, 0, 0, time.UTC)
 	day := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	from, to, c := Window(Query{Date: day}, 12, 6, 72, now)
-	if !from.Equal(day.Add(-12*time.Hour)) || !to.Equal(day.Add(30*time.Hour)) || !c.Equal(day.Add(12*time.Hour)) {
+	if !from.Equal(day.Add(-12*time.Hour)) || !to.Equal(day.Add(28*time.Hour)) || !c.Equal(day.Add(16*time.Hour)) {
 		t.Fatalf("day: %v %v %v", from, to, c)
+	}
+	// a day: DayAfter grows with the widening, at most fwd
+	if _, to, _ = Window(Query{Date: day, Widen: 2}, 24, 12, 72, now); !to.Equal(day.Add(32 * time.Hour)) {
+		t.Fatalf("day widened: %v", to)
+	}
+	if _, to, _ = Window(Query{Date: day}, 24, 2, 72, now); !to.Equal(day.Add(26 * time.Hour)) {
+		t.Fatalf("day, fwd 2: %v", to)
 	}
 	from, to, c = Window(Query{Date: day, Exact: true}, 12, 6, 72, now)
 	if !from.Equal(day.Add(-12*time.Hour)) || !to.Equal(day.Add(6*time.Hour)) || !c.Equal(day) {

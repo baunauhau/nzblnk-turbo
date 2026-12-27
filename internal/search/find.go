@@ -131,8 +131,8 @@ func (r FindResult) Read() map[string]Read {
 const (
 	narrowMargin       = time.Hour // around the file dates of a post found incomplete
 	probeMinRange      = 250_000
-	probeSecondsOfPost = 300 // grid spacing: ~5 minutes of the group's volume
-	probeMinSpacing    = 20_000
+	probeSecondsOfPost = 150    // grid spacing: ~2.5 minutes of the group's volume (simulated
+	probeMinSpacing    = 10_000 // 2026-12 on real cases: fewer slow outliers than 5 minutes)
 	// the window edges need no more precision: another lookup round (1-5 s on old
 	// articles) costs more than reading up to 50,000 articles more (about 0.3 s)
 	dateTolerance = 15 * time.Minute

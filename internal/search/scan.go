@@ -3,6 +3,7 @@ package search
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -26,7 +27,9 @@ type ScanOptions struct {
 	// Center: chunks are read in order of their distance to it (the article at the date of
 	// the post). 0 = newest first.
 	Center int
-	// Chunk: articles per request (default 5,000; measured best on a large provider).
+	// Chunk: articles per request (default 2,500: most of a request's time is the server's
+	// answer time, the same for 100 and 5,000 lines on a large provider, but the chunk with
+	// the post comes back sooner; measured and simulated 2026-12).
 	Chunk int
 	// Workers: requests at the same time, usually the pool's connections (default 1).
 	Workers int
@@ -38,6 +41,12 @@ type ScanOptions struct {
 	IdleHedge time.Duration
 	// MaxCopies of one chunk at the same time (default 3).
 	MaxCopies int
+	// DeadAfter: a chunk that got no line for this long although a second copy was sent is
+	// given up at once (its rest read again in pieces, which are given up the same way)
+	// instead of waiting for every copy's stall timeout: a range the server never answers
+	// cost a minute. At least 3 times the p90 of the chunk times so far, for a slow server.
+	// Default 8 s; < 0 = off.
+	DeadAfter time.Duration
 	// Retries: a chunk whose copies failed this often without reading anything is given up
 	// (default 3; first split in pieces that get as many tries each); the scan goes on
 	// without it.
@@ -68,7 +77,10 @@ type ScanOptions struct {
 
 func (o *ScanOptions) defaults() {
 	if o.Chunk <= 0 {
-		o.Chunk = 5000
+		o.Chunk = 2500
+	}
+	if o.DeadAfter == 0 {
+		o.DeadAfter = 8 * time.Second
 	}
 	if o.Workers <= 0 {
 		o.Workers = 1
@@ -105,6 +117,7 @@ type ScanStats struct {
 	FailedArticles                   int
 	Stopped                          bool // the sink ended the scan early
 	Split                            int  // chunks split into pieces after failing
+	Dead                             int  // chunks (or pieces) silent past DeadAfter
 	Probes                           int  // probe requests sent
 	ProbeHit                         int  // article of the first probe hit (0 = none)
 	ProbeHitAfter                    time.Duration
@@ -122,6 +135,8 @@ type chunk struct {
 	copies      []*copyRun
 	sentAt      time.Time // when the last copy was sent
 	lastData    time.Time
+	sent        int  // copies sent
+	dead        bool // silent past DeadAfter: its copies were aborted
 	fails       int
 	done        bool
 	queued      bool // in the retry queue
@@ -266,6 +281,7 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 		probeDone bool
 		probing   = opts.Workers // workers still probing
 		start     = time.Now()
+		deadAfter = opts.DeadAfter // grows with the p90 of the chunk times
 	)
 	signal := func() { close(changed); changed = make(chan struct{}) } // holds mu
 
@@ -280,16 +296,45 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 		signal()
 	}
 
+	// reap aborts the copies of chunks that even the newest copy got nothing for
+	// deadAfter (a lone copy: twice that): the server does not answer that range (the
+	// copies then count as failed).
+	// Called by pick and by a ticker, as all workers may wait in such copies (holds mu).
+	reap := func() {
+		if deadAfter <= 0 {
+			return
+		}
+		now := time.Now()
+		for _, x := range chunks[:next] {
+			if x.done || x.dead || len(x.copies) == 0 {
+				continue
+			}
+			last := x.sentAt
+			if x.lastData.After(last) {
+				last = x.lastData
+			}
+			// after a second copy; a lone copy (no worker was free for another) twice as long
+			if q := now.Sub(last); x.sent >= 2 && q > deadAfter || q > 2*deadAfter {
+				x.dead = true
+				st.Dead++
+				for _, r := range x.copies {
+					r.cancel()
+				}
+			}
+		}
+	}
+
 	// pick hands out the next request: a copy of a silent chunk first (stragglers near the
 	// center may hold the missing part of the post), then a failed chunk, then a new one.
 	pick := func() (c *chunk, from int, wait <-chan struct{}, over bool) {
 		if stopped || doneN == len(chunks) || ctx.Err() != nil {
 			return nil, 0, nil, true
 		}
+		reap()
 		now := time.Now()
 		idle := next == len(chunks) && len(retry) == 0
 		for _, x := range chunks[:next] {
-			if x.done || len(x.copies) == 0 || len(x.copies) >= opts.MaxCopies {
+			if x.done || len(x.copies) == 0 {
 				continue
 			}
 			last := x.sentAt
@@ -297,6 +342,9 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 				last = x.lastData
 			}
 			quiet := now.Sub(last)
+			if x.dead || len(x.copies) >= opts.MaxCopies {
+				continue
+			}
 			wait := opts.HedgeAfter * time.Duration(len(x.copies))
 			if idle {
 				wait = min(wait, opts.IdleHedge*time.Duration(len(x.copies)))
@@ -414,6 +462,7 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 			run := &copyRun{from: from, readTo: from - 1, shownTo: from - 1, cancel: cancel}
 			c.copies = append(c.copies, run)
 			c.sentAt = time.Now()
+			c.sent++
 			st.Copies++
 			mu.Unlock()
 
@@ -456,6 +505,12 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 			case err == nil:
 				if from == c.first {
 					st.ChunkTimes = append(st.ChunkTimes, time.Since(sent))
+					if n := len(st.ChunkTimes); opts.DeadAfter > 0 && n >= 16 && n&(n-1) == 0 {
+						// at 16, 32, 64, … chunks: 3 × p90 so far
+						ts := slices.Clone(st.ChunkTimes)
+						slices.Sort(ts)
+						deadAfter = max(opts.DeadAfter, 3*ts[n*9/10])
+					}
 				}
 				finished[c] = append(finished[c], [2]int{from, c.last})
 				if c.covered(finished[c]) >= c.last {
@@ -474,6 +529,9 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 						opts.OnChunk(c.first, c.last)
 					}
 					break
+				}
+				if c.dead {
+					c.fails = max(c.fails, opts.Retries) // no further copy of the same range
 				}
 				if run.readTo < from {
 					// this copy read nothing. Counted for every copy, not only the last one
@@ -507,6 +565,24 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 		}
 	}
 
+	if deadAfter > 0 {
+		tick := time.NewTicker(min(deadAfter/4, time.Second))
+		defer tick.Stop()
+		over := make(chan struct{})
+		defer close(over)
+		go func() {
+			for {
+				select {
+				case <-tick.C:
+					mu.Lock()
+					reap()
+					mu.Unlock()
+				case <-over:
+					return
+				}
+			}
+		}()
+	}
 	var wg sync.WaitGroup
 	for range opts.Workers {
 		wg.Add(1)

@@ -60,9 +60,18 @@ var ErrNotFound = errors.New("not found")
 // found (PostFrom, PostTo). Files missing there were mostly posted in the same hours.
 const PostMargin = 6 * time.Hour
 
+// DayStart and DayAfter: a link with a day only (no time) is searched from DayStart on that
+// day, and only DayAfter hours after its end (times the widening, at most fwd): of 28 such
+// links (2026-12), 18 were posted after noon, 4 the day before and none after the day; the
+// forum post comes after the upload.
+const (
+	DayStart = 16 * time.Hour
+	DayAfter = 4 * time.Hour
+)
+
 // Window is the time span the direct search covers for a query: hours before and fwd hours
-// after the date (a whole day adds 24 h at the end), center the most likely time. Without a
-// date: the last noDate hours before now.
+// after the date (a whole day: hours before it, DayAfter after it), center the most likely
+// time. Without a date: the last noDate hours before now.
 func Window(q Query, hours, fwd, noDate int, now time.Time) (from, to, center time.Time) {
 	h := func(n int) time.Duration { return time.Duration(n) * time.Hour }
 	if !q.PostFrom.IsZero() && q.Widen <= 1 {
@@ -73,7 +82,8 @@ func Window(q Query, hours, fwd, noDate int, now time.Time) (from, to, center ti
 	}
 	from, to, center = q.Date.Add(-h(hours)), q.Date.Add(h(fwd)), q.Date
 	if !q.Exact {
-		to, center = to.Add(24*time.Hour), q.Date.Add(12*time.Hour)
+		after := min(h(fwd), DayAfter*time.Duration(max(q.Widen, 1)))
+		to, center = q.Date.Add(24*time.Hour+after), q.Date.Add(DayStart)
 	}
 	return from, to, center
 }
