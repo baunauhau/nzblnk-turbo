@@ -149,10 +149,20 @@ const Keep = 10
 // File opens a new log file for this run in dir (0600) and removes all but the newest
 // Keep logs. close must be called at the end.
 func File(dir string, m *Masker) (log *slog.Logger, path string, close func() error, err error) {
+	return file(dir, "run", Keep, m)
+}
+
+// IndexFile is File for the index (index-*.log): kept apart from the logs of the runs,
+// which a long-running index would otherwise see removed while it writes.
+func IndexFile(dir string, m *Masker) (log *slog.Logger, path string, close func() error, err error) {
+	return file(dir, "index", 5, m)
+}
+
+func file(dir, prefix string, keep int, m *Masker) (log *slog.Logger, path string, close func() error, err error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, "", nil, err
 	}
-	base := fmt.Sprintf("run-%s-%d", time.Now().Format("20060102-150405"), os.Getpid())
+	base := fmt.Sprintf("%s-%s-%d", prefix, time.Now().Format("20060102-150405"), os.Getpid())
 	var f *os.File
 	for i := 1; ; i++ { // a second run in the same second of one process: -2, -3, ...
 		path = filepath.Join(dir, base+".log")
@@ -167,14 +177,14 @@ func File(dir string, m *Masker) (log *slog.Logger, path string, close func() er
 			return nil, "", nil, err
 		}
 	}
-	prune(dir)
+	prune(dir, prefix, keep)
 	return New(f, m), path, f.Close, nil
 }
 
-func prune(dir string) {
-	logs, _ := filepath.Glob(filepath.Join(dir, "run-*.log"))
+func prune(dir, prefix string, keep int) {
+	logs, _ := filepath.Glob(filepath.Join(dir, prefix+"-*.log"))
 	sort.Strings(logs) // the names sort by time
-	for len(logs) > Keep {
+	for len(logs) > keep {
 		os.Remove(logs[0])
 		logs = logs[1:]
 	}

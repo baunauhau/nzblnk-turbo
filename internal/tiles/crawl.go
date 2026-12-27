@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"slices"
 	"strings"
@@ -45,6 +46,13 @@ const (
 )
 
 // readLane: the jobs that read overview lines (any server; the read lane).
+func laneName(lane int) string {
+	if lane == laneDates {
+		return "dates"
+	}
+	return "read"
+}
+
 func readLane(kind string) bool { return kind == KindCrawl || kind == KindCheck }
 
 // Job states.
@@ -83,11 +91,14 @@ type Job struct {
 	Total int64  `json:"total"` // articles to read (0 = not known yet)
 	Names int64  `json:"names"` // names kept so far
 	// Yielding: a search from a link runs, the job uses only a few connections
-	Yielding bool      `json:"yielding,omitempty"`
-	Note     string    `json:"note,omitempty"`
-	Error    string    `json:"error,omitempty"`
-	Started  time.Time `json:"started,omitzero"`
-	Ended    time.Time `json:"ended,omitzero"`
+	Yielding bool `json:"yielding,omitempty"`
+	// Limited: the server refused more connections than this many just now (it may still
+	// count connections of an index that ended a moment ago); 0 = not
+	Limited int       `json:"limited,omitempty"`
+	Note    string    `json:"note,omitempty"`
+	Error   string    `json:"error,omitempty"`
+	Started time.Time `json:"started,omitzero"`
+	Ended   time.Time `json:"ended,omitzero"`
 	// Server: the host of the server a map runs on ("" = the first); while it runs or after,
 	// the server that runs or ran it
 	Server     string `json:"server,omitempty"`
@@ -152,6 +163,8 @@ type Crawler struct {
 	// QueueFile, if set: the jobs waiting, paused or running are kept there (LoadQueue reads
 	// them back at the next start), so a restart of the index loses none
 	QueueFile string
+	// Log (optional): each job's start, end and progress, and refused connections
+	Log *slog.Logger
 
 	mu      sync.Mutex
 	jobs    []*Job
@@ -168,6 +181,7 @@ type Crawler struct {
 type progress struct {
 	read, total, names atomic.Int64
 	yielding           atomic.Bool
+	limited            atomic.Int32
 }
 
 // NewCrawler returns a crawler; Run must be started for jobs to run.
@@ -187,6 +201,13 @@ func (c *Crawler) SetConnections(n int) int {
 
 // Connections is what later jobs use.
 func (c *Crawler) Connections() int { return int(c.conns.Load()) }
+
+func (c *Crawler) log() *slog.Logger {
+	if c.Log == nil {
+		return slog.New(slog.DiscardHandler)
+	}
+	return c.Log
+}
 
 func (c *Crawler) now() time.Time {
 	if c.Now != nil {
@@ -317,6 +338,7 @@ func (c *Crawler) Jobs() []Job {
 		if p := c.live[j.ID]; p != nil {
 			out[i].Read, out[i].Total, out[i].Names = p.read.Load(), p.total.Load(), p.names.Load()
 			out[i].Yielding = p.yielding.Load()
+			out[i].Limited = int(p.limited.Load())
 		}
 	}
 	return out
@@ -618,6 +640,8 @@ func (c *Crawler) runOn(ctx context.Context, b *Backend, lane int) {
 		if lane == laneDates {
 			b.datesBusy.Store(true)
 		}
+		c.log().Info("job start", "id", j.ID, "kind", j.Kind, "group", j.Group, "month", j.Month, "day", j.Day,
+			"again", j.Again, "server", b.Host, "lane", laneName(lane))
 		note, err := c.run(jctx, b, j, p, pl, lane)
 		if lane == laneDates {
 			b.datesBusy.Store(false)
@@ -649,6 +673,8 @@ func (c *Crawler) runOn(ctx context.Context, b *Backend, lane int) {
 		default:
 			j.State, j.Error = StateFailed, err.Error()
 		}
+		c.log().Info("job end", "id", j.ID, "state", j.State, "server", b.Host, "read", j.Read, "total", j.Total,
+			"names", j.Names, "took", j.Ended.Sub(j.Started).Round(time.Second), "note", note, "err", err)
 		if ctx.Err() == nil { // (the index ending: the file keeps the job, to run again)
 			c.saveQueue()
 		}
@@ -766,6 +792,29 @@ func (c *Crawler) run(ctx context.Context, b *Backend, j *Job, p *progress, pl *
 		}
 	}
 	update()
+	// refused connections (the server may still count those of an index that ended a
+	// moment ago, or another program's): shown on the job and logged as they come
+	base := pl.Stats()
+	seen := base.Refused + base.Settling
+	lastNote := time.Now()
+	watchPool := func() {
+		st := pl.Stats()
+		if n := st.Refused + st.Settling; n > seen {
+			c.log().Info("server refused connections", "id", j.ID, "server", b.Host, "lane", laneName(lane),
+				"refused", n-(base.Refused+base.Settling), "open", st.Open, "allowed_now", st.Limit, "wanted", limit.Load())
+			seen = n
+		}
+		if st.Limit < int(limit.Load()) && st.Refused+st.Settling > base.Refused+base.Settling {
+			p.limited.Store(int32(st.Limit))
+		} else {
+			p.limited.Store(0)
+		}
+		if time.Since(lastNote) >= time.Minute {
+			lastNote = time.Now()
+			c.log().Info("job progress", "id", j.ID, "server", b.Host, "read", p.read.Load(), "total", p.total.Load(),
+				"names", p.names.Load(), "open", st.Open, "allowed", limit.Load())
+		}
+	}
 	stop := make(chan struct{})
 	defer func() {
 		close(stop)
@@ -781,6 +830,7 @@ func (c *Crawler) run(ctx context.Context, b *Backend, j *Job, p *progress, pl *
 			select {
 			case <-t.C:
 				update()
+				watchPool()
 			case <-stop:
 				return
 			}

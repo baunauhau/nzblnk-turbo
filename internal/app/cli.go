@@ -271,7 +271,7 @@ func Main(ctx context.Context, env Env, args []string) int {
 		env.showPaths(cfgPath)
 		return 0
 	case indexView:
-		return env.indexView(ctx, cfgPath, indexPort)
+		return env.indexView(ctx, cfgPath, indexPort, debug)
 	case install:
 		return env.done(env.install(cfgPath, debug), 30)
 	case uninstall:
@@ -1052,7 +1052,7 @@ func copyExe(src, dst string) error {
 
 // indexView serves the index page on 127.0.0.1 until ctx ends or the page's stop button;
 // an old header index is converted first (once).
-func (env Env) indexView(ctx context.Context, cfgPath string, port int) int {
+func (env Env) indexView(ctx context.Context, cfgPath string, port int, debug bool) int {
 	u := env.UI
 	ctx, quit := context.WithCancel(ctx)
 	defer quit()
@@ -1085,6 +1085,19 @@ func (env Env) indexView(ctx context.Context, cfgPath string, port int) int {
 				return index.NewDateCache(filepath.Join(env.Dirs.Cache, "dates"), server)
 			})
 		cr.Share = env.Dirs.Cache
+		// the index's own log (debug = true or --debug), no secrets in it
+		if debug || cfg.General.Debug {
+			var mask logging.Masker
+			mask.Add(cfg.Secrets()...)
+			if lg, path, closeLog, err := logging.IndexFile(env.Dirs.Logs, &mask); err != nil {
+				u.Warn("No log of the index: %v", err)
+			} else {
+				defer closeLog()
+				cr.Log = lg
+				u.Info("Log of the index: %s", path)
+				lg.Info("index start", "version", env.Version, "os", runtime.GOOS, "server", d.Host, "connections", d.Connections)
+			}
+		}
 		// further servers with index = true read as well (reads only; maps where asked)
 		for _, s := range cfg.MoreServers {
 			if s.Index && s.Host != "" {

@@ -98,3 +98,32 @@ func TestFileTwice(t *testing.T) {
 	c1()
 	c2()
 }
+
+// TestIndexFileApart: the index's log is not removed by the runs' pruning, nor theirs by
+// its own.
+func TestIndexFileApart(t *testing.T) {
+	dir := t.TempDir()
+	_, ip, closeIdx, err := IndexFile(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeIdx()
+	for i := 0; i < Keep+3; i++ {
+		os.WriteFile(filepath.Join(dir, fmt.Sprintf("run-20000101-0000%02d-1.log", i)), nil, 0o600)
+	}
+	_, _, closeRun, err := File(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeRun()
+	if _, err := os.Stat(ip); err != nil {
+		t.Fatal("index log removed by a run")
+	}
+	runs, _ := filepath.Glob(filepath.Join(dir, "run-*.log"))
+	if len(runs) != Keep {
+		t.Fatalf("%d run logs", len(runs))
+	}
+	if !strings.HasPrefix(filepath.Base(ip), "index-") {
+		t.Fatal(ip)
+	}
+}

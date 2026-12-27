@@ -747,7 +747,11 @@ debug = true
 
 `success_wait` and `error_wait` are the seconds the window stays open after success or an
 error (`0` = closes at once). With `debug = true` every search writes a debug log to the
-log folder, without passwords; handy to look into a long search later.
+log folder, without passwords; handy to look into a long search later. The index then
+writes one as well (`index-….log`): start, end and progress of each job, and refused
+connections. When the server refuses connections (for instance because it still counts
+those of an index that ended a moment ago), the job says "server allows only N connections
+now"; it goes on with fewer and tries again.
 
 ## All settings
 

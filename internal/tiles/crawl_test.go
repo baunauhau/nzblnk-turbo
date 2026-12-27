@@ -1,8 +1,12 @@
 package tiles
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -835,4 +839,68 @@ func TestCrawlDaysProgress(t *testing.T) {
 	if between == 0 {
 		t.Fatal("no progress shown before the month was done")
 	}
+}
+
+// TestCrawlLimitedLogged: when the server refuses connections (others hold them), the job
+// says how many it got and goes on; the log has the job's start, the refusal and its end.
+func TestCrawlLimitedLogged(t *testing.T) {
+	cr, _, s := crawlServer2(t, testkit.Faults{DelayFor: func(_, cmd string, first, last int) time.Duration {
+		if cmd == "XOVER" {
+			return 300 * time.Millisecond
+		}
+		return 0
+	}})
+	var logBuf syncBuffer
+	cr.Log = slog.New(slog.NewTextHandler(&logBuf, nil))
+	for i := 0; i < 6; i++ { // another program holds 6 of the server's 8
+		c, err := net.Dial("tcp", s.Addr())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		bufio.NewReader(c).ReadString('\n')
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go cr.Run(ctx)
+	if _, err := cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016-08"}); err != nil {
+		t.Fatal(err)
+	}
+	limited := 0
+	deadline := time.Now().Add(60 * time.Second)
+	for time.Now().Before(deadline) && limited == 0 {
+		for _, j := range cr.Jobs() {
+			limited = max(limited, j.Limited)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if limited == 0 || limited > 2 {
+		t.Fatalf("limited %d, jobs %+v\n%s", limited, cr.Jobs(), logBuf.String())
+	}
+	if j := waitJobs(t, cr)[0]; j.State != StateDone {
+		t.Fatalf("%+v", j)
+	}
+	log := logBuf.String()
+	for _, want := range []string{`msg="job start" id=1 kind=crawl`, `msg="server refused connections" id=1`, `msg="job end" id=1 state=done`} {
+		if !strings.Contains(log, want) {
+			t.Fatalf("no %q in\n%s", want, log)
+		}
+	}
+}
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }

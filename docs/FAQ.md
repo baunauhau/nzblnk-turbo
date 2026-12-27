@@ -764,7 +764,11 @@ debug = true
 
 `success_wait` und `error_wait` sind die Sekunden, die das Fenster nach Erfolg bzw. Fehler
 offen bleibt (`0` = sofort zu). Mit `debug = true` schreibt jede Suche ein Debug-Log in den
-Log-Ordner, ohne Passwörter; praktisch, um eine lange Suche später nachzuvollziehen.
+Log-Ordner, ohne Passwörter; praktisch, um eine lange Suche später nachzuvollziehen. Der
+Index schreibt dann ebenfalls eins (`index-….log`): Start, Ende und Fortschritt jedes
+Auftrags und abgelehnte Verbindungen. Lehnt der Server Verbindungen ab (etwa weil er die
+eines eben beendeten Index noch zählt), steht beim Auftrag „server allows only N
+connections now“; er läuft mit weniger weiter und versucht es wieder.
 
 ## Alle Einstellungen
 

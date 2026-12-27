@@ -301,6 +301,7 @@ function renderJobs() {
       if (j.kind === 'map') line += `${bar(j.read / Math.max(1, j.total))} ${j.read}/${j.total} months placed`;
       else line += j.total ? `${bar(j.read / j.total)} ${(100 * j.read / j.total).toFixed(0).padStart(3)} %  ${num(j.read)}/${num(j.total)}  ${num(rate)}/s  ${j.names} names  ~${dur((j.total - j.read) / Math.max(1, rate))} left` : 'looking up where the month starts …';
       line += `  <button data-act="pause" data-id="${j.id}">pause</button> <button data-cancel="${j.id}">cancel</button>`;
+      if (j.limited) line += `  <span class="part" title="The server refused more connections. It may still count those of an index that ended a moment ago, or another program uses them. The job goes on with fewer and tries again.">server allows only ${j.limited} connection${j.limited > 1 ? 's' : ''} now: waiting for more</span>`;
     } else if (j.state === 'queued') {
       line += `<span class="dim">queued</span>  ${force(j)}<button data-act="pause" data-id="${j.id}">pause</button> <button data-cancel="${j.id}">cancel</button>`;
     } else if (j.state === 'paused') {
