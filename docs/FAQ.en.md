@@ -813,3 +813,17 @@ of all servers, the SABnzbd API key and Basic auth, user and password of NZBGet,
 a title of its own, also URL-encoded, quoted or HTML-escaped. Header, groups, date and
 server name stay, so a problem can be traced with the log. Values shorter than 3 characters
 are not replaced, because that would break ordinary text.
+
+**What is in `stats` in the cache folder?** Two files that stay on your computer:
+
+- `widths.tsv` (always): one line per post found and group, with its time, segments, size,
+  how long the upload took and how many articles of the group it spans, without names. The
+  search is to learn from it how wide posts usually are in a group. It is cut to its newer
+  half at 4 MB.
+- `found.jsonl` (only with `found_log = true` under `[general]`, off by default): per
+  request the link's header, groups and date, what was found (files, segments, GB, time and
+  groups of the post), every source asked with its time and result, and the whole time,
+  also when nothing was found. It shows later which groups and years take long. No title,
+  no password.
+
+Both can be deleted at any time.

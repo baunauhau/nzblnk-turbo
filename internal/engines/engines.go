@@ -38,6 +38,10 @@ type Query struct {
 	Detail func(string)
 	// Watch, if set, sees a direct search as it runs (for a live display)
 	Watch Watcher
+	// Span, if set, is told by a direct search where it found the post in each group: the
+	// articles from its first to its last hit (others between included), and the group's
+	// articles per second there (0 = unknown)
+	Span func(group string, articles int, rate float64)
 }
 
 // Watcher sees a direct search: the date lookups and scans, and the connections in use.

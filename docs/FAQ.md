@@ -831,3 +831,17 @@ Entpack-Passwort des Links und ein eigener Titel des Links, auch in URL-kodierte
 Anführungszeichen gesetzter oder HTML-Schreibweise. Header, Gruppen, Datum und Servername
 bleiben, damit man mit dem Log einen Fehler nachvollziehen kann. Werte mit weniger als 3
 Zeichen werden nicht ersetzt, weil sie sonst normalen Text zerstören würden.
+
+**Was steht in `stats` im Cache-Ordner?** Zwei Dateien, die nur auf deinem Rechner bleiben:
+
+- `widths.tsv` (immer): je gefundenem Post und Gruppe eine Zeile mit Zeit, Segmenten,
+  Größe, Dauer des Uploads und wie viele Artikel der Gruppe er überspannt, ohne Namen.
+  Daraus soll die Suche lernen, wie breit Posts in einer Gruppe üblicherweise sind. Sie wird
+  bei 4 MB auf die neuere Hälfte gekürzt.
+- `found.jsonl` (nur mit `found_log = true` unter `[general]`, Standard aus): je Anfrage
+  Header, Gruppen und Datum des Links, was gefunden wurde (Dateien, Segmente, GB, Zeit und
+  Gruppen des Posts), jede gefragte Quelle mit Dauer und Ergebnis und die Gesamtdauer, auch
+  wenn nichts gefunden wurde. Damit lässt sich später auswerten, welche Gruppen und Jahre
+  lange dauern. Kein Titel, kein Passwort.
+
+Beide dürfen jederzeit gelöscht werden.

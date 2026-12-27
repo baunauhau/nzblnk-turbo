@@ -22,6 +22,9 @@ success_wait = %d
 error_wait = %d
 # Write a debug log for every run (no passwords in it)
 debug = %s
+# Keep a log of every request in the cache folder (stats/found.jsonl: header, groups, date,
+# size of the post, how long the search took). Only on this computer, for tuning the search
+found_log = %s
 # Ask for the category on every link: the categories of SABnzbd or NZBGet (of the folder
 # target: its sub-folders), the one of [categories] preselected
 choose_category = %s
@@ -114,7 +117,7 @@ forward_hours = %d
 # index): faster next time
 date_cache = %s
 header_index = %s
-%s`, q(c.General.Target), c.General.SuccessWait, c.General.ErrorWait, b(c.General.Debug),
+%s`, q(c.General.Target), c.General.SuccessWait, c.General.ErrorWait, b(c.General.Debug), b(c.General.FoundLog),
 		b(c.General.ChooseCategory), c.General.ChooseSeconds, c.General.DateSeconds,
 		q(c.Folder.Path), b(c.Folder.CategoryFolder), b(c.Folder.PasswordInName),
 		q(c.SABnzbd.Host), c.SABnzbd.Port, b(c.SABnzbd.SSL), b(c.SABnzbd.SkipCheck), q(c.SABnzbd.APIKey),

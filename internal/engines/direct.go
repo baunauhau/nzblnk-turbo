@@ -100,6 +100,13 @@ func (d *Direct) Search(ctx context.Context, q Query) (*nzbparser.Nzb, error) {
 		res, err = search.Find(ctx, d.Pool, freq)
 		d.lastRead = res.Read()
 	}
+	if q.Span != nil && len(res.NZBs) > 0 {
+		for _, g := range res.Groups {
+			if r := g.Result; r.HitHigh > 0 && r.HitHigh >= r.HitLow {
+				q.Span(g.Plan.Group, r.HitHigh-r.HitLow+1, g.Plan.Rate)
+			}
+		}
+	}
 	var best *nzbparser.Nzb
 	for _, n := range res.NZBs {
 		if nzb.Complete(n) {

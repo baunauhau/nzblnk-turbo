@@ -36,6 +36,9 @@ type General struct {
 	SuccessWait int    // seconds the window stays open after success
 	ErrorWait   int    // ... after an error
 	Debug       bool   // write a debug log for every run
+	// FoundLog: keep a local log of every request (header, groups, date, what was found,
+	// how big, how long it took) in the cache folder, stats/found.jsonl
+	FoundLog bool
 	// ChooseCategory: offer the categories of the target for a choice by hand
 	ChooseCategory bool
 	// ChooseSeconds: how long the choice waits before the preselected category is taken
@@ -216,6 +219,7 @@ func Load(path string) (Config, error) {
 	r.int("general", "choose_category_seconds", &c.General.ChooseSeconds)
 	r.int("general", "date_prompt_seconds", &c.General.DateSeconds)
 	r.bool("general", "debug", &c.General.Debug)
+	r.bool("general", "found_log", &c.General.FoundLog)
 	r.str("folder", "path", &c.Folder.Path)
 	r.bool("folder", "category_folder", &c.Folder.CategoryFolder)
 	r.bool("folder", "password_in_name", &c.Folder.PasswordInName)

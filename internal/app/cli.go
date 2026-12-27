@@ -27,6 +27,7 @@ import (
 	"github.com/baunauhau/nzblnk-turbo/internal/pool"
 	"github.com/baunauhau/nzblnk-turbo/internal/search"
 	"github.com/baunauhau/nzblnk-turbo/internal/share"
+	"github.com/baunauhau/nzblnk-turbo/internal/stats"
 	"github.com/baunauhau/nzblnk-turbo/internal/targets"
 	"github.com/baunauhau/nzblnk-turbo/internal/tiles"
 	"github.com/baunauhau/nzblnk-turbo/internal/ui"
@@ -400,6 +401,7 @@ func Main(ctx context.Context, env Env, args []string) int {
 	tileStore := tiles.NewStore(filepath.Join(env.Dirs.Cache, "tiles"))
 	convertHeaderIndex(env.Dirs.Cache, tileStore, log)
 	a.Seen = tileStore
+	a.Stats = stats.Log{Dir: filepath.Join(env.Dirs.Cache, "stats"), Found: cfg.General.FoundLog}
 	for _, s := range cfg.Sources {
 		switch {
 		case s == "nzbindex":

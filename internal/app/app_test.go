@@ -14,6 +14,7 @@ import (
 	"github.com/baunauhau/nzblnk-turbo/internal/engines"
 	"github.com/baunauhau/nzblnk-turbo/internal/link"
 	"github.com/baunauhau/nzblnk-turbo/internal/logging"
+	"github.com/baunauhau/nzblnk-turbo/internal/stats"
 	"github.com/baunauhau/nzblnk-turbo/internal/targets"
 	"github.com/baunauhau/nzblnk-turbo/internal/tiles"
 )
@@ -436,5 +437,49 @@ func TestRunSeen(t *testing.T) {
 	a.Run(context.Background(), link.Link{Header: "Post", Groups: []string{"a.b.t"}, Date: time.Date(2020, 1, 1, 0, 0, 0, 0, time.Local)})
 	if d.q.Seen || !d.q.PostFrom.IsZero() || !strings.Contains(strings.Join(u.lines, "\n"), "none near the link's date") {
 		t.Fatalf("far: %+v\n%v", d.q, u.lines)
+	}
+}
+
+// spanEngine reports where it found the post, like the direct search.
+type spanEngine struct{ fakeEngine }
+
+func (s *spanEngine) Search(ctx context.Context, q engines.Query) (*nzbparser.Nzb, error) {
+	if q.Span != nil {
+		q.Span("a.b.t", 999, 1) // first round
+		q.Span("a.b.t", 1500, 40)
+	}
+	return s.fakeEngine.Search(ctx, q)
+}
+
+type statsSink struct{ got []stats.Record }
+
+func (s *statsSink) Add(r stats.Record) error { s.got = append(s.got, r); return nil }
+
+// TestRunStats: every request is recorded: the sources asked with their results, the post
+// and where the direct search found it.
+func TestRunStats(t *testing.T) {
+	web := &fakeEngine{name: "web", err: engines.ErrNotFound}
+	d := &spanEngine{fakeEngine{name: "D", n: post(3, 3, 2, 2), windowed: true}}
+	a, _, _ := newApp(web, d)
+	sink := &statsSink{}
+	a.Stats = sink
+	l, _ := link.Parse("nzblnk:?h=Post&t=T&g=a.b.t&d=01.12.2026")
+	if _, err := a.Run(context.Background(), l); err != nil {
+		t.Fatal(err)
+	}
+	if len(sink.got) != 1 {
+		t.Fatalf("%d records", len(sink.got))
+	}
+	r := sink.got[0]
+	if r.Header != "Post" || r.LinkDate != "2026-12-01" || r.Outcome != "complete" || r.Engine != "D" ||
+		len(r.Sources) != 2 || r.Sources[0].Result != "nothing found" || r.Sources[1].Result != "3/3 files" ||
+		len(r.Spans) != 1 || r.Spans[0].Articles != 1500 || r.Files != 3 {
+		t.Fatalf("%+v", r)
+	}
+	// nothing anywhere: recorded too
+	a, _, _ = newApp(&fakeEngine{name: "web", err: engines.ErrNotFound})
+	a.Stats = sink
+	if _, err := a.Run(context.Background(), l); !errors.Is(err, ErrNothingFound) || sink.got[1].Outcome != "nothing" {
+		t.Fatalf("%v %+v", err, sink.got[1])
 	}
 }

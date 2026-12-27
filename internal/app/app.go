@@ -14,6 +14,7 @@ import (
 	"github.com/baunauhau/nzblnk-turbo/internal/engines"
 	"github.com/baunauhau/nzblnk-turbo/internal/link"
 	"github.com/baunauhau/nzblnk-turbo/internal/nzb"
+	"github.com/baunauhau/nzblnk-turbo/internal/stats"
 	"github.com/baunauhau/nzblnk-turbo/internal/targets"
 	"github.com/baunauhau/nzblnk-turbo/internal/tiles"
 )
@@ -74,6 +75,8 @@ type App struct {
 	Seen interface {
 		Seen(header string, groups []string) []tiles.Candidate
 	}
+	// Stats, if set, gets a record of every request (see package stats)
+	Stats interface{ Add(stats.Record) error }
 }
 
 // Result is the outcome of a request.
@@ -250,13 +253,70 @@ func (a *App) merge(x, y *Result, best **Result) {
 // Run handles one link: the sources in order until a complete NZB, then the best one goes
 // to the target.
 func (a *App) Run(ctx context.Context, l link.Link) (Result, error) {
+	t0 := time.Now()
+	rec := stats.Record{Header: l.Header, LinkGroups: l.Groups, LinkDate: linkDate(l.Date, l.Exact)}
+	res, err := a.run(ctx, l, &rec)
+	if a.Stats != nil {
+		rec.Time, rec.Seconds = time.Now(), seconds(time.Since(t0))
+		rec.Engine = res.Engine
+		rec.SetPost(res.NZB)
+		switch {
+		case err == nil && res.Check.Complete:
+			rec.Outcome = "complete"
+		case err == nil:
+			rec.Outcome = "incomplete"
+		case errors.Is(err, ErrIncomplete):
+			rec.Outcome = "rejected"
+		case errors.Is(err, ErrNothingFound):
+			rec.Outcome = "nothing"
+		case ctx.Err() != nil:
+			rec.Outcome = "cancelled"
+		default:
+			rec.Outcome = "error"
+		}
+		// a later round (wider, or another server) found it again: its span counts
+		last := map[string]int{}
+		for i, s := range rec.Spans {
+			last[s.Group] = i
+		}
+		var spans []stats.Span
+		for i, s := range rec.Spans {
+			if last[s.Group] == i {
+				spans = append(spans, s)
+			}
+		}
+		rec.Spans = spans
+		if err := a.Stats.Add(rec); err != nil {
+			a.Log.Info("stats not written", "err", err)
+		}
+	}
+	return res, err
+}
+
+// linkDate: the day of the link, or its time to the minute (UTC) if exact.
+func linkDate(d time.Time, exact bool) string {
+	switch {
+	case d.IsZero():
+		return ""
+	case exact:
+		return d.UTC().Format("2006-01-02 15:04")
+	}
+	return d.Format("2006-01-02")
+}
+
+func seconds(d time.Duration) float64 { return float64(d.Milliseconds()) / 1000 }
+
+func (a *App) run(ctx context.Context, l link.Link, rec *stats.Record) (Result, error) {
 	log := a.Log
 	log.Info("request", "link", l)
 	for _, w := range l.Warnings {
 		a.UI.Warn("%s", w)
 	}
 	q := engines.Query{Header: l.Header, Groups: l.Groups, Date: l.Date, Exact: l.Exact, Progress: a.UI.Progress,
-		Detail: func(m string) { log.Info("detail", "msg", m) }}
+		Detail: func(m string) { log.Info("detail", "msg", m) },
+		Span: func(group string, articles int, rate float64) {
+			rec.Spans = append(rec.Spans, stats.Span{Group: group, Articles: articles, Rate: rate})
+		}}
 	a.useSeen(&q)
 	asked := false
 	var best *Result
@@ -282,6 +342,7 @@ func (a *App) Run(ctx context.Context, l link.Link) (Result, error) {
 			asked = true
 			if d, exact, ok := a.UI.AskDate(a.DateTimeout); ok {
 				q.Date, q.Exact = d, exact
+				rec.LinkDate, rec.DateEntered = linkDate(d, exact), true
 				log.Info("date entered", "date", d, "exact", exact)
 			} else {
 				a.UI.Warn("No date: searching back from now")
@@ -293,19 +354,26 @@ func (a *App) Run(ctx context.Context, l link.Link) (Result, error) {
 		}
 		t0 := time.Now()
 		n, err := e.Search(ctx, q)
-		log.Info("engine done", "engine", e.Name(), "widen", q.Widen, "took", time.Since(t0).Round(time.Millisecond), "err", err)
+		took := time.Since(t0)
+		log.Info("engine done", "engine", e.Name(), "widen", q.Widen, "took", took.Round(time.Millisecond), "err", err)
+		note := func(result string) {
+			rec.Sources = append(rec.Sources, stats.Source{Engine: e.Name(), Widen: q.Widen, Seconds: seconds(took), Result: result})
+		}
 		if err != nil {
 			if errors.Is(err, engines.ErrNotFound) {
 				a.UI.Info("%s: nothing found", e.Name())
 				shown(e, "nothing found", false)
+				note("nothing found")
 				return false, windowed
 			}
 			if ctx.Err() != nil { // cancelled: said once, at the end
 				shown(e, "cancelled", false)
+				note("cancelled")
 				return false, false
 			}
 			a.UI.Warn("%s: %v", e.Name(), err)
 			shown(e, "failed", false)
+			note("failed")
 			return false, false
 		}
 		c := a.Limits.Evaluate(n)
@@ -319,6 +387,7 @@ func (a *App) Run(ctx context.Context, l link.Link) (Result, error) {
 			res += fmt.Sprintf(", %.2f %% missing", c.MissingSegmentsPercent)
 		}
 		shown(e, res, true)
+		note(res)
 		prev := best
 		if best == nil || better(c, best.Check) {
 			best = &Result{Engine: e.Name(), NZB: n, Check: c}
