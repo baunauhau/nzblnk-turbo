@@ -798,7 +798,7 @@ Standardwert. Texte in Anführungszeichen, Zahlen und `true`/`false` ohne.
 | `ssl` | `true` | verschlüsselt (Port meist 563); `false` meist mit Port 119 |
 | `username`, `password` | – | Zugang beim Anbieter (wird für weitere Server *nicht* übernommen) |
 | `connections` | `20` | höchstens so viele Verbindungen; nicht mehr, als der Tarif erlaubt |
-| `hours`, `forward_hours` | `30`, `12` | Stunden vor bzw. nach dem Datum des Links |
+| `hours`, `forward_hours` | `30`, `12` | Stunden vor bzw. nach dem Datum des Links (der alte Standard 72 und 72 wird einmal auf 30 und 12 umgestellt; andere Werte bleiben) |
 | `date_cache` | `true` | merkt sich, wo in einer Gruppe welcher Tag beginnt |
 | `header_index` | `true` | nimmt die Postnamen, die eine Suche liest, in den lokalen Index auf |
 

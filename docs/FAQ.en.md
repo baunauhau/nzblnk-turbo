@@ -785,7 +785,7 @@ numbers and `true`/`false` without.
 | `ssl` | `true` | encrypted (port mostly 563); `false` mostly with port 119 |
 | `username`, `password` | – | your login at the provider (*not* taken over by further servers) |
 | `connections` | `20` | at most this many connections; no more than your plan allows |
-| `hours`, `forward_hours` | `30`, `12` | hours before and after the date of the link |
+| `hours`, `forward_hours` | `30`, `12` | hours before and after the date of the link (the old default of 72 and 72 is changed to 30 and 12 once; other values stay) |
 | `date_cache` | `true` | remembers where each day starts in a group |
 | `header_index` | `true` | adds the post names a search reads to the local index |
 

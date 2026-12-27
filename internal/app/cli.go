@@ -243,6 +243,12 @@ func Main(ctx context.Context, env Env, args []string) int {
 		}
 	}
 	update.Cleanup(env.Exe)
+	// the old default window (72/72) becomes the new one, once (1.11.1)
+	if changed, err := config.UpgradeWindow(cfgPath); changed {
+		u.Info("Search window: the old default of 72 hours before and after the date of a link is now 30 before and 12 after (%s)", cfgPath)
+	} else if err != nil {
+		u.Warn("Updating the search window in %s: %v", cfgPath, err)
+	}
 	switch {
 	case doUpdate:
 		return env.done(env.selfUpdate(ctx), 15)
