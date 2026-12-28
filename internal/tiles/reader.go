@@ -60,6 +60,21 @@ type seenLine struct {
 	article int
 }
 
+type hardKey struct{}
+
+// withHard: ctx stops a job (no new requests); hard, later, cuts the requests running.
+func withHard(ctx, hard context.Context) context.Context {
+	return context.WithValue(ctx, hardKey{}, hard)
+}
+
+// hardOf returns the context that cuts running requests (ctx itself if none was set).
+func hardOf(ctx context.Context) context.Context {
+	if h, ok := ctx.Value(hardKey{}).(context.Context); ok {
+		return h
+	}
+	return ctx
+}
+
 // readChunks reads the overview of the ranges with workers connections; commit gets a
 // part's lines (with its owner) once a copy has read it completely.
 //
@@ -147,7 +162,10 @@ func readChunks(ctx context.Context, pl *pool.Pool, group string, ranges []nntp.
 		}
 	}
 	read := func(pt *part, w int) {
-		cctx, cancel := context.WithCancel(ctx)
+		// a stopped job (ctx) takes no new part, but the request running goes on to its end
+		// (until hardOf(ctx) ends): its connection then goes back to the pool for the next
+		// job, rather than being cut and still counted by the server for a while
+		cctx, cancel := context.WithCancel(hardOf(ctx))
 		defer cancel()
 		mu.Lock()
 		pt.cancels = append(pt.cancels, cancel)

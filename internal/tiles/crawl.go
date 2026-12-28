@@ -127,7 +127,7 @@ type Backend struct {
 	// the connections each lane uses now (reads, dates), and whether a date job runs
 	readLim, dateLim atomic.Int32
 	datesBusy        atomic.Bool
-	readBusy         atomic.Bool // a read job runs on this server
+	readBusy         atomic.Bool  // a read job runs on this server
 	read             atomic.Int64 // bytes received (compressed, as on the line)
 	wake             chan struct{}
 }
@@ -582,6 +582,9 @@ func laneOf(j *Job) int {
 }
 
 // dateConns: the connections of the date lane (of conns in all).
+// drainGrace: how long the requests of a stopped job may run on to their end.
+const drainGrace = 4 * time.Second
+
 func dateConns(conns int) int { return max(2, min(8, conns/6)) }
 
 // datesAlone: the connections of a date job while no read runs on its server: all of them
@@ -640,7 +643,13 @@ func (c *Crawler) runOn(ctx context.Context, b *Backend, lane int) {
 				continue
 			}
 		}
+		// a pause, a cancel or the end of the index stops the job (no new requests); the
+		// requests running get drainGrace to end, so their connections stay usable (a cut
+		// one is still counted by the server for a while: the next job got refused)
 		jctx, cancel := context.WithCancel(ctx)
+		hctx, hard := context.WithCancel(context.WithoutCancel(ctx))
+		stopDrain := context.AfterFunc(jctx, func() { time.AfterFunc(drainGrace, hard) })
+		jctx = withHard(jctx, hctx)
 		p := &progress{}
 		c.mu.Lock()
 		c.cancels[j.ID] = cancel
@@ -655,6 +664,8 @@ func (c *Crawler) runOn(ctx context.Context, b *Backend, lane int) {
 			"again", j.Again, "server", b.Host, "lane", laneName(lane))
 		s0 := pl.Stats()
 		note, err := c.run(jctx, b, j, p, pl, lane)
+		stopDrain()
+		hard()
 		if lane == laneDates {
 			b.datesBusy.Store(false)
 		} else {
@@ -689,7 +700,7 @@ func (c *Crawler) runOn(ctx context.Context, b *Backend, lane int) {
 		}
 		s1 := pl.Stats() // (logins, cut connections and refusals of this job)
 		c.log().Info("job end", "id", j.ID, "state", j.State, "server", b.Host, "read", j.Read, "total", j.Total,
-			"names", j.Names, "took", j.Ended.Sub(j.Started).Round(time.Second), "note", note, "err", err,
+			"names", j.Names, "took", c.now().Sub(j.Started).Round(time.Second), "note", note, "err", err,
 			"dials", s1.Dials-s0.Dials, "cut", s1.Discarded-s0.Discarded, "refused", s1.Refused-s0.Refused,
 			"refused_settling", s1.Settling-s0.Settling)
 		if ctx.Err() == nil { // (the index ending: the file keeps the job, to run again)

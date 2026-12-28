@@ -21,8 +21,8 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	// the window closed (SIGHUP) or the system ends the program (SIGTERM): as Ctrl+C, so
-	// the connections say goodbye (a server counts a cut one for a while); after 5 s the
-	// program ends anyway
+	// the connections say goodbye (a server counts a cut one for a while); after 8 s the
+	// program ends anyway (the index lets the requests running end first, for 4 s)
 	ctx, end := context.WithCancel(ctx)
 	defer end()
 	gone := make(chan os.Signal, 1)
@@ -30,7 +30,7 @@ func main() {
 	go func() {
 		<-gone
 		end()
-		time.Sleep(5 * time.Second)
+		time.Sleep(8 * time.Second)
 		os.Exit(1)
 	}()
 	env, err := app.DefaultEnv(version)

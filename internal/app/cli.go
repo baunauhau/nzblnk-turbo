@@ -1132,7 +1132,7 @@ func (env Env) indexView(ctx context.Context, cfgPath string, port int, debug bo
 			quit()
 			select {
 			case <-ran:
-			case <-time.After(5 * time.Second):
+			case <-time.After(7 * time.Second):
 			}
 		}()
 	} else {

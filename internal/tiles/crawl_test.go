@@ -982,3 +982,41 @@ func TestCrawlDatesAlone(t *testing.T) {
 	}
 	waitJobs(t, cr)
 }
+
+// TestCrawlPauseKeepsConnections: a pause lets the requests running end and keeps their
+// connections; the next job uses them, and a server that counts cut connections for a
+// while (as one provider does) refuses it nothing.
+func TestCrawlPauseKeepsConnections(t *testing.T) {
+	cr, _, s := crawlServerTuned(t, func(o *testkit.Options) { o.MaxConns, o.CutLinger = 4, time.Minute },
+		testkit.Faults{DelayFor: func(_, cmd string, first, last int) time.Duration {
+			if cmd == "XOVER" {
+				return 300 * time.Millisecond
+			}
+			return 0
+		}})
+	var logBuf syncBuffer
+	cr.Log = slog.New(slog.NewTextHandler(&logBuf, nil))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go cr.Run(ctx)
+	js, err := cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016-08"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		if j := cr.Jobs()[0]; j.State == StateRunning && j.Read > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cr.Pause(js[0].ID)
+	cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016-07-31"})
+	jobs := waitJobs(t, cr)
+	if jobs[0].State != StatePaused || jobs[1].State != StateDone {
+		t.Fatalf("%+v", jobs)
+	}
+	if strings.Contains(logBuf.String(), "server refused connections") {
+		t.Fatalf("the next job was refused (the paused one's connections cut, %d counted):\n%s", s.Active(), logBuf.String())
+	}
+}
