@@ -737,6 +737,27 @@ index_budget_mb = 2000
 index_from = 2023-09
 ```
 
+### Tiles from another computer (test)
+
+Two indexes can give each other the days they read, for now by fixed addresses (finding
+the computers on the net comes later). One takes connections, the other dials it; both
+ask over the one connection, so a computer behind a router needs no open port. The same
+key in both configurations:
+
+```ini
+[network]
+listen = 127.0.0.1:8091                 ; only on the computer that takes connections
+peers = 127.0.0.1:8091                  ; only on the one that dials (several with commas)
+key = at-least-16-characters-the-same   ; the same on both
+name = server                           ; what it calls itself to the others
+```
+
+The connection is not encrypted: over the internet, use an SSH tunnel
+(`ssh -L 8091:127.0.0.1:8091 host`). Only days an index read itself or received are
+given, never the names and times of your searches. On the index page the second row of
+each group shows what the others have (░ days missing here); the 🌐 buttons take a day,
+month, year or the whole group as a job.
+
 ### Window open longer, always a debug log
 
 ```ini

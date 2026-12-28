@@ -754,6 +754,27 @@ index_budget_mb = 2000
 index_from = 2023-09
 ```
 
+### Tiles von einem anderen Rechner (Test)
+
+Zwei Indexe können einander die gelesenen Tage geben, vorerst über feste Adressen
+(ein Suchen der Rechner im Netz kommt später). Ein Rechner nimmt Verbindungen an, der
+andere wählt ihn an; über die eine Verbindung fragen beide, so braucht ein Rechner hinter
+einem Router keinen offenen Port. In beiden Konfigurationen derselbe Schlüssel:
+
+```ini
+[network]
+listen = 127.0.0.1:8091                 ; nur auf dem Rechner, der annimmt
+peers = 127.0.0.1:8091                  ; nur auf dem, der anwählt (mehrere mit Komma)
+key = mindestens-16-zeichen-gleich      ; auf beiden gleich
+name = server                           ; wie er sich den anderen nennt
+```
+
+Die Verbindung ist nicht verschlüsselt: über das Internet durch einen SSH-Tunnel
+(`ssh -L 8091:127.0.0.1:8091 rechner`). Weitergegeben werden nur Tage, die ein Index
+selbst gelesen oder bekommen hat, nie die Namen und Zeiten eurer Suchen. Auf der
+Index-Seite zeigt die zweite Zeile je Gruppe, was die anderen haben (░ Tage, die hier
+fehlen); die 🌐-Knöpfe holen Tag, Monat, Jahr oder die ganze Gruppe als Job.
+
 ### Fenster länger offen, immer ein Debug-Log
 
 ```ini

@@ -65,6 +65,20 @@ const dayDated = (g, m) => {
   return over > 0 && bits(g.dated_some[m]) >= over;
 };
 let selDay = 0;
+// the network: days the others have that this index has not read
+const netNew = (g, m) => g.net ? bits(g.net[m] & ~g.days[m]) : 0;
+const netNewIn = (g, ms) => ms.reduce((n, i) => n + netNew(g, i), 0);
+const NETTIP = 'takes the names of these days from the other computers of the network that have them (no news server needed; each batch of days is in the index once it came)';
+function fetchAct(label, spec, days) {
+  return `<button data-job='${esc(JSON.stringify({...spec, kind: 'fetch'}))}'${V.network && days > 0 ? '' : ' disabled'} title="${NETTIP}">🌐 ${esc(label)} ${days > 0 ? `(${days} day${days > 1 ? 's' : ''} new)` : '(nothing new)'}</button>`;
+}
+function peersLine() {
+  if (!V.network) return '';
+  const ps = V.peers || [];
+  return '\nnetwork: ' + (ps.length ? ps.map(p => p.up
+    ? `<span class="net">${esc(p.name || '?')}</span> <span class="dim">(${esc(p.addr)}, ${p.out ? 'dialed from here' : 'came in'}, ${p.tiles} months, ${p.days} days)</span>`
+    : `<span class="bad">${esc(p.addr)}: ${esc(p.err || 'not connected')}</span>`).join(' · ') : '<span class="dim">no other computer connected (yet)</span>');
+}
 function cost(g, months) { let n = 0; for (const i of months) n += g.articles[i] * (1 - share(g, i)); return n; }
 // needsMap: a group whose month counts are guessed somewhere (or not known at all), without
 // a month map waiting or running
@@ -95,7 +109,7 @@ function render() {
 ${V.groups.length} groups · ~${num(all)} articles · ${size(bytes)} / ~${size(need)} · ` +
     (V.crawl ? `reading with <input id="conns" size="2" value="${V.connections}"> of ${V.max_conns} connections (~${V.rate} articles/s each)` : '<span class="bad">no news server set up: reading is off</span>') +
     (V.servers && V.servers.length > 1 ? `\nservers: ` + V.servers.map((s, i) => `${esc(s.host)} (${i ? s.conns + ' connections, ' : ''}${size(s.read)} read${s.budget ? ` of ${size(s.budget)}` : ''})`).join(' · ') +
-      `   📅 dates on: <select id="dsrv">${V.servers.map(s => `<option${s.host === dateServer ? ' selected' : ''}>${esc(s.host)}</option>`).join('')}</select> <span class="dim">(reads run on all)</span>` : '');
+      `   📅 dates on: <select id="dsrv">${V.servers.map(s => `<option${s.host === dateServer ? ' selected' : ''}>${esc(s.host)}</option>`).join('')}</select> <span class="dim">(reads run on all)</span>` : '') + peersLine();
   $('quit').onclick = async () => {
     if (J.some(j => j.state === 'running') && !confirm('A job is running: stop anyway? Days done are kept.')) return;
     await post('api/quit', {});
@@ -127,10 +141,25 @@ ${V.groups.length} groups · ~${num(all)} articles · ${size(bytes)} / ~${size(n
       a += `<span class="cell ${c}${on}" data-g="${gi}" data-m="${m}">${ch}</span>`;
       if (m % 12 === 11) a += ' ';
     }
-    s += a + '\n' + rule;
+    s += a + '\n';
+    if (V.network) {
+      const nn = netNewIn(g, [...Array(V.months).keys()]);
+      let b = `<span class="g" data-g="${gi}" title="the network: what the other computers have">${''.padEnd(W)} <span class="dim">${(nn ? `network: ${nn} days new` : 'network').padStart(SW)}</span></span>  `;
+      for (let m = 0; m < V.months; m++) {
+        const on = sel && (sel.g === gi || sel.g === null) && sel.months.includes(m) ? ' on' : '';
+        const net = g.net ? g.net[m] : 0, nw = netNew(g, m);
+        let ch = ' ', c = 'netdot';
+        if (net) { ch = !nw ? '·' : bits(net | g.days[m]) === daysIn(m) ? '▓' : '░'; c = nw ? 'net' : 'netdot'; }
+        b += `<span class="cell ${c}${on}" data-g="${gi}" data-m="${m}" title="${ym(m)}: ${bits(net)} days on the network${nw ? `, ${nw} not here` : ''}">${ch}</span>`;
+        if (m % 12 === 11) b += ' ';
+      }
+      s += b + '\n';
+    }
+    s += rule;
   });
   s += `<span class="full">█ names of all days read</span> <span class="half">▒ names of some days, or only from your searches</span> <span class="dot">·</span> <span class="dim">bright: no names read yet, article count known</span> <span class="dot">•</span> <span class="dim">and dates of every day known</span> <span class="rough">·</span> <span class="dim">dark: no names read yet, article count only guessed (map the months)   blank: no articles known
-space: what the index takes now / about what it would take with every day read</span>`;
+space: what the index takes now / about what it would take with every day read</span>` +
+    (V.network ? `\n<span class="dim">second row, the network:</span> <span class="net">░ days the others have and this index not</span> <span class="net">▓ with them every day of the month</span> <span class="netdot">·</span> <span class="dim">the others have only days read here too</span>` : '');
   const map = $('map');
   map.innerHTML = s;
   // group and year are two filters that combine: a click on a group name or a year sets
@@ -194,7 +223,7 @@ function detail() {
     const row = g => {
       const read = ms.reduce((n, i) => n + bits(g.days[i]), 0), days = ms.reduce((n, i) => n + (g.articles[i] > 0 ? daysIn(i) : 0), 0);
       return `${esc(g.name.padEnd(30))} ~${num(ms.reduce((n, i) => n + g.articles[i], 0)).padStart(7)} articles · ${read} of ${days} days read · ${size(ms.reduce((n, i) => n + g.bytes[i], 0))}  ` +
-        act(`load ${y}`, {kind: 'crawl', group: g.name, span: y}, cost(g, ms));
+        act(`load ${y}`, {kind: 'crawl', group: g.name, span: y}, cost(g, ms)) + (V.network ? '  ' + fetchAct(`take ${y}`, {group: g.name, span: y}, netNewIn(g, ms)) : '');
     };
     // every group with something left to read in the year, for one button
     const todo = V.groups.filter(g => cost(g, ms) > 0), total = todo.reduce((n, g) => n + cost(g, ms), 0), space = todo.reduce((n, g) => n + disk(g, cost(g, ms)), 0);
@@ -206,6 +235,14 @@ ${TOOLS}
 
 Click a month for its days, another year to switch, the year or the group name again to drop it.`
       : `<b>${y}</b> in all groups (click a group name to see only its year; the year again to drop it)   ${allBtn}\n\n` + V.groups.map(row).join('\n');
+    const netTodo = V.network ? V.groups.filter(g => netNewIn(g, ms) > 0) : [];
+    if (V.network && sel.g === null) d.innerHTML += `\n\n<button id="allnet"${netTodo.length ? '' : ' disabled'} title="${NETTIP}">🌐 take ${y} from the network in all groups (${netTodo.length}, ${netTodo.reduce((n, g) => n + netNewIn(g, ms), 0)} days new)</button>`;
+    const an = d.querySelector('#allnet');
+    if (an) an.onclick = async () => {
+      an.disabled = true;
+      for (const g of netTodo) if (!await post('api/jobs', {kind: 'fetch', group: g.name, span: y})) break;
+      pollJobs();
+    };
     const ab = d.querySelector('#allyear');
     if (ab) ab.onclick = async () => {
       ab.disabled = true;
@@ -220,7 +257,7 @@ Click a month for its days, another year to switch, the year or the group name a
     d.innerHTML = `<b>${esc(g.name)}</b>   ~${num(sum(g.articles))} articles · ${sum(g.records)} names · ${size(sum(g.bytes))} / ~${size(g.need)} (${(g.names_per_article * 1000).toFixed(1)} names per 1,000 articles, ${g.names_per_article === 0.003 ? 'assumed' : 'measured'})
 
 from your news server:  ${dateAct('map its months', {kind: 'map', group: g.name}, 'article counts per month, a few minutes')}  ${loadAll(g)}  ${checkAct('check', {kind: 'check', group: g.name}, g.days.reduce((n, x) => n + bits(x), 0))}
-${TOOLS}
+${V.network ? `from the network:       ${fetchAct('take all of the group', {group: g.name, span: ''}, netNewIn(g, [...Array(V.months).keys()]))}\n` : ''}${TOOLS}
 
 Click a month for month and year actions, a year to see only that year, the group name again to drop it.`;
   } else {
@@ -240,6 +277,14 @@ Click a month for month and year actions, a year to see only that year, the grou
       strip += `<span class="cell ${cl}${on}" data-day="${d}" title="${mo}-${String(d).padStart(2, '0')}${q ? ' (in the queue)' : nm ? ' (some names, from your searches)' : ''}">${ch}</span>`;
       if (d % 7 === 0) strip += ' ';
     }
+    let nstrip = '';
+    const net = g.net ? g.net[m] : 0;
+    for (let d = 1; d <= dn; d++) {
+      const b = 1 << (d - 1), on = d === selDay ? ' on' : '';
+      const ch = net & b ? (read & b ? '·' : '█') : ' ', cl = net & b && !(read & b) ? 'net' : 'netdot';
+      nstrip += `<span class="cell ${cl}${on}" data-day="${d}" title="${mo}-${String(d).padStart(2, '0')}${net & b ? (read & b ? ' (on the network, read here too)' : ' (on the network)') : ''}">${ch}</span>`;
+      if (d % 7 === 0) nstrip += ' ';
+    }
     const nsome = bits(g.name_days[m] & ~read), sn = nsome ? `names from your searches on ${nsome} more day${nsome > 1 ? 's' : ''}` : g.imported[m] ? 'names from your searches' : '';
     const state = bits(read) === dn ? 'names of all days read' : bits(read) > 0 ? `${bits(read)} of ${dn} days read` + (sn ? `, and ${sn}` : '') : sn ? sn + ' only' : 'no names read yet';
     const dayStr = selDay ? `${mo}-${String(selDay).padStart(2, '0')}` : '';
@@ -256,12 +301,12 @@ Click a month for month and year actions, a year to see only that year, the grou
 local: ${state} · ${g.records[m]} names · ${size(g.bytes[m])}
 days (UTC): ${strip}  <span class="full">█</span> <span class="dim">read</span>  <span class="half">▒</span> <span class="dim">some names (from your searches)</span>  <span class="part">░</span> <span class="dim">in the queue</span>
 dates:      ${dstrip}  <span class="dim">• ${bits(dated)} of ${dn} days mapped (a point every 3 hours)  <span class="dot">∙</span> ${bits(some & ~dated)} partly</span>
-
+${V.network ? `network:    ${nstrip}  <span class="net">█</span> <span class="dim">on the network, not here (${netNew(g, m)})  · there and here; ${g.net_peers ? g.net_peers[m] : 0} computer(s) have days of it</span>\n` : ''}
 from your news server:  ${randomBtn}  ${dayBtn}
                         ${act(`load ${mo}`, {kind: 'crawl', group: g.name, span: mo}, cost(g, [m]))}  ${act(`load ${y}`, {kind: 'crawl', group: g.name, span: y}, cost(g, yearMonths))}  ${loadAll(g)}  ${checkAct(`check ${mo}`, {kind: 'check', group: g.name, span: mo}, bits(read))}
                         ${dateAct(`map month ${mo}`, {kind: 'map', group: g.name, span: mo}, 'its start and end')}  ${dateAct(`map months of ${y}`, {kind: 'map', group: g.name, span: y})}
                         ${dateAct(`map days of ${mo}`, {kind: 'days', group: g.name, span: mo}, `${dn - bits(dated)} not mapped`)}  ${dateAct(`map days of ${y}`, {kind: 'days', group: g.name, span: y})}
-${TOOLS}`;
+${V.network ? `from the network:       ${selDay ? fetchAct(`take ${dayStr}`, {group: g.name, span: dayStr}, net & ~read & (1 << (selDay - 1)) ? 1 : 0) + '  ' : ''}${fetchAct(`take ${mo}`, {group: g.name, span: mo}, netNew(g, m))}  ${fetchAct(`take ${y}`, {group: g.name, span: y}, netNewIn(g, yearMonths))}  ${fetchAct('take all of the group', {group: g.name, span: ''}, netNewIn(g, [...Array(V.months).keys()]))}\n` : ''}${TOOLS}`;
   }
   const rnd = d.querySelector('#rnd');
   if (rnd) rnd.onclick = async () => {
@@ -293,12 +338,13 @@ function renderJobs() {
     if (j === ended[0] && todo.length > MAXTODO) s += `<span class="dim">… and ${todo.length - MAXTODO} more queued</span>\n`;
     const when = j.day ? `${j.month}-${String(j.day).padStart(2, "0")}` : j.month;
     const what = j.kind === 'map' ? `📅 map months ${j.month || ''}  ${j.group}` : j.kind === 'days' ? `📅 map days ${j.month}  ${j.group}`
-      : j.kind === 'check' ? `🔎 check ${when}  ${j.group}` : `📥 read ${j.again ? 'again ' : ''}${when}  ${j.group}`;
+      : j.kind === 'check' ? `🔎 check ${when}  ${j.group}` : j.kind === 'fetch' ? `🌐 take ${when}  ${j.group}` : `📥 read ${j.again ? 'again ' : ''}${when}  ${j.group}`;
     const on = V && V.servers && V.servers.length > 1 && j.server ? ` @${j.server}` : '';
     let line = esc((what + on).padEnd(48 + (on ? 24 : 0)));
     if (j.state === 'running') {
       const secs = (Date.now() - Date.parse(j.started)) / 1000, rate = j.read / Math.max(1, secs);
       if (j.kind === 'map') line += `${bar(j.read / Math.max(1, j.total))} ${j.read}/${j.total} months placed`;
+      else if (j.kind === 'fetch') line += `${bar(j.read / Math.max(1, j.total))} ${j.read}/${j.total} days taken  ${j.names} names`;
       else line += j.total ? `${bar(j.read / j.total)} ${(100 * j.read / j.total).toFixed(0).padStart(3)} %  ${num(j.read)}/${num(j.total)}  ${num(rate)}/s  ${j.names} names  ~${dur((j.total - j.read) / Math.max(1, rate))} left` : 'looking up where the month starts …';
       line += `  <button data-act="pause" data-id="${j.id}">pause</button> <button data-cancel="${j.id}">cancel</button>`;
       if (j.limited) line += `  <span class="part" title="The server refused more connections. It may still count those of an index that ended a moment ago, or another program uses them. The job goes on with fewer and tries again.">server allows only ${j.limited} connection${j.limited > 1 ? 's' : ''} now: waiting for more</span>`;
@@ -506,6 +552,7 @@ function stopped() {
 }
 // the index runs as long as its window: notice when it is gone
 setInterval(() => fetch('api/jobs').then(r => { if (!r.ok) throw 0; }).catch(stopped), 3000);
+setInterval(() => { if (V && V.network && Date.now() - lastLoad > 15000) load(); }, 5000); // the others connect and change
 // a click outside the map's cells, the details and the buttons clears the selection
 function unselect() {
   if (!sel) return;

@@ -1,0 +1,438 @@
+// Package p2p shares the local index with other computers: which days of which groups'
+// months they have read, the names of those days, and a search by hash prefix. The
+// protocol runs over any stream (a TCP or libp2p connection): one JSON line per request
+// and per answer. Both sides ask over the same connection: a computer behind a router
+// dials out, and the other one asks back through it (no port needs to be open there).
+//
+// Only days read by the index (or received) are given away; the names and times a search
+// saw stay on the computer, as they tell what was searched. A search asks with the first 16
+// bits of a hash only, so the other side does not learn which name it looks for.
+package p2p
+
+import (
+	"bufio"
+	"context"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"sync"
+	"time"
+
+	"github.com/baunauhau/nzblnk-turbo/internal/tiles"
+)
+
+// Version of the protocol.
+const Version = 1
+
+// Limits of one line: requests are small, answers may carry the names of a busy day.
+const (
+	maxRequest = 64 << 10
+	maxAnswer  = 64 << 20
+	maxGroups  = 64
+	recordLen  = 10
+)
+
+var (
+	safeGroup = regexp.MustCompile(`^[a-z0-9][a-z0-9._+-]{0,200}$`)
+	safeMonth = regexp.MustCompile(`^(19|20)\d\d-(0[1-9]|1[0-2])$`)
+)
+
+type request struct {
+	ID      int      `json:"id"`
+	Op      string   `json:"op"` // hello, have, get, find
+	Version int      `json:"version,omitempty"`
+	Name    string   `json:"name,omitempty"` // hello: who asks (a program name, nothing personal)
+	Key     string   `json:"key,omitempty"`  // hello: the key both sides were given
+	Groups  []string `json:"groups,omitempty"`
+	Group   string   `json:"group,omitempty"`
+	Month   string   `json:"month,omitempty"`
+	Days    uint64   `json:"days,omitempty"`
+	Prefix  uint16   `json:"prefix,omitempty"`
+}
+
+type answer struct {
+	Re      int               `json:"re"`
+	Error   string            `json:"error,omitempty"`
+	Version int               `json:"version,omitempty"`
+	Name    string            `json:"name,omitempty"`
+	Have    []tiles.Have      `json:"have,omitempty"`
+	Days    uint64            `json:"days,omitempty"`
+	Records string            `json:"records,omitempty"` // base64 of 10-byte records
+	Hits    []tiles.PrefixHit `json:"hits,omitempty"`
+}
+
+func pack(recs []tiles.Record) string {
+	b := make([]byte, len(recs)*recordLen)
+	for i, r := range recs {
+		binary.BigEndian.PutUint64(b[i*recordLen:], r.Hash)
+		binary.BigEndian.PutUint16(b[i*recordLen+8:], r.Minute)
+	}
+	return base64.StdEncoding.EncodeToString(b)
+}
+
+func unpack(s string) ([]tiles.Record, error) {
+	b, err := base64.StdEncoding.DecodeString(s)
+	if err != nil || len(b)%recordLen != 0 {
+		return nil, errors.New("p2p: bad records")
+	}
+	out := make([]tiles.Record, len(b)/recordLen)
+	for i := range out {
+		out[i] = tiles.Record{Hash: binary.BigEndian.Uint64(b[i*recordLen:]), Minute: binary.BigEndian.Uint16(b[i*recordLen+8:])}
+	}
+	return out, nil
+}
+
+// readLine reads one line of at most limit bytes.
+func readLine(r *bufio.Reader, limit int) ([]byte, error) {
+	var line []byte
+	for {
+		part, more, err := r.ReadLine()
+		if err != nil {
+			return nil, err
+		}
+		line = append(line, part...)
+		if len(line) > limit {
+			return nil, errors.New("p2p: line too long")
+		}
+		if !more {
+			return line, nil
+		}
+	}
+}
+
+func checkGroups(gs []string) error {
+	if len(gs) > maxGroups {
+		return errors.New("too many groups")
+	}
+	for _, g := range gs {
+		if !safeGroup.MatchString(g) {
+			return fmt.Errorf("bad group %.40q", g)
+		}
+	}
+	return nil
+}
+
+// line is either a request (Op set) or an answer (Re set): read first for these two, then
+// as the one it is (fields of the same name in both would get lost in one struct).
+type line struct {
+	ID int    `json:"id"`
+	Op string `json:"op"`
+	Re int    `json:"re"`
+	// (only for the tests' reading)
+	Error string `json:"error"`
+}
+
+// ErrKey: the other side gave another key, or none.
+var ErrKey = errors.New("p2p: wrong key")
+
+// Peer is a connection to another computer: both sides ask and answer over it.
+type Peer struct {
+	// Name: what the other side calls itself; Version: its protocol
+	Name    string
+	Version int
+	// Timeout of one answer (0 = 60 s)
+	Timeout time.Duration
+
+	rw      io.ReadWriteCloser
+	st      *tiles.Store
+	name    string
+	key     string
+	wmu     sync.Mutex
+	w       *bufio.Writer
+	mu      sync.Mutex
+	nextID  int
+	pending map[int]chan answer
+	greeted chan struct{} // the other side said hello with the right key
+	done    chan struct{}
+	err     error
+}
+
+// Open starts the protocol on rw: both sides say hello with their key; it returns once
+// the other side's hello came and its own was answered. st answers the other side's
+// questions (nil: none are answered, a computer that only asks).
+func Open(ctx context.Context, rw io.ReadWriteCloser, st *tiles.Store, name, key string) (*Peer, error) {
+	p := &Peer{rw: rw, st: st, name: name, key: key, w: bufio.NewWriter(rw), pending: map[int]chan answer{},
+		greeted: make(chan struct{}), done: make(chan struct{})}
+	go p.read()
+	stop := context.AfterFunc(ctx, func() { p.close(ctx.Err()) })
+	defer stop()
+	a, err := p.ask(request{Op: "hello", Version: Version, Name: name, Key: key})
+	if err != nil {
+		p.close(err)
+		if a.Error == ErrKey.Error() {
+			return nil, ErrKey
+		}
+		return nil, err
+	}
+	p.Name, p.Version = a.Name, a.Version
+	select {
+	case <-p.greeted:
+	case <-p.done:
+		return nil, p.Err()
+	case <-time.After(p.timeout()):
+		p.close(errors.New("p2p: no hello from the other side"))
+		return nil, p.Err()
+	}
+	return p, nil
+}
+
+func (p *Peer) timeout() time.Duration {
+	if p.Timeout > 0 {
+		return p.Timeout
+	}
+	return 60 * time.Second
+}
+
+// Done is closed when the connection ends; Err then says why.
+func (p *Peer) Done() <-chan struct{} { return p.done }
+
+// Err is why the connection ended (nil while it is open, io.EOF if the other side closed).
+func (p *Peer) Err() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.err
+}
+
+// Close ends the connection.
+func (p *Peer) Close() error { p.close(errors.New("p2p: closed")); return nil }
+
+func (p *Peer) close(err error) {
+	p.mu.Lock()
+	select {
+	case <-p.done:
+		p.mu.Unlock()
+		return
+	default:
+	}
+	p.err = err
+	close(p.done)
+	p.mu.Unlock()
+	p.rw.Close()
+}
+
+func (p *Peer) send(v any) error {
+	b, _ := json.Marshal(v)
+	p.wmu.Lock()
+	defer p.wmu.Unlock()
+	p.w.Write(b)
+	p.w.WriteByte('\n')
+	return p.w.Flush()
+}
+
+// read takes the lines of the other side: answers go to who asked, questions are
+// answered one after another (by one worker: a slow answer does not hold up the reading).
+func (p *Peer) read() {
+	r := bufio.NewReaderSize(p.rw, 64<<10)
+	work := make(chan request, 64)
+	go func() {
+		for q := range work {
+			a := p.handle(q)
+			a.Re = q.ID
+			b, _ := json.Marshal(a)
+			if len(b) > maxAnswer {
+				a = answer{Re: q.ID, Error: errTooLarge}
+			}
+			if p.send(a) != nil {
+				return
+			}
+			if q.Op == "hello" && a.Error != "" {
+				time.Sleep(100 * time.Millisecond) // (the answer goes out first)
+				p.close(ErrKey)
+			}
+		}
+	}()
+	defer close(work)
+	for {
+		b, err := readLine(r, maxAnswer)
+		if err != nil {
+			p.close(err)
+			return
+		}
+		var l line
+		if json.Unmarshal(b, &l) != nil {
+			p.close(errors.New("p2p: bad line"))
+			return
+		}
+		if l.Op != "" {
+			var q request
+			if len(b) > maxRequest || json.Unmarshal(b, &q) != nil {
+				p.close(errors.New("p2p: bad request"))
+				return
+			}
+			select {
+			case work <- q:
+			case <-p.done:
+				return
+			}
+			continue
+		}
+		var a answer
+		if json.Unmarshal(b, &a) != nil {
+			p.close(errors.New("p2p: bad answer"))
+			return
+		}
+		p.mu.Lock()
+		ch := p.pending[a.Re]
+		delete(p.pending, a.Re)
+		p.mu.Unlock()
+		if ch != nil {
+			ch <- a
+		}
+	}
+}
+
+const errTooLarge = "answer too large: ask for fewer days"
+
+// handle answers one question of the other side; nothing but hello before a hello with
+// the right key.
+func (p *Peer) handle(q request) answer {
+	if q.Op == "hello" {
+		if subtle.ConstantTimeCompare([]byte(q.Key), []byte(p.key)) != 1 {
+			return answer{Error: ErrKey.Error()}
+		}
+		select {
+		case <-p.greeted:
+		default:
+			close(p.greeted)
+		}
+		return answer{Version: Version, Name: p.name}
+	}
+	select {
+	case <-p.greeted:
+	default:
+		return answer{Error: "say hello first"}
+	}
+	if p.st == nil {
+		return answer{Error: "this side answers nothing"}
+	}
+	return handle(p.st, q)
+}
+
+func (p *Peer) ask(q request) (answer, error) { return p.askCtx(context.Background(), q) }
+
+func (p *Peer) askCtx(ctx context.Context, q request) (answer, error) {
+	ch := make(chan answer, 1)
+	p.mu.Lock()
+	p.nextID++
+	q.ID = p.nextID
+	p.pending[q.ID] = ch
+	p.mu.Unlock()
+	defer func() {
+		p.mu.Lock()
+		delete(p.pending, q.ID)
+		p.mu.Unlock()
+	}()
+	if err := p.send(q); err != nil {
+		p.close(err)
+		return answer{}, err
+	}
+	select {
+	case a := <-ch:
+		if a.Error != "" {
+			return a, fmt.Errorf("p2p: %s", a.Error)
+		}
+		return a, nil
+	case <-p.done:
+		return answer{}, p.Err()
+	case <-ctx.Done():
+		return answer{}, ctx.Err()
+	case <-time.After(p.timeout()):
+		return answer{}, errors.New("p2p: no answer in time")
+	}
+}
+
+func handle(st *tiles.Store, q request) answer {
+	switch q.Op {
+	case "have":
+		if err := checkGroups(q.Groups); err != nil {
+			return answer{Error: err.Error()}
+		}
+		have, err := st.Shared(q.Groups...)
+		if err != nil {
+			return answer{Error: "cannot list"}
+		}
+		return answer{Have: have}
+	case "get":
+		if !safeGroup.MatchString(q.Group) || !safeMonth.MatchString(q.Month) || q.Days == 0 {
+			return answer{Error: "bad group, month or days"}
+		}
+		days, recs, err := st.DayRecords(q.Group, q.Month, q.Days)
+		if err != nil {
+			return answer{Error: "cannot read"}
+		}
+		return answer{Days: days, Records: pack(recs)}
+	case "find":
+		if len(q.Groups) == 0 {
+			return answer{Error: "find needs groups"}
+		}
+		if err := checkGroups(q.Groups); err != nil {
+			return answer{Error: err.Error()}
+		}
+		hits, err := st.Prefix(q.Groups, q.Prefix)
+		if err != nil {
+			return answer{Error: "cannot search"}
+		}
+		return answer{Hits: hits}
+	}
+	return answer{Error: "unknown request"}
+}
+
+// Have returns the days the other side can give (of the groups, or all).
+func (c *Peer) Have(groups ...string) ([]tiles.Have, error) {
+	a, err := c.ask(request{Op: "have", Groups: groups})
+	if err != nil {
+		return nil, err
+	}
+	var out []tiles.Have
+	for _, h := range a.Have { // only what can be right
+		if safeGroup.MatchString(h.Group) && safeMonth.MatchString(h.Month) {
+			if h.Days &= tiles.AllDays(h.Month); h.Days != 0 {
+				out = append(out, h)
+			}
+		}
+	}
+	return out, nil
+}
+
+// Get returns the names of the days of a tile, and which of the days the other side had.
+func (c *Peer) Get(group, month string, days uint64) (uint64, []tiles.Record, error) {
+	return c.GetContext(context.Background(), group, month, days)
+}
+
+// GetContext is Get, given up when ctx ends.
+func (c *Peer) GetContext(ctx context.Context, group, month string, days uint64) (uint64, []tiles.Record, error) {
+	a, err := c.askCtx(ctx, request{Op: "get", Group: group, Month: month, Days: days})
+	if err != nil {
+		return 0, nil, err
+	}
+	recs, err := unpack(a.Records)
+	if err != nil {
+		return 0, nil, err
+	}
+	return a.Days & days, recs, nil
+}
+
+// Find returns the names in the groups whose hash begins with prefix.
+func (c *Peer) Find(groups []string, prefix uint16) ([]tiles.PrefixHit, error) {
+	a, err := c.ask(request{Op: "find", Groups: groups, Prefix: prefix})
+	if err != nil {
+		return nil, err
+	}
+	asked := map[string]bool{}
+	for _, g := range groups {
+		asked[g] = true
+	}
+	var out []tiles.PrefixHit
+	for _, h := range a.Hits {
+		if asked[h.Group] && safeMonth.MatchString(h.Month) && uint16(h.Hash>>48) == prefix &&
+			h.HashBits > 0 && h.HashBits <= tiles.MaxHashBits && int(h.Minute) < tiles.Days(h.Month)*24*60 {
+			out = append(out, h)
+		}
+	}
+	return out, nil
+}

@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -26,6 +27,8 @@ type Config struct {
 	MoreServers []DirectSearch
 	// Categories: [categories], in the order of the file
 	Categories []Category
+	// Network: [network], the other computers the index exchanges tiles with
+	Network Network
 	// Warnings: things in the file that are allowed but probably not meant
 	Warnings []string
 }
@@ -97,6 +100,18 @@ type Easynews struct {
 
 // NZBKing is the (free) account at NZBKing (source nzbking): its search is open, its NZBs
 // need a sign-in.
+// Network: the index takes connections on Listen and dials Peers (host:port each); every
+// side needs the same Key. Name is what this side calls itself to the others.
+type Network struct {
+	Listen string
+	Peers  []string
+	Key    string
+	Name   string
+}
+
+// On: a network is set up.
+func (n Network) On() bool { return n.Listen != "" || len(n.Peers) > 0 }
+
 type NZBKing struct {
 	Username, Password string
 }
@@ -274,6 +289,12 @@ func Load(path string) (Config, error) {
 		}
 		c.Check.MaxMissingSegmentsPercent = p
 	}
+	r.str("network", "listen", &c.Network.Listen)
+	r.str("network", "key", &c.Network.Key)
+	r.str("network", "name", &c.Network.Name)
+	if v, ok := in["network"]["peers"]; ok {
+		c.Network.Peers = splitList(v)
+	}
 	r.int("check", "max_missing_files", &c.Check.MaxMissingFiles)
 	r.bool("check", "merge", &c.Check.Merge)
 	r.server("directsearch", &c.DirectSearch)
@@ -373,6 +394,19 @@ func (c Config) Validate() error {
 			bad("[categories] %s: not a valid pattern: %v", cat.Name, err)
 		}
 	}
+	if n := c.Network; n.On() {
+		if len(n.Key) < 16 {
+			bad("[network] key: give every computer the same key of at least 16 characters")
+		}
+		for _, a := range append([]string{n.Listen}, n.Peers...) {
+			if a == "" {
+				continue
+			}
+			if _, port, err := net.SplitHostPort(a); err != nil || port == "" {
+				bad("[network] %q: host:port expected (e.g. 127.0.0.1:8091)", a)
+			}
+		}
+	}
 	seen := map[string]bool{}
 	for _, s := range c.Sources {
 		_, isServer := c.Server(s)
@@ -440,7 +474,7 @@ func contains(list []string, s string) bool {
 // Secrets returns the values a log must never contain.
 func (c Config) Secrets() []string {
 	all := []string{c.SABnzbd.APIKey, c.SABnzbd.BasicAuthUser, c.SABnzbd.BasicAuthPass, c.NZBGet.Username, c.NZBGet.Password,
-		c.Easynews.Username, c.Easynews.Password, c.NZBKing.Username, c.NZBKing.Password}
+		c.Easynews.Username, c.Easynews.Password, c.NZBKing.Username, c.NZBKing.Password, c.Network.Key}
 	for _, d := range c.Servers() {
 		all = append(all, d.Username, d.Password)
 	}

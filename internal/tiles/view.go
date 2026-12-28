@@ -45,6 +45,10 @@ type ViewGroup struct {
 	// Need: estimated bytes of all its tiles when complete; NamesPerArticle the rate used
 	Need            int64   `json:"need"`
 	NamesPerArticle float64 `json:"names_per_article"`
+	// Net: per month, the days the other computers of the network have (same bits as
+	// Days); NetPeers: how many of them have some (both empty without a network)
+	Net      []uint64 `json:"net,omitempty"`
+	NetPeers []int    `json:"net_peers,omitempty"`
 }
 
 // View is what the page shows.
@@ -54,7 +58,8 @@ type View struct {
 	Groups      []ViewGroup  `json:"groups"`
 	Connections int          `json:"connections"` // for the estimates
 	Rate        int          `json:"rate"`        // overview lines per second and connection (measured on old ranges, 20k at a time)
-	Network     bool         `json:"network"`     // false: no network yet
+	Network     bool         `json:"network"`     // a network is set up ([network])
+	Peers       []PeerView   `json:"peers,omitempty"`
 	Crawl       bool         `json:"crawl"`       // a news server is set up for reading
 	MaxConns    int          `json:"max_conns"`
 	Servers     []ServerView `json:"servers,omitempty"` // the servers jobs run on, the first first
@@ -196,6 +201,47 @@ func BuildView(st *Store, cacheDir string, connections int, now time.Time, live 
 	return v, nil
 }
 
+// AddNetwork puts what the network has into the view: a group only the others have gets
+// a row of its own.
+func (v *View) AddNetwork(have map[TileKey]NetDays) {
+	first, _ := MonthStart(v.First)
+	idx := map[string]int{}
+	for i := range v.Groups {
+		idx[v.Groups[i].Name] = i
+	}
+	for k, nd := range have {
+		m, err := MonthStart(k.Month)
+		if err != nil {
+			continue
+		}
+		i := monthIndex(first, m)
+		if i < 0 || i >= v.Months || !safeGroup.MatchString(k.Group) {
+			continue
+		}
+		gi, ok := idx[k.Group]
+		if !ok {
+			n := v.Months
+			v.Groups = append(v.Groups, ViewGroup{Name: k.Group, Articles: make([]float64, n), Rough: make([]bool, n), Days: make([]uint64, n),
+				Dated: make([]uint64, n), DatedSome: make([]uint64, n), Slots: make([]string, n), Imported: make([]bool, n),
+				NameDays: make([]uint64, n), Records: make([]int, n), Bytes: make([]int64, n), NamesPerArticle: defaultNamesPerArticle})
+			gi = len(v.Groups) - 1
+			idx[k.Group] = gi
+		}
+		g := &v.Groups[gi]
+		if g.Net == nil {
+			g.Net, g.NetPeers = make([]uint64, v.Months), make([]int, v.Months)
+		}
+		g.Net[i] |= nd.Days & AllDays(k.Month)
+		g.NetPeers[i] = max(g.NetPeers[i], nd.Peers)
+	}
+	for i := range v.Groups {
+		if v.Groups[i].Net == nil {
+			v.Groups[i].Net, v.Groups[i].NetPeers = make([]uint64, v.Months), make([]int, v.Months)
+		}
+	}
+	sort.Slice(v.Groups, func(i, j int) bool { return v.Groups[i].Name < v.Groups[j].Name })
+}
+
 // atTime is the article number at time t, interpolated; slack as in at.
 func (p datePoints) atTime(t time.Time) (article int, slack time.Duration, ok bool) {
 	i := sort.Search(len(p), func(i int) bool { return !p[i].Date.Before(t) })
@@ -266,6 +312,10 @@ func Handler(st *Store, cacheDir string, cr *Crawler, quit func()) http.Handler 
 			return
 		}
 		v.Crawl, v.MaxConns = cr != nil, maxConns
+		if cr != nil && cr.Net != nil {
+			v.Network, v.Peers = true, cr.Net.Peers()
+			v.AddNetwork(cr.Net.Have())
+		}
 		if cr != nil {
 			for _, b := range cr.Servers() {
 				v.Servers = append(v.Servers, ServerView{Host: b.Host, Conns: b.MaxConns, Read: b.Read(), Budget: b.Budget})

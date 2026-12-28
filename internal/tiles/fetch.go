@@ -1,0 +1,157 @@
+package tiles
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math/bits"
+	"sort"
+	"strings"
+	"time"
+)
+
+// fetchBatch: the days of one question to the network (a busy day can have a million
+// names; the network side asks for fewer when an answer is too large).
+const fetchBatch = 4
+
+// runNet runs the fetch jobs one after another until ctx ends.
+func (c *Crawler) runNet(ctx context.Context) {
+	for {
+		j := c.nextNet()
+		if j == nil {
+			select {
+			case <-ctx.Done():
+				return
+			case <-c.netWake():
+				continue
+			case <-time.After(5 * time.Second):
+				continue
+			}
+		}
+		jctx, cancel := context.WithCancel(ctx)
+		p := &progress{}
+		c.mu.Lock()
+		c.cancels[j.ID] = cancel
+		c.live[j.ID] = p
+		c.mu.Unlock()
+		c.log().Info("job start", "id", j.ID, "kind", j.Kind, "group", j.Group, "month", j.Month, "day", j.Day, "lane", laneName(laneNet))
+		note, err := c.fetch(jctx, j, p)
+		if err != nil && jctx.Err() != nil {
+			err = context.Canceled
+		}
+		cancel()
+		c.mu.Lock()
+		j.Read, j.Total, j.Names = p.read.Load(), p.total.Load(), p.names.Load()
+		delete(c.live, j.ID)
+		delete(c.cancels, j.ID)
+		j.Ended, j.Note = c.now(), note
+		switch {
+		case j.pausing && errors.Is(err, context.Canceled):
+			j.State, j.pausing, j.Ended = StatePaused, false, time.Time{}
+			j.Note = "paused: the days taken are in the index"
+		case err == nil:
+			j.State = StateDone
+		case errors.Is(err, context.Canceled):
+			j.State = StateCancelled
+		default:
+			j.State, j.Error = StateFailed, err.Error()
+		}
+		c.log().Info("job end", "id", j.ID, "state", j.State, "read", j.Read, "total", j.Total, "names", j.Names,
+			"took", c.now().Sub(j.Started).Round(time.Second), "note", note, "err", err, "lane", laneName(laneNet))
+		if ctx.Err() == nil {
+			c.saveQueue()
+		}
+		c.mu.Unlock()
+		c.signal()
+		if ctx.Err() != nil {
+			return
+		}
+	}
+}
+
+// netWake: the queue changed (nil for a Crawler not made by NewCrawler: it then looks every
+// 5 s).
+func (c *Crawler) netWake() <-chan struct{} { return c.netCh }
+
+func (c *Crawler) nextNet() *Job {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, forced := range []bool{true, false} {
+		for _, j := range c.jobs {
+			if j.State == StateQueued && (j.forced || !forced) && j.Kind == KindFetch {
+				j.State, j.Started, j.forced = StateRunning, c.now(), false
+				return j
+			}
+		}
+	}
+	return nil
+}
+
+// fetch takes the days of the job's month the network has and this index does not, a
+// few at a time: each batch is in the index as soon as it came (a pause keeps them).
+func (c *Crawler) fetch(ctx context.Context, j *Job, p *progress) (string, error) {
+	nd := c.Net.Have()[TileKey{j.Group, j.Month}]
+	want := nd.Days &^ DaysRead(c.Store, j.Group, j.Month) & AllDays(j.Month)
+	if j.Day > 0 {
+		want &= 1 << (j.Day - 1)
+	}
+	if want == 0 {
+		if nd.Peers == 0 {
+			return "no other computer has days of it now", nil
+		}
+		return "nothing new on the network", nil
+	}
+	p.total.Store(int64(bits.OnesCount64(want)))
+	var got uint64
+	from := map[string]bool{}
+	var last error
+	for left := want; left != 0; {
+		var batch uint64
+		for d := left; d != 0 && bits.OnesCount64(batch) < fetchBatch; d &= d - 1 {
+			batch |= d & -d
+		}
+		left &^= batch
+		g, recs, who, err := c.Net.Fetch(ctx, j.Group, j.Month, batch)
+		if g &= batch; g != 0 {
+			n, perr := c.Store.PutPeer(j.Group, j.Month, g, recs)
+			if perr != nil {
+				return "", perr
+			}
+			got |= g
+			p.read.Add(int64(bits.OnesCount64(g)))
+			p.names.Add(int64(n))
+			if who != "" {
+				from[who] = true
+			}
+		}
+		if err != nil {
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+			last = err
+		}
+	}
+	var names []string
+	for w := range from {
+		names = append(names, w)
+	}
+	note := "nothing taken"
+	if got != 0 {
+		note = fmt.Sprintf("%s taken (%d names)", dayList(got), p.names.Load())
+	}
+	if len(names) > 0 {
+		note += " from " + joinSorted(names)
+	}
+	if missed := want &^ got; missed != 0 {
+		note += fmt.Sprintf("; not given: %s", dayList(missed))
+		if got == 0 && last != nil {
+			return note, last
+		}
+	}
+	return note, nil
+}
+
+func joinSorted(s []string) string {
+	sort.Strings(s)
+	return strings.Join(s, ", ")
+}
