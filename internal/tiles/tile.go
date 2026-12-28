@@ -60,7 +60,8 @@ type Header struct {
 	Days uint64 `json:"days"`
 	// Articles: about how many articles the read covered
 	Articles int64 `json:"articles,omitempty"`
-	// Source: "import" (local header index) or "crawl"
+	// Source: "crawl" (days read), "peer" (days copied from another index), "search" (names
+	// a direct search saw) or "import" (local header index); see docs/tiles.md
 	Source string `json:"source"`
 	// SlackHours: the minutes may be off by up to this much (dated by interpolation)
 	SlackHours float64 `json:"slack_hours,omitempty"`

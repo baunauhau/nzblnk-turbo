@@ -1,0 +1,384 @@
+[
+  {
+    "kind": "subject",
+    "input": "abcdefghij - [01/14] - \"SecretName123.par2\" - 126,06 MB - yEnc (1/1)",
+    "keys": [
+      "secretname123",
+      "abcdefghij"
+    ],
+    "fnv1a": [
+      "ae5a29256b8ee1ae",
+      "b9bbc7aa22d79212"
+    ],
+    "first_segment": true,
+    "one_segment": true
+  },
+  {
+    "kind": "subject",
+    "input": "abcdefghij - [02/14] - \"SecretName123.part01.rar\" - 126,06 MB - yEnc (3/69)",
+    "keys": [
+      "secretname123",
+      "abcdefghij"
+    ],
+    "fnv1a": [
+      "ae5a29256b8ee1ae",
+      "b9bbc7aa22d79212"
+    ],
+    "first_segment": false,
+    "one_segment": false
+  },
+  {
+    "kind": "subject",
+    "input": "[097/182] \"Some.Movie.2020.7z.097\" (669/732)",
+    "keys": [
+      "some.movie.2020"
+    ],
+    "fnv1a": [
+      "acab29bf5b100a3b"
+    ],
+    "first_segment": false,
+    "one_segment": false
+  },
+  {
+    "kind": "subject",
+    "input": "[03/40] \"SecretName123.vol07+08.par2\" yEnc (1/9)",
+    "keys": [
+      "secretname123"
+    ],
+    "fnv1a": [
+      "ae5a29256b8ee1ae"
+    ],
+    "first_segment": true,
+    "one_segment": false
+  },
+  {
+    "kind": "subject",
+    "input": "[04/40] \"39536b3216fdaeeb975729fae923d5a4.vol01-03.par2\" yEnc (1/9)",
+    "keys": [
+      "39536b3216fdaeeb975729fae923d5a4"
+    ],
+    "fnv1a": [
+      "2bfc0810dd62cef3"
+    ],
+    "first_segment": true,
+    "one_segment": false
+  },
+  {
+    "kind": "subject",
+    "input": "RandomSubjectWithoutQuotes yEnc (12/99)",
+    "keys": [
+      "randomsubjectwithoutquotes"
+    ],
+    "fnv1a": [
+      "a43d648ee123cc5b"
+    ],
+    "first_segment": false,
+    "one_segment": false
+  },
+  {
+    "kind": "subject",
+    "input": "[12/75] - \"Some.Name.German.1080p.part12.rar\" yEnc (3/213)",
+    "keys": [
+      "some.name.german.1080p"
+    ],
+    "fnv1a": [
+      "d7c09e68a02cc1af"
+    ],
+    "first_segment": false,
+    "one_segment": false
+  },
+  {
+    "kind": "subject",
+    "input": "xyz - [01/14] - \"abc.vol003+04.PAR2\" yEnc (1/12)",
+    "keys": [],
+    "fnv1a": [],
+    "first_segment": true,
+    "one_segment": false
+  },
+  {
+    "kind": "subject",
+    "input": "[1/3] - \"a book.epub\" yEnc (1/1) 51234",
+    "keys": [
+      "a book"
+    ],
+    "fnv1a": [
+      "022b457c956b6569"
+    ],
+    "first_segment": true,
+    "one_segment": true
+  },
+  {
+    "kind": "subject",
+    "input": "\"25ec84d8dbc74254770f58904dba41ec\" yEnc (1/68)",
+    "keys": [
+      "25ec84d8dbc74254770f58904dba41ec"
+    ],
+    "fnv1a": [
+      "0e7bc77b27f372e1"
+    ],
+    "first_segment": true,
+    "one_segment": false
+  },
+  {
+    "kind": "subject",
+    "input": "[48/62] \"6MmdpuM0GCGOfDKtBd0S2rdlTAc3TMEu\" yEnc (0402/1329)",
+    "keys": [
+      "6mmdpum0gcgofdktbd0s2rdltac3tmeu"
+    ],
+    "fnv1a": [
+      "190c04c9d1b0f4c5"
+    ],
+    "first_segment": false,
+    "one_segment": false
+  },
+  {
+    "kind": "subject",
+    "input": "[1/9] \"kE6uBCRDLsbq3BcnNCH1rnbS1h90sSM0.hbRejNER\" yEnc (1/5)",
+    "keys": [
+      "ke6ubcrdlsbq3bcnnch1rnbs1h90ssm0"
+    ],
+    "fnv1a": [
+      "c0d06d426afb023d"
+    ],
+    "first_segment": true,
+    "one_segment": false
+  },
+  {
+    "kind": "subject",
+    "input": "[2/9] \"VL0olfTDPbGy4E3M6p.r0kTzQa\" yEnc (1/5)",
+    "keys": [
+      "vl0olftdpbgy4e3m6p"
+    ],
+    "fnv1a": [
+      "8a114afdc146954f"
+    ],
+    "first_segment": true,
+    "one_segment": false
+  },
+  {
+    "kind": "subject",
+    "input": "[3/9] \"Name.720p\" yEnc (1/5)",
+    "keys": [
+      "name"
+    ],
+    "fnv1a": [
+      "c4bcadba8e631b86"
+    ],
+    "first_segment": true,
+    "one_segment": false
+  },
+  {
+    "kind": "subject",
+    "input": "[4/9] \"Some.Movie.2016.1080p.BluRay.H265-GRP.mkv\" yEnc (1/500)",
+    "keys": [
+      "some.movie.2016.1080p.bluray.h265-grp"
+    ],
+    "fnv1a": [
+      "b90678fbd5519b47"
+    ],
+    "first_segment": true,
+    "one_segment": false
+  },
+  {
+    "kind": "subject",
+    "input": "\"Grüße.Männer.part01.rar\" yEnc (1/50)",
+    "keys": [
+      "gre.mnner"
+    ],
+    "fnv1a": [
+      "cf8c9fd1fd22e2f5"
+    ],
+    "first_segment": true,
+    "one_segment": false
+  },
+  {
+    "kind": "subject",
+    "input": "File 1 of 30 - Some  Post   Name - yEnc (12/150)",
+    "keys": [
+      "file 1 of 30 - some post name"
+    ],
+    "fnv1a": [
+      "fe62201d9470b774"
+    ],
+    "first_segment": false,
+    "one_segment": false
+  },
+  {
+    "kind": "subject",
+    "input": "Post [1 of 3] (1/2)",
+    "keys": [
+      "post"
+    ],
+    "fnv1a": [
+      "8c2fe90da8958d47"
+    ],
+    "first_segment": true,
+    "one_segment": false
+  },
+  {
+    "kind": "subject",
+    "input": "Tab\tSeparated\tName (1/2)",
+    "keys": [
+      "tab separated name"
+    ],
+    "fnv1a": [
+      "088f4eeffaa20506"
+    ],
+    "first_segment": true,
+    "one_segment": false
+  },
+  {
+    "kind": "subject",
+    "input": "[1/2][3/4] - \"x.nfo\"",
+    "keys": [],
+    "fnv1a": [],
+    "first_segment": false,
+    "one_segment": false
+  },
+  {
+    "kind": "subject",
+    "input": "\"name.r00\" yEnc (1/9)",
+    "keys": [
+      "name"
+    ],
+    "fnv1a": [
+      "c4bcadba8e631b86"
+    ],
+    "first_segment": true,
+    "one_segment": false
+  },
+  {
+    "kind": "subject",
+    "input": "\"a.rar.001\" yEnc (1/9)",
+    "keys": [],
+    "fnv1a": [],
+    "first_segment": true,
+    "one_segment": false
+  },
+  {
+    "kind": "subject",
+    "input": "(1/2)",
+    "keys": [],
+    "fnv1a": [],
+    "first_segment": true,
+    "one_segment": false
+  },
+  {
+    "kind": "subject",
+    "input": "\"\"",
+    "keys": [],
+    "fnv1a": [],
+    "first_segment": false,
+    "one_segment": false
+  },
+  {
+    "kind": "header",
+    "input": "SecretName123",
+    "keys": [
+      "secretname123"
+    ],
+    "fnv1a": [
+      "ae5a29256b8ee1ae"
+    ]
+  },
+  {
+    "kind": "header",
+    "input": "Some.Movie.2020",
+    "keys": [
+      "some.movie.2020",
+      "some.movie"
+    ],
+    "fnv1a": [
+      "acab29bf5b100a3b",
+      "ffdcd272faca2837"
+    ]
+  },
+  {
+    "kind": "header",
+    "input": "Some.Movie.2016.1080p.BluRay.H265-GRP",
+    "keys": [
+      "some.movie.2016.1080p.bluray.h265-grp"
+    ],
+    "fnv1a": [
+      "b90678fbd5519b47"
+    ]
+  },
+  {
+    "kind": "header",
+    "input": "Some.Movie.2016.1080p.BluRay.H265-GRP.mkv",
+    "keys": [
+      "some.movie.2016.1080p.bluray.h265-grp.mkv",
+      "some.movie.2016.1080p.bluray.h265-grp"
+    ],
+    "fnv1a": [
+      "437887ac450062d7",
+      "b90678fbd5519b47"
+    ]
+  },
+  {
+    "kind": "header",
+    "input": "kE6uBCRDLsbq3BcnNCH1rnbS1h90sSM0.hbRejNER",
+    "keys": [
+      "ke6ubcrdlsbq3bcnnch1rnbs1h90ssm0.hbrejner",
+      "ke6ubcrdlsbq3bcnnch1rnbs1h90ssm0"
+    ],
+    "fnv1a": [
+      "c28ea2ad3abf0e85",
+      "c0d06d426afb023d"
+    ]
+  },
+  {
+    "kind": "header",
+    "input": "SecretName123.vol07+08.par2",
+    "keys": [
+      "secretname123.vol07+08.par2",
+      "secretname123"
+    ],
+    "fnv1a": [
+      "1af83e415e801c9a",
+      "ae5a29256b8ee1ae"
+    ]
+  },
+  {
+    "kind": "header",
+    "input": "  Mixed   CASE  name  ",
+    "keys": [
+      "mixed case name"
+    ],
+    "fnv1a": [
+      "ab459a24a9b3a1b7"
+    ]
+  },
+  {
+    "kind": "header",
+    "input": "Grüße.Männer",
+    "keys": [
+      "gre.mnner"
+    ],
+    "fnv1a": [
+      "cf8c9fd1fd22e2f5"
+    ]
+  },
+  {
+    "kind": "header",
+    "input": "Gr??e.M?nner",
+    "keys": [
+      "gr??e.m?nner"
+    ],
+    "fnv1a": [
+      "db6649302d953102"
+    ]
+  },
+  {
+    "kind": "header",
+    "input": "(1/2)",
+    "keys": [],
+    "fnv1a": []
+  },
+  {
+    "kind": "header",
+    "input": "abc",
+    "keys": [],
+    "fnv1a": []
+  }
+]
