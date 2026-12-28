@@ -38,5 +38,6 @@ func main() {
 		fmt.Fprintln(os.Stderr, "nzblnk-turbo:", err)
 		os.Exit(1)
 	}
+	profileOnSignal(env.Dirs.Logs) // kill -USR1: a CPU profile of 30 s (not on Windows)
 	os.Exit(app.Main(ctx, env, os.Args[1:]))
 }
