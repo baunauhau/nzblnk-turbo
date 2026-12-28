@@ -816,7 +816,7 @@ func TestIndexView(t *testing.T) {
 	if code := Main(ctx, env, []string{"--index"}); code != 0 {
 		t.Fatalf("%d %s", code, u.text())
 	}
-	if p := <-page; !strings.Contains(p, "nzblnk-turbo index") ||
+	if p := <-page; !strings.Contains(p, "<title>nzblnk GUI</title>") ||
 		!strings.Contains(u.text(), "http://127.0.0.1:") {
 		t.Fatalf("%.200s\n%s", p, u.text())
 	}

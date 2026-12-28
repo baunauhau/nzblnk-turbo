@@ -200,7 +200,7 @@ func TestViewAndHandler(t *testing.T) {
 		}
 		return b.String()
 	}
-	if !strings.Contains(get("/"), "nzblnk-turbo index") {
+	if !strings.Contains(get("/"), "<title>nzblnk GUI</title>") {
 		t.Fatal("page")
 	}
 	var hits []LookupResult

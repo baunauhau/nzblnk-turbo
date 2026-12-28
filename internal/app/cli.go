@@ -1084,7 +1084,7 @@ func (env Env) indexView(ctx context.Context, cfgPath string, port int, debug bo
 	defer os.Remove(urlFile)
 	// its own window name: beside the browser, this window is found in the task bar
 	if t, ok := u.(interface{ Title(string) }); ok {
-		t.Title("nzblnk-turbo index")
+		t.Title("nzblnk GUI")
 	}
 	st := tiles.NewStore(filepath.Join(env.Dirs.Cache, "tiles"))
 	if rep, ok := convertHeaderIndex(env.Dirs.Cache, st, logging.Discard()); ok {

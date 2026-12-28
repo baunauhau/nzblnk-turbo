@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
-<title>nzblnk-turbo index</title>
+<title>nzblnk GUI</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%22512%22%20height%3D%22512%22%20viewBox%3D%220%200%20512%20512%22%3E%3Crect%20x%3D%2232%22%20y%3D%2232%22%20width%3D%22448%22%20height%3D%22448%22%20rx%3D%22104%22%20fill%3D%22%230F172A%22/%3E%3Cpath%20d%3D%22M%20162.7%20311.3%20A%20132%20132%200%201%201%20349.3%20311.3%22%20fill%3D%22none%22%20stroke%3D%22%23334155%22%20stroke-width%3D%2238%22%20stroke-linecap%3D%22round%22/%3E%3Cpath%20d%3D%22M%20256.0%2086.0%20A%20132%20132%200%200%201%20349.3%20311.3%22%20fill%3D%22none%22%20stroke%3D%22%23F59E0B%22%20stroke-width%3D%2238%22%20stroke-linecap%3D%22round%22/%3E%3Cline%20x1%3D%22256%22%20y1%3D%22218%22%20x2%3D%22334.9%22%20y2%3D%22151.8%22%20stroke%3D%22%23F8FAFC%22%20stroke-width%3D%2222%22%20stroke-linecap%3D%22round%22/%3E%3Ccircle%20cx%3D%22256%22%20cy%3D%22218%22%20r%3D%2226%22%20fill%3D%22%23F8FAFC%22/%3E%3Cpath%20d%3D%22M%20151.0%20420%20L%20151.0%20348%20L%20205.0%20420%20L%20205.0%20348%20M%20229.0%20348%20L%20283.0%20348%20L%20229.0%20420%20L%20283.0%20420%20M%20307.0%20420%20L%20307.0%20348%20L%20339.0%20348%20A%2018.0%2018.0%200%200%201%20339.0%20384.0%20L%20307.0%20384.0%20L%20341.0%20384.0%20A%2018.0%2018.0%200%200%201%20341.0%20420%20L%20307.0%20420%22%20fill%3D%22none%22%20stroke%3D%22%23F8FAFC%22%20stroke-width%3D%2224%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22/%3E%3C/svg%3E">
 <style>
 :root{--bg:#111;--fg:#ccc;--dim:#666;--full:#6c6;--part:#db4;--queue:#6c6;--sel:#fff;--net:#8ab;--rule:#2a2a2a;--bad:#e66;--dot:#aaa;--netdot:#3c3c3c}
@@ -45,7 +45,7 @@ table.jt{border-collapse:separate;border-spacing:0;width:100%;margin:4px 0 14px;
 <pre id="gone" class="box bad" style="display:none">The index has stopped (its window was closed, or stop was pressed): this page does nothing any more.
 Start it again from the menu (nzblnk-turbo index) or with: nzblnk-turbo --index</pre>
 <div class="hdr"><svg class="logo" viewBox="32 32 448 448" width="60" height="60" role="img" aria-label="nzblnk-turbo"><rect x="32" y="32" width="448" height="448" rx="104" fill="#0F172A"/><path d="M 162.7 311.3 A 132 132 0 1 1 349.3 311.3" fill="none" stroke="#334155" stroke-width="38" stroke-linecap="round"/><path d="M 256.0 86.0 A 132 132 0 0 1 349.3 311.3" fill="none" stroke="#F59E0B" stroke-width="38" stroke-linecap="round"/><line x1="256" y1="218" x2="334.9" y2="151.8" stroke="#F8FAFC" stroke-width="22" stroke-linecap="round"/><circle cx="256" cy="218" r="26" fill="#F8FAFC"/><path d="M 151.0 420 L 151.0 348 L 205.0 420 L 205.0 348 M 229.0 348 L 283.0 348 L 229.0 420 L 283.0 420 M 307.0 420 L 307.0 348 L 339.0 348 A 18.0 18.0 0 0 1 339.0 384.0 L 307.0 384.0 L 341.0 384.0 A 18.0 18.0 0 0 1 341.0 420 L 307.0 420" fill="none" stroke="#F8FAFC" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/></svg><pre id="top">loading …</pre></div>
-<div class="tabs"><button class="tab" id="tab-groups">Groups</button><button class="tab" id="tab-jobs">Jobs</button>
+<div class="tabs"><button class="tab" id="tab-groups">Local Index</button><button class="tab" id="tab-jobs">Jobs</button>
 <span id="stats"></span></div>
 <div id="pane-groups">
 <div class="row">
@@ -215,7 +215,7 @@ function render() {
   let bytes = 0, need = 0, all = 0;
   for (const g of V.groups) { bytes += sum(g.bytes); need += g.need; all += sum(g.articles); }
   $('top').innerHTML =
-`<b>nzblnk-turbo index</b>  <span class="dim">the post names your searches and reads saw, by group and day</span>  <button id="quit">stop the index</button>
+`<b>nzblnk GUI</b>  <span class="dim">the local index: the post names your searches and reads saw, by group and day</span>  <button id="quit">stop the index</button>
 ${V.groups.length} groups · ~${num(all)} articles · ${size(bytes)} / ~${size(need)} · ` +
     (V.crawl ? `reading with <input id="conns" size="2" value="${V.connections}"> of ${V.max_conns} connections` : '<span class="bad">no news server set up: reading is off</span>') +
     (V.servers && V.servers.length > 1 ? `\nservers: ` + V.servers.map((s, i) => `${esc(s.host)} (${i ? s.conns + ' connections, ' : ''}${size(s.read)} read${s.budget ? ` of ${size(s.budget)}` : ''})`).join(' · ') +
