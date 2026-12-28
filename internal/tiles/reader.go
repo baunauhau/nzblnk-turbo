@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unsafe"
 
 	"github.com/baunauhau/nzblnk-turbo/internal/index"
 	"github.com/baunauhau/nzblnk-turbo/internal/nntp"
@@ -171,17 +172,21 @@ func readChunks(ctx context.Context, pl *pool.Pool, group string, ranges []nntp.
 		pt.cancels = append(pt.cancels, cancel)
 		slot[w], yielded[w] = cancel, false
 		mu.Unlock()
-		var last atomic.Int64
-		last.Store(time.Now().UnixNano())
+		// lines seen: the watch notes when the count last moved (no clock per line: at a
+		// million lines a second that was a few per cent of the CPU)
+		var seen atomic.Int64
 		var stalled atomic.Bool
 		watch := make(chan struct{})
 		go func() {
 			t := time.NewTicker(min(h.Stall/4, 5*time.Second))
 			defer t.Stop()
+			lastN, since := int64(0), time.Now()
 			for {
 				select {
 				case <-t.C:
-					if time.Since(time.Unix(0, last.Load())) > h.Stall {
+					if n := seen.Load(); n != lastN {
+						lastN, since = n, time.Now()
+					} else if time.Since(since) > h.Stall {
 						stalled.Store(true)
 						cancel()
 						return
@@ -193,22 +198,35 @@ func readChunks(ctx context.Context, pl *pool.Pool, group string, ranges []nntp.
 		}()
 		var lines []seenLine
 		n := int64(0)
+		// the progress of the part (the most any copy read), shared by all readers: every
+		// 256 lines and at the end, not per line
+		report := func() {
+			for d := pt.done.Load(); n > d; d = pt.done.Load() {
+				if pt.done.CompareAndSwap(d, n) {
+					p.read.Add(n - d)
+					break
+				}
+			}
+		}
+		var names nameCache
 		conn, err := pl.Get(cctx, group)
 		if err == nil {
 			err = conn.OverviewPipelined(cctx, []nntp.Range{pt.r}, func(_, _ int, line []byte) error {
-				last.Store(time.Now().UnixNano())
-				if o, err := nzb.ParseOverview(string(line)); err == nil {
-					lines = append(lines, seenLine{subjectHashes(o.Subject), index.FirstSegment(o.Subject), o.Date, o.Number})
+				seen.Add(1)
+				// the line is read in place (no copy): nothing of it is kept but the hashes
+				// (the name cache copies its keys)
+				if len(line) > 0 {
+					if o, err := nzb.ParseOverview(unsafe.String(&line[0], len(line))); err == nil {
+						lines = append(lines, seenLine{names.hashes(o.Subject), index.FirstSegment(o.Subject), o.Date, o.Number})
+					}
 				}
 				n++
-				for d := pt.done.Load(); n > d; d = pt.done.Load() {
-					if pt.done.CompareAndSwap(d, n) {
-						p.read.Add(n - d)
-						break
-					}
+				if n&255 == 0 {
+					report()
 				}
 				return nil
 			})
+			report()
 			if err == nil && w < int(limit.Load()) {
 				pl.Put(conn)
 			} else {

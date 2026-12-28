@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"hash/adler32"
 	"io"
 	"strconv"
 	"strings"
@@ -261,6 +260,7 @@ func (c *Conn) readPlain(fn func([]byte) error) error {
 // ".\r\n". The guard makes the decompressor stop where DATE's answer begins.
 func (c *Conn) readCompressed(fn func([]byte) error) error {
 	g := &guard{r: c.r}
+	defer g.sync() // the bytes handed out leave c.r before anyone reads on
 	zr, err := zlib.NewReader(g)
 	if err != nil {
 		if g.hit {
@@ -268,8 +268,7 @@ func (c *Conn) readCompressed(fn func([]byte) error) error {
 		}
 		return c.fail(err)
 	}
-	sum := adler32.New() // of the data, to know a second copy of the checksum
-	br := bufio.NewReaderSize(io.TeeReader(zr, sum), 64*1024)
+	br := bufio.NewReaderSize(zr, 64*1024)
 	var cbErr error
 	var long []byte
 	for {
@@ -299,34 +298,62 @@ func (c *Conn) readCompressed(fn func([]byte) error) error {
 	}
 	zr.Close()
 	// some servers send the stream's Adler-32 checksum twice (seen 2026-12): status drops
-	// the copy before the next answer
-	c.lastSum = sum.Sum(nil)
+	// the copy before the next answer. The stream ends with it (zlib checked it): the last
+	// four bytes the guard handed out
+	c.lastSum = []byte{byte(g.tail >> 24), byte(g.tail >> 16), byte(g.tail >> 8), byte(g.tail)}
 	return cbErr
 }
 
 // guard hands the compressed bytes to the decompressor one at a time (flate reads no
-// further than it needs from an io.ByteReader) and reports the end when the next bytes
-// are DATE's answer "111 YYYYMMDDhhmmss\r\n".
+// further than its stream then: the next answer stays in c.r) and stops at DATE's answer
+// "111 yyyymmddhhmmss": a server that cut the stream sends it next. The bytes come from a
+// window of what c.r holds (asking c.r for each byte was an eighth of the program's CPU);
+// sync takes those handed out from c.r, before anyone else reads from it.
 type guard struct {
-	r   *bufio.Reader
-	hit bool
+	r    *bufio.Reader
+	hit  bool
+	win  []byte // peeked from r; win[:pos] handed out but still in r
+	pos  int
+	tail uint32 // the last four bytes handed out
+}
+
+// sync removes the bytes handed out from r.
+func (g *guard) sync() {
+	if g.pos > 0 {
+		g.r.Discard(g.pos)
+	}
+	g.win, g.pos = nil, 0
 }
 
 func (g *guard) ReadByte() (byte, error) {
 	if g.hit {
 		return 0, io.ErrUnexpectedEOF
 	}
-	p, err := g.r.Peek(1)
-	if err != nil {
-		return 0, err
+	if g.pos == len(g.win) {
+		g.sync()
+		if _, err := g.r.Peek(1); err != nil { // (waits for data)
+			return 0, err
+		}
+		g.win, _ = g.r.Peek(g.r.Buffered())
 	}
-	if p[0] == '1' {
-		if p, _ := g.r.Peek(20); isDateLine(p) {
+	b := g.win[g.pos]
+	if b == '1' {
+		p := g.win[g.pos:]
+		if len(p) < 20 {
+			// too few bytes in the window to tell: wait for 20 (as before), then go on
+			// with a new window from here
+			g.sync()
+			p, _ = g.r.Peek(20)
+			g.win, _ = g.r.Peek(g.r.Buffered())
+		}
+		if isDateLine(p[:min(len(p), 20)]) {
 			g.hit = true
 			return 0, io.ErrUnexpectedEOF
 		}
 	}
-	return g.r.ReadByte()
+	g.pos++
+	g.tail = g.tail<<8 | uint32(b)
+	return b, nil
 }
 
 func (g *guard) Read(p []byte) (int, error) {

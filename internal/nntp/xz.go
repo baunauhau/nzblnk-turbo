@@ -104,6 +104,7 @@ func (c *Conn) readYEnc(fn func([]byte) error) error {
 // the answer is left for readAnswer), ok: size and CRC match.
 func (c *Conn) yEncBlock(long *[]byte) (raw []byte, cut, ok bool, err error) {
 	g := &guard{r: c.r}
+	defer g.sync() // the bytes handed out leave c.r
 	for {
 		line := (*long)[:0]
 		for {

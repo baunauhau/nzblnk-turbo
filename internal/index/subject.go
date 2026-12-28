@@ -299,3 +299,23 @@ func OneSegment(subject string) bool {
 	}
 	return false
 }
+
+// CutLastCounter returns the subject without the segment counter it ends with ("(12/40)",
+// the very last characters) and the white space before it; ok false if it ends otherwise.
+// Subjects that differ only there have the same names (SubjectHashes): the quoted name and
+// the text before it hold no such counter, and without a quoted name the counters are
+// removed with the white space before them. So the parts of one file can share one
+// computation of the names.
+func CutLastCounter(s string) (string, bool) {
+	if len(s) < 5 || s[len(s)-1] != ')' {
+		return s, false
+	}
+	i := strings.LastIndexByte(s, '(')
+	if i < 0 || segCounterAt(s, i) != len(s) {
+		return s, false
+	}
+	for i > 0 && isSpace(s[i-1]) {
+		i--
+	}
+	return s[:i], true
+}

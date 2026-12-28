@@ -21,6 +21,31 @@ func subjectHashes(subject string) []uint64 {
 	return index.SubjectHashes(html.UnescapeString(strings.ToValidUTF8(subject, "")))
 }
 
+// nameCache keeps the names of the files a reader saw last: the parts of one file differ
+// only in the counter at the end (index.CutLastCounter), and they come mostly one after
+// another. The slices it returns are shared: not to be changed.
+type nameCache struct {
+	m map[string][]uint64
+}
+
+const nameCacheSize = 2048 // files; then it starts again
+
+func (c *nameCache) hashes(subject string) []uint64 {
+	key, ok := index.CutLastCounter(subject)
+	if !ok {
+		return subjectHashes(subject)
+	}
+	if h, ok := c.m[key]; ok {
+		return h
+	}
+	h := subjectHashes(subject)
+	if c.m == nil || len(c.m) >= nameCacheSize {
+		c.m = make(map[string][]uint64, nameCacheSize)
+	}
+	c.m[strings.Clone(key)] = h // (the subject may point into a reused buffer)
+	return h
+}
+
 // SearchIndex keeps the names the direct search reads as tiles, in place of the old
 // header index (search.HeaderIndex). A scan reads subjects without dates: its names are
 // dated by the server's date points (the hours between them are the shard's slack). Its

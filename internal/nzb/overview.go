@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -70,8 +71,10 @@ var dateLayouts = func() []string {
 // would make time.Parse prefer the zone name over the numeric offset.
 func ParseDate(date string) (time.Time, error) {
 	date = strings.TrimSpace(date)
-	if i := strings.LastIndex(date, " ("); i > 0 && strings.HasSuffix(date, ")") {
-		date = date[:i]
+	if strings.HasSuffix(date, ")") {
+		if i := strings.LastIndex(date, " ("); i > 0 {
+			date = date[:i]
+		}
 	}
 	if t, ok := fastDate(date); ok {
 		return t, nil
@@ -79,25 +82,99 @@ func ParseDate(date string) (time.Time, error) {
 	return slowDate(date)
 }
 
-// slowDate tries every layout (a failed time.Parse builds an error value: for millions of
-// overview lines that was most of the program's CPU, hence fastDate first).
+// slowDate tries the layouts (a failed time.Parse builds an error value: for millions of
+// overview lines that was most of the program's CPU, hence fastDate first), the one that
+// fitted last first: a group's posts mostly share their form. It is tried only for a zone
+// of its kind: a layout with a zone name also takes "+0100", but as offset 0 (in order,
+// the numeric layout comes first). Otherwise no two layouts read a string differently
+// (TestSlowDateOrder).
 func slowDate(date string) (time.Time, error) {
-	for _, layout := range dateLayouts {
+	if i := lastLayout.Load(); zoneKind(dateLayouts[i]) == zoneKind(date) {
+		if t, err := time.Parse(dateLayouts[i], date); err == nil {
+			return t, nil
+		}
+	}
+	for i, layout := range dateLayouts {
 		if t, err := time.Parse(layout, date); err == nil {
+			lastLayout.Store(int32(i))
 			return t, nil
 		}
 	}
 	return time.Time{}, errors.New("nzb: date cannot be parsed")
 }
 
-var months = map[string]time.Month{"Jan": 1, "Feb": 2, "Mar": 3, "Apr": 4, "May": 5, "Jun": 6, "Jul": 7, "Aug": 8, "Sep": 9, "Oct": 10, "Nov": 11, "Dec": 12}
-var weekdays = map[string]bool{"Mon": true, "Tue": true, "Wed": true, "Thu": true, "Fri": true, "Sat": true, "Sun": true}
+var lastLayout atomic.Int32
 
-// fastDate reads the usual form "[Mon, ]2 Jan 2006 15:04[:05] -0700" (or GMT, UTC) by
-// hand; ok false for anything else (slowDate then decides).
+// zoneKind: how a date (or layout) gives its zone: 'n' a number, 'c' a number and a
+// comment, 'a' a name.
+func zoneKind(s string) byte {
+	if strings.HasSuffix(s, ")") {
+		return 'c'
+	}
+	i := strings.LastIndexByte(s, ' ')
+	if i >= 0 && i+1 < len(s) && (s[i+1] == '+' || s[i+1] == '-') {
+		return 'n'
+	}
+	return 'a'
+}
+
+func month(s string) time.Month {
+	switch s {
+	case "Jan":
+		return 1
+	case "Feb":
+		return 2
+	case "Mar":
+		return 3
+	case "Apr":
+		return 4
+	case "May":
+		return 5
+	case "Jun":
+		return 6
+	case "Jul":
+		return 7
+	case "Aug":
+		return 8
+	case "Sep":
+		return 9
+	case "Oct":
+		return 10
+	case "Nov":
+		return 11
+	case "Dec":
+		return 12
+	}
+	return 0
+}
+
+func weekday(s string) bool {
+	switch s {
+	case "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun":
+		return true
+	}
+	return false
+}
+
+// daysIn: the days of a month.
+func daysIn(m time.Month, year int) int {
+	switch m {
+	case 2:
+		if year%4 == 0 && (year%100 != 0 || year%400 == 0) {
+			return 29
+		}
+		return 28
+	case 4, 6, 9, 11:
+		return 30
+	}
+	return 31
+}
+
+// fastDate reads the usual form "[Mon, ]2 Jan 2006 15:04[:05] -0700" (year also "06",
+// zone also GMT, UTC) by hand; ok false for anything else (slowDate then decides).
 func fastDate(s string) (t time.Time, ok bool) {
 	if len(s) > 5 && s[3] == ',' && s[4] == ' ' {
-		if !weekdays[s[:3]] {
+		if !weekday(s[:3]) {
 			return t, false
 		}
 		s = s[5:]
@@ -133,13 +210,24 @@ func fastDate(s string) (t time.Time, ok bool) {
 	if !ok || !lit(' ') || len(s) < 4 {
 		return t, false
 	}
-	mon, found := months[s[:3]]
-	if !found || s[3] != ' ' {
+	mon := month(s[:3])
+	if mon == 0 || s[3] != ' ' {
 		return t, false
 	}
 	s = s[4:]
 	year, ok := num(4)
-	if !ok || !lit(' ') {
+	if !ok {
+		// two digits, as time.Parse reads "06": 69-99 the 1900s, else the 2000s
+		if year, ok = num(2); !ok {
+			return t, false
+		}
+		if year >= 69 {
+			year += 1900
+		} else {
+			year += 2000
+		}
+	}
+	if !lit(' ') {
 		return t, false
 	}
 	h, ok := num(2)
@@ -178,12 +266,8 @@ func fastDate(s string) (t time.Time, ok bool) {
 	default:
 		return t, false
 	}
-	if day < 1 || day > 31 || h > 23 || mi > 59 || sec > 59 {
+	if day < 1 || day > daysIn(mon, year) || h > 23 || mi > 59 || sec > 59 {
 		return t, false
 	}
-	t = time.Date(year, mon, day, h, mi, sec, 0, time.UTC).Add(-time.Duration(off) * time.Second)
-	if t.Add(time.Duration(off)*time.Second).Day() != day { // 31 Feb and the like
-		return time.Time{}, false
-	}
-	return t, true
+	return time.Date(year, mon, day, h, mi, sec, 0, time.UTC).Add(-time.Duration(off) * time.Second), true
 }
