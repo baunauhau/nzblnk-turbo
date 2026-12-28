@@ -206,8 +206,20 @@ func (sf shardFile) prefix(p uint16) ([]Record, error) {
 }
 
 // PutPeer keeps the names of whole days received from another computer. Records outside
-// the days (give or take an hour) or the month are dropped.
+// the days (give or take an hour) or the month are dropped. The month's shards are
+// compacted at once; AddPeer leaves that to the caller.
 func (s *Store) PutPeer(group, month string, days uint64, recs []Record) (int, error) {
+	n, err := s.AddPeer(group, month, days, recs)
+	if err != nil {
+		return 0, err
+	}
+	return n, s.Compact(group, month)
+}
+
+// AddPeer is PutPeer without compacting: the days are a shard of their own until Compact
+// runs. For many batches of one month: compacting after each would rewrite the month's
+// names again every time.
+func (s *Store) AddPeer(group, month string, days uint64, recs []Record) (int, error) {
 	if _, err := s.tileDir(group, month); err != nil {
 		return 0, err
 	}
@@ -226,5 +238,5 @@ func (s *Store) PutPeer(group, month string, days uint64, recs []Record) (int, e
 		Source: PeerSource}, Records: keep}); err != nil {
 		return 0, err
 	}
-	return len(keep), s.Compact(group, month)
+	return len(keep), nil
 }

@@ -31,7 +31,7 @@ func startNetwork(ctx context.Context, cfg config.Config, env app.Env, st *tiles
 	node := &p2p.Node{Store: st, Name: name, Key: nw.Key, Listen: nw.Listen, Dial: nw.Peers, Log: cr.Log,
 		Dates: dates, // (only to computers with the key: they tell where searches looked)
 		Queue: cr.QueuedReads}
-	cr.Extras = append(cr.Extras, &p2p.Jobs{C: cr, Net: node, TakeDates: nw.TakeDates, DatesDir: dates})
+	cr.Extras = append(cr.Extras, &p2p.Jobs{C: cr, Net: node, TakeDates: nw.TakeDates, DatesDir: dates, Parallel: nw.Parallel})
 	go func() {
 		if err := node.Run(ctx); err != nil {
 			u.Warn("Network: %v", err)

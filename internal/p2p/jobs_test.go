@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,7 +19,11 @@ import (
 // storeNet is a network of one other index (a store here), with its questions counted.
 type storeNet struct {
 	st     *tiles.Store
+	mu     sync.Mutex
 	asks   int
+	slow   time.Duration                 // each answer takes this long
+	now    int                           // questions open now ...
+	most   int                           // ... and the most at once
 	points map[string][]search.DatePoint // date points of server "srv", per group
 	also   string                        // a second server with the same points ("": none)
 	queued map[TileKey]uint64
@@ -34,8 +39,16 @@ func (n *storeNet) Have() map[TileKey]NetDays {
 }
 
 func (n *storeNet) Fetch(_ context.Context, group, month string, days uint64) (uint64, []tiles.Record, string, error) {
+	n.mu.Lock()
 	n.asks++
+	n.now++
+	n.most = max(n.most, n.now)
+	n.mu.Unlock()
+	time.Sleep(n.slow)
 	got, recs, err := n.st.DayRecords(group, month, days)
+	n.mu.Lock()
+	n.now--
+	n.mu.Unlock()
 	return got, recs, "other", err
 }
 
@@ -177,6 +190,45 @@ func TestFetchJobMerges(t *testing.T) {
 	// a fetch running writes the month (a forget waits for it)
 	if !(&Jobs{}).Writes(KindFetch) || (&Jobs{}).Writes(KindNetDates) {
 		t.Fatal("Writes")
+	}
+}
+
+// A fetch asks for Parallel batches at a time and writes each as it comes; the month's
+// batches are one shard at the end.
+func TestFetchParallel(t *testing.T) {
+	const g, m = "alt.binaries.test", "2016-08"
+	hereDir := t.TempDir()
+	here, there := tiles.NewStore(hereDir), tiles.NewStore(t.TempDir())
+	var theirs []tiles.Record
+	for d := 1; d <= 31; d++ {
+		theirs = append(theirs, nameRecs(fmt.Sprintf("There.Day.%d", d), dayMinute(d, 600))...)
+	}
+	put(t, there, g, m, 1<<31-1, theirs)
+	for _, par := range []int{1, 3} {
+		os.RemoveAll(filepath.Join(hereDir, g))
+		net := &storeNet{st: there, slow: 30 * time.Millisecond}
+		cr, x := crawler(here, net, nil)
+		x.Parallel = par
+		run(t, cr)
+		if _, err := cr.Add(tiles.JobSpec{Kind: KindFetch, Group: g, Span: m}); err != nil {
+			t.Fatal(err)
+		}
+		jobs := waitJobs(t, cr)
+		if len(jobs) != 1 || jobs[0].State != tiles.StateDone || jobs[0].Read != 31 {
+			t.Fatalf("parallel %d: %+v", par, jobs)
+		}
+		if net.asks != 8 || net.most != par { // 31 days, 4 a question
+			t.Fatalf("parallel %d: %d questions, %d at once", par, net.asks, net.most)
+		}
+		if d := tiles.DaysRead(here, g, m); d != 1<<31-1 {
+			t.Fatalf("days read %b", d)
+		}
+		if hits, _ := here.Lookup("There.Day.29", g); len(hits) == 0 {
+			t.Fatal("a day of the last batch is missing")
+		}
+		if files, _ := filepath.Glob(filepath.Join(hereDir, g, m, "*.tile")); len(files) != 1 {
+			t.Fatalf("parallel %d: %d shards", par, len(files))
+		}
 	}
 }
 

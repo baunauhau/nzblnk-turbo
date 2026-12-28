@@ -289,27 +289,35 @@ func (p *Peer) send(v any) error {
 
 // read takes the lines of the other side: answers go to who asked, questions are
 // answered one after another (by one worker: a slow answer does not hold up the reading).
+// maxServe: the questions for names (get) of one connection answered at the same time;
+// the others wait their turn (each answer can hold up to maxAnswer bytes).
+const maxServe = 4
+
 func (p *Peer) read() {
 	r := bufio.NewReaderSize(p.rw, 64<<10)
 	work := make(chan request, 64)
+	answer1 := func(q request) bool {
+		a := p.handle(q)
+		a.Re = q.ID
+		b, _ := json.Marshal(a)
+		if len(b) > p.maxAnswer {
+			a = answer{Re: q.ID, Error: errTooLarge}
+		}
+		return p.send(a) == nil
+	}
 	go func() {
 		for q := range work {
-			a := p.handle(q)
-			a.Re = q.ID
-			b, _ := json.Marshal(a)
-			if len(b) > p.maxAnswer {
-				a = answer{Re: q.ID, Error: errTooLarge}
-			}
-			if p.send(a) != nil {
+			if !answer1(q) {
 				return
 			}
-			if q.Op == "hello" && a.Error != "" {
+			if q.Op == "hello" && p.keyBad.Load() {
 				time.Sleep(100 * time.Millisecond) // (the answer goes out first)
 				p.close(ErrKey)
 			}
 		}
 	}()
 	defer close(work)
+	serving := make(chan struct{}, maxServe)
 	for {
 		b, err := readLine(r, p.maxAnswer)
 		if err != nil {
@@ -326,6 +334,19 @@ func (p *Peer) read() {
 			if len(b) > maxRequest || json.Unmarshal(b, &q) != nil {
 				p.close(errors.New("p2p: bad request"))
 				return
+			}
+			if q.Op == "get" && p.greetedNow() {
+				// names of days: a few at once, the other side asks for several batches
+				select {
+				case serving <- struct{}{}:
+				case <-p.done:
+					return
+				}
+				go func() {
+					defer func() { <-serving }()
+					answer1(q)
+				}()
+				continue
 			}
 			select {
 			case work <- q:
@@ -350,6 +371,16 @@ func (p *Peer) read() {
 }
 
 const errTooLarge = "answer too large: ask for fewer days"
+
+// greetedNow: the other side said hello with the right key.
+func (p *Peer) greetedNow() bool {
+	select {
+	case <-p.greeted:
+		return true
+	default:
+		return false
+	}
+}
 
 // handle answers one question of the other side; nothing but hello before a hello with
 // the right key.

@@ -193,6 +193,32 @@ func TestFetch(t *testing.T) {
 	}
 }
 
+// Several questions for names at once over one connection: each gets its own answer (the
+// other side answers up to maxServe of them at the same time).
+func TestFetchAtOnce(t *testing.T) {
+	c, _ := connect(t, peerA(t))
+	var wg sync.WaitGroup
+	errs := make(chan error, 3*maxServe)
+	for i := 0; i < 3*maxServe; i++ {
+		wg.Add(1)
+		go func(day uint64) {
+			defer wg.Done()
+			got, recs, err := c.GetContext(context.Background(), group, month, day)
+			if err == nil && (got != day || len(recs) == 0) {
+				err = fmt.Errorf("day %b: got %b, %d names", day, got, len(recs))
+			}
+			errs <- err
+		}(uint64(1) << (2 + i%2))
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestSearch(t *testing.T) {
 	c, lines := connect(t, peerA(t))
 	// no date needed: every month is searched

@@ -43,7 +43,12 @@ type Jobs struct {
 	TakeDates bool
 	// DatesDir: the date cache folder (the page shows how many points are here)
 	DatesDir string
+	// Parallel: the batches of days a fetch asks for at the same time (0 = DefaultParallel)
+	Parallel int
 }
+
+// DefaultParallel: the batches a fetch asks for at once when [network] sets none.
+const DefaultParallel = 4
 
 var _ tiles.Extra = (*Jobs)(nil)
 
@@ -164,17 +169,68 @@ func (x *Jobs) fetch(ctx context.Context, j tiles.Job, p tiles.Progress) (string
 	}
 	p.SetTotal(int64(bits.OnesCount64(want)))
 	var got uint64
-	from := map[string]bool{}
-	var last error
+	defer func() {
+		if got != 0 {
+			x.store().Compact(j.Group, j.Month) // once, also when paused: the batches as one
+		}
+	}()
+	// the batches, asked for Parallel at a time; each is written here as it comes
+	var batches []uint64
 	for left := want; left != 0; {
 		var batch uint64
 		for d := left; d != 0 && bits.OnesCount64(batch) < fetchBatch; d &= d - 1 {
 			batch |= d & -d
 		}
 		left &^= batch
-		g, recs, who, err := x.Net.Fetch(ctx, j.Group, j.Month, batch)
+		batches = append(batches, batch)
+	}
+	type result struct {
+		batch, got uint64
+		recs       []tiles.Record
+		who        string
+		err        error
+	}
+	par := x.Parallel
+	if par <= 0 {
+		par = DefaultParallel
+	}
+	fctx, stop := context.WithCancel(ctx)
+	defer stop()
+	todo, results := make(chan uint64), make(chan result)
+	for i := 0; i < min(par, len(batches)); i++ {
+		go func() {
+			for b := range todo {
+				g, recs, who, err := x.Net.Fetch(fctx, j.Group, j.Month, b)
+				select {
+				case results <- result{b, g, recs, who, err}:
+				case <-fctx.Done():
+					return
+				}
+			}
+		}()
+	}
+	go func() {
+		defer close(todo)
+		for _, b := range batches {
+			select {
+			case todo <- b:
+			case <-fctx.Done():
+				return
+			}
+		}
+	}()
+	from := map[string]bool{}
+	var last error
+	for range batches {
+		var r result
+		select {
+		case r = <-results:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+		batch, g, recs, who, err := r.batch, r.got, r.recs, r.who, r.err
 		if g &= batch; g != 0 {
-			n, perr := x.store().PutPeer(j.Group, j.Month, g, recs)
+			n, perr := x.store().AddPeer(j.Group, j.Month, g, recs)
 			if perr != nil {
 				return "", perr
 			}

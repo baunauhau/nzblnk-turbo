@@ -20,6 +20,9 @@ type Config struct {
 	// servers configured here (and those with the same numbering): points of other servers
 	// are of no use here, their article numbers differ
 	TakeDates bool
+	// Parallel: the batches of days a fetch asks for at the same time (each answer up to
+	// 64 MiB); the other side answers up to 4 at once per connection
+	Parallel int
 }
 
 // On: a network is set up.
@@ -27,7 +30,14 @@ func (c Config) On() bool { return c.Listen != "" || len(c.Peers) > 0 }
 
 // ParseConfig reads [network] (its keys in lower case, as config.Config.Others has them).
 func ParseConfig(sec map[string]string) (Config, error) {
-	c := Config{Listen: sec["listen"], Key: sec["key"], Name: sec["name"], TakeDates: true}
+	c := Config{Listen: sec["listen"], Key: sec["key"], Name: sec["name"], TakeDates: true, Parallel: DefaultParallel}
+	if v := sec["parallel"]; v != "" {
+		n, err := strconv.Atoi(strings.TrimSpace(v))
+		if err != nil || n < 1 || n > 16 {
+			return c, fmt.Errorf("[network] parallel: a number from 1 to 16 expected: %q", v)
+		}
+		c.Parallel = n
+	}
 	for _, p := range strings.FieldsFunc(sec["peers"], func(r rune) bool { return r == ',' || r == ' ' || r == ';' }) {
 		c.Peers = append(c.Peers, p)
 	}
