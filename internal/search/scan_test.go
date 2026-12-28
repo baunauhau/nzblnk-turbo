@@ -567,3 +567,42 @@ func TestScanFinal(t *testing.T) {
 		t.Fatalf("%v after %d requests", err, requests.Load())
 	}
 }
+
+// TestScanRankFocusesOnHit: with two starts, the first hit of the scan orders the chunks
+// left around it: the front at the other start stops taking connections while the rest of
+// the post is collected (a post of 32,000 articles at the second start).
+func TestScanRankFocusesOnHit(t *testing.T) {
+	const first, last, a, b = 1, 300_000, 60_000, 200_000
+	post := func(n int) bool { return n >= b-16_000 && n < b+16_000 && n%40 == 0 }
+	want := 0
+	for n := first; n <= last; n++ {
+		if post(n) {
+			want++
+		}
+	}
+	dist := func(x, y int) float64 { return math.Abs(float64(x - y)) }
+	rank := func(lo, hi int) float64 { m := (lo + hi) / 2; return math.Min(dist(m, a), dist(m, b)) }
+	run := func(focus bool) ScanStats {
+		f := &fake{}
+		seen := map[int]bool{}
+		o := ScanOptions{First: first, Last: last, Chunk: 1000, Workers: 4, Center: a, Rank: rank}
+		if focus {
+			o.IsHit = func(n int) bool { return seen[n] }
+		}
+		st, err := Scan(context.Background(), o, f.fetch, func(n int, _ []byte) bool {
+			if post(n) {
+				seen[n] = true
+			}
+			return len(seen) == want
+		})
+		if err != nil || !st.Stopped {
+			t.Fatalf("%v %+v", err, st)
+		}
+		return st
+	}
+	without, with := run(false), run(true)
+	if with.Focus == 0 || with.Lines > 50_000 || with.Lines >= without.Lines*3/4 {
+		t.Fatalf("lines read until complete: %d with the re-sort (focus %d), %d without", with.Lines, with.Focus, without.Lines)
+	}
+	t.Logf("lines read until complete: %d with the re-sort, %d without", with.Lines, without.Lines)
+}

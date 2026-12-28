@@ -109,6 +109,7 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (res Result, err err
 			m := pos((lo + hi) / 2)
 			return math.Min(math.Abs(m-pc), math.Abs(m-pa))
 		}
+		o.IsHit = func(n int) bool { _, ok := hits[n]; return ok } // (the sink just put it there)
 	}
 	if req.ProbeSpacing > 0 {
 		center := req.Center

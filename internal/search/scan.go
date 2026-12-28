@@ -59,6 +59,11 @@ type ScanOptions struct {
 	// at once, or by how likely the post lies there. A probe hit orders them by their
 	// distance to it, as without Rank.
 	Rank func(first, last int) float64
+	// IsHit (optional, with Rank): the line the sink was just given belongs to the post.
+	// The first one orders the chunks left by their distance to it, as a probe hit does:
+	// with two starts, the front at the other start would otherwise keep half the
+	// connections until the post is complete.
+	IsHit func(num int) bool
 	// Chunk: articles per request (default 2,500: most of a request's time is the server's
 	// answer time, the same for 100 and 5,000 lines on a large provider, but the chunk with
 	// the post comes back sooner; measured and simulated 2026-12).
@@ -175,6 +180,9 @@ type ScanStats struct {
 	Lines                            int // lines delivered (each article once)
 	FailedArticles                   int
 	Stopped                          bool // the sink ended the scan early
+	// Focus: the hit the chunks left were ordered around (a probe's or, with Rank, the
+	// scan's first; 0 = none)
+	Focus int
 	Split                            int  // chunks split into pieces after failing
 	Dead                             int  // chunks (or pieces) silent past DeadAfter
 	// Waited: failed requests not counted, as the server answered nothing at the time
@@ -393,6 +401,7 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 
 		probeNext int
 		probeDone bool
+		focused   bool // the chunks left are ordered by their distance to a hit
 		probing   = opts.Workers // workers still probing
 		start     = time.Now()
 		deadAfter = opts.DeadAfter // grows with the p90 of the chunk times
@@ -557,6 +566,18 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 			return p, true
 		}
 	}
+	// focusOn orders the chunks left by their distance to a hit (under mu)
+	focusOn := func(hit int) {
+		focused = true
+		st.Focus = hit
+		rest := chunks[next:]
+		dist := func(c *chunk) int {
+			d := (c.first+c.last)/2 - hit
+			return max(d, -d)
+		}
+		sort.SliceStable(rest, func(i, j int) bool { return dist(rest[i]) < dist(rest[j]) })
+		signal()
+	}
 	runProbe := func(p int) {
 		pctx, cancel := context.WithCancel(ctx)
 		defer cancel()
@@ -628,13 +649,9 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 		if st.ProbeHit == 0 {
 			probeDone = true
 			st.ProbeHit, st.ProbeHitAfter = hit, time.Since(start)
-			rest := chunks[next:]
-			dist := func(c *chunk) int {
-				d := (c.first+c.last)/2 - hit
-				return max(d, -d)
+			if !focused {
+				focusOn(hit)
 			}
-			sort.SliceStable(rest, func(i, j int) bool { return dist(rest[i]) < dist(rest[j]) })
-			signal()
 		}
 		mu.Unlock()
 	}
@@ -721,6 +738,8 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 					st.Stopped = true
 					cancelAll()
 					signal()
+				} else if opts.Rank != nil && !focused && opts.IsHit != nil && opts.IsHit(n) {
+					focusOn(n)
 				}
 			})
 			cancel()
