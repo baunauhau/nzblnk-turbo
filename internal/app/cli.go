@@ -1126,7 +1126,8 @@ func (env Env) indexView(ctx context.Context, cfgPath string, port int, debug bo
 			if name == "" {
 				name = "nzblnk-turbo"
 			}
-			node := &p2p.Node{Store: st, Name: name, Key: nw.Key, Listen: nw.Listen, Dial: nw.Peers, Log: cr.Log}
+			node := &p2p.Node{Store: st, Name: name, Key: nw.Key, Listen: nw.Listen, Dial: nw.Peers, Log: cr.Log,
+				Dates: filepath.Join(env.Dirs.Cache, "dates")} // (only to computers with the key: they tell where searches looked)
 			cr.Net = node
 			go func() {
 				if err := node.Run(ctx); err != nil {

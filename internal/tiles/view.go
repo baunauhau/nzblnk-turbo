@@ -49,6 +49,8 @@ type ViewGroup struct {
 	// Days); NetPeers: how many of them have some (both empty without a network)
 	Net      []uint64 `json:"net,omitempty"`
 	NetPeers []int    `json:"net_peers,omitempty"`
+	// NetDates: the date points the network has of the group, per server
+	NetDates []NetDates `json:"net_dates,omitempty"`
 }
 
 // View is what the page shows.
@@ -203,11 +205,37 @@ func BuildView(st *Store, cacheDir string, connections int, now time.Time, live 
 
 // AddNetwork puts what the network has into the view: a group only the others have gets
 // a row of its own.
-func (v *View) AddNetwork(have map[TileKey]NetDays) {
+func (v *View) AddNetwork(have map[TileKey]NetDays) { v.AddNetworkAll(have, nil, nil) }
+
+// AddNetworkAll is AddNetwork with the date points the network has too (here: the points
+// per server and group in the date cache here, from index.Servers).
+func (v *View) AddNetworkAll(have map[TileKey]NetDays, dates map[string][]NetDates, here map[string]map[string]int) {
 	first, _ := MonthStart(v.First)
 	idx := map[string]int{}
 	for i := range v.Groups {
 		idx[v.Groups[i].Name] = i
+	}
+	row := func(name string) *ViewGroup {
+		gi, ok := idx[name]
+		if !ok {
+			n := v.Months
+			v.Groups = append(v.Groups, ViewGroup{Name: name, Articles: make([]float64, n), Rough: make([]bool, n), Days: make([]uint64, n),
+				Dated: make([]uint64, n), DatedSome: make([]uint64, n), Slots: make([]string, n), Imported: make([]bool, n),
+				NameDays: make([]uint64, n), Records: make([]int, n), Bytes: make([]int64, n), NamesPerArticle: defaultNamesPerArticle})
+			gi = len(v.Groups) - 1
+			idx[name] = gi
+		}
+		return &v.Groups[gi]
+	}
+	for g, ds := range dates {
+		if !safeGroup.MatchString(g) {
+			continue
+		}
+		r := row(g)
+		for _, d := range ds {
+			d.Here = here[d.Server][g]
+			r.NetDates = append(r.NetDates, d)
+		}
 	}
 	for k, nd := range have {
 		m, err := MonthStart(k.Month)
@@ -218,16 +246,7 @@ func (v *View) AddNetwork(have map[TileKey]NetDays) {
 		if i < 0 || i >= v.Months || !safeGroup.MatchString(k.Group) {
 			continue
 		}
-		gi, ok := idx[k.Group]
-		if !ok {
-			n := v.Months
-			v.Groups = append(v.Groups, ViewGroup{Name: k.Group, Articles: make([]float64, n), Rough: make([]bool, n), Days: make([]uint64, n),
-				Dated: make([]uint64, n), DatedSome: make([]uint64, n), Slots: make([]string, n), Imported: make([]bool, n),
-				NameDays: make([]uint64, n), Records: make([]int, n), Bytes: make([]int64, n), NamesPerArticle: defaultNamesPerArticle})
-			gi = len(v.Groups) - 1
-			idx[k.Group] = gi
-		}
-		g := &v.Groups[gi]
+		g := row(k.Group)
 		if g.Net == nil {
 			g.Net, g.NetPeers = make([]uint64, v.Months), make([]int, v.Months)
 		}
@@ -314,7 +333,7 @@ func Handler(st *Store, cacheDir string, cr *Crawler, quit func()) http.Handler 
 		v.Crawl, v.MaxConns = cr != nil, maxConns
 		if cr != nil && cr.Net != nil {
 			v.Network, v.Peers = true, cr.Net.Peers()
-			v.AddNetwork(cr.Net.Have())
+			v.AddNetworkAll(cr.Net.Have(), cr.Net.DatesHave(), index.Servers(filepath.Join(cacheDir, "dates")))
 		}
 		if cr != nil {
 			for _, b := range cr.Servers() {

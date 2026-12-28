@@ -756,7 +756,10 @@ The connection is not encrypted: over the internet, use an SSH tunnel
 (`ssh -L 8091:127.0.0.1:8091 host`). Only days an index read itself or received are
 given, never the names and times of your searches. On the index page the second row of
 each group shows what the others have (░ days missing here); the 🌐 buttons take a day,
-month, year or the whole group as a job.
+month, year or the whole group as a job, in both directions. 📅🌐 takes a group's date
+points (per server): they fill only empty 3-hour slots, your own stay. Date points also
+come from your searches (they tell where a search looked): share them only between your
+own computers.
 
 ### Window open longer, always a debug log
 

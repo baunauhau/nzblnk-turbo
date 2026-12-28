@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/baunauhau/nzblnk-turbo/internal/search"
 )
 
 // fetchBatch: the days of one question to the network (a busy day can have a million
@@ -35,7 +37,13 @@ func (c *Crawler) runNet(ctx context.Context) {
 		c.live[j.ID] = p
 		c.mu.Unlock()
 		c.log().Info("job start", "id", j.ID, "kind", j.Kind, "group", j.Group, "month", j.Month, "day", j.Day, "lane", laneName(laneNet))
-		note, err := c.fetch(jctx, j, p)
+		var note string
+		var err error
+		if j.Kind == KindNetDates {
+			note, err = c.fetchDates(jctx, j, p)
+		} else {
+			note, err = c.fetch(jctx, j, p)
+		}
 		if err != nil && jctx.Err() != nil {
 			err = context.Canceled
 		}
@@ -78,7 +86,7 @@ func (c *Crawler) nextNet() *Job {
 	defer c.mu.Unlock()
 	for _, forced := range []bool{true, false} {
 		for _, j := range c.jobs {
-			if j.State == StateQueued && (j.forced || !forced) && j.Kind == KindFetch {
+			if j.State == StateQueued && (j.forced || !forced) && laneOf(j) == laneNet {
 				j.State, j.Started, j.forced = StateRunning, c.now(), false
 				return j
 			}
@@ -154,4 +162,63 @@ func (c *Crawler) fetch(ctx context.Context, j *Job, p *progress) (string, error
 func joinSorted(s []string) string {
 	sort.Strings(s)
 	return strings.Join(s, ", ")
+}
+
+// fetchDates takes the date points of the job's group from the network: per server they
+// fill only the slots empty here (points checked here stay).
+func (c *Crawler) fetchDates(ctx context.Context, j *Job, p *progress) (string, error) {
+	var offers []NetDates
+	for _, d := range c.Net.DatesHave()[j.Group] {
+		if j.Server == "" || d.Server == j.Server {
+			offers = append(offers, d)
+		}
+	}
+	if len(offers) == 0 {
+		return "no date points of it on the network now", nil
+	}
+	if c.Dates == nil {
+		return "", errors.New("no date cache here")
+	}
+	p.total.Store(int64(len(offers)))
+	added, servers := 0, 0
+	from := map[string]bool{}
+	var last error
+	for _, o := range offers {
+		pts, who, err := c.Net.FetchDates(ctx, o.Server, j.Group)
+		if err != nil {
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+			last = err
+			continue
+		}
+		dc := c.Dates(o.Server)
+		n := len(pts)
+		if am, ok := dc.(interface {
+			AddMissing(string, []search.DatePoint) int
+		}); ok {
+			n = am.AddMissing(j.Group, pts)
+		} else {
+			dc.Add(j.Group, pts)
+		}
+		added += n
+		if n > 0 {
+			servers++
+		}
+		from[who] = true
+		p.read.Add(1)
+		p.names.Add(int64(n))
+	}
+	var names []string
+	for w := range from {
+		names = append(names, w)
+	}
+	note := fmt.Sprintf("%d new date points of %d server(s)", added, servers)
+	if len(names) > 0 {
+		note += " from " + joinSorted(names)
+	}
+	if added == 0 && last != nil {
+		return note, last
+	}
+	return note, nil
 }

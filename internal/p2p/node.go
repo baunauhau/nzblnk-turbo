@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/baunauhau/nzblnk-turbo/internal/search"
 	"github.com/baunauhau/nzblnk-turbo/internal/tiles"
 )
 
@@ -25,6 +26,8 @@ type Node struct {
 	Name string
 	// Key: every side must give the same, or the connection ends after the hello
 	Key    string
+	// Dates (optional): the date cache folder, its points are given as well
+	Dates  string
 	Listen string   // host:port to take connections on ("" = none)
 	Dial   []string // host:port of the others to dial
 	Log    *slog.Logger
@@ -44,6 +47,7 @@ type conn struct {
 	out   bool // dialed by this side
 	since time.Time
 	have  map[tiles.TileKey]uint64
+	dates []DateHave
 	asked time.Time
 }
 
@@ -140,7 +144,11 @@ func (n *Node) setDial(a, why string) {
 // serve runs one connection: hello, then what the other side has, again every minute.
 func (n *Node) serve(ctx context.Context, nc net.Conn, addr string, out bool) {
 	hctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	p, err := Open(hctx, nc, n.Store, n.Name, n.Key)
+	var opts []Option
+	if n.Dates != "" {
+		opts = append(opts, WithDates(n.Dates))
+	}
+	p, err := Open(hctx, nc, n.Store, n.Name, n.Key, opts...)
 	cancel()
 	if err != nil {
 		nc.Close()
@@ -176,6 +184,11 @@ func (n *Node) serve(ctx context.Context, nc net.Conn, addr string, out bool) {
 			n.mu.Unlock()
 		} else if p.Err() != nil {
 			return
+		}
+		if ds, err := p.DatesHave(); err == nil {
+			n.mu.Lock()
+			c.dates = ds
+			n.mu.Unlock()
 		}
 		select {
 		case <-ctx.Done():
@@ -315,4 +328,49 @@ func getDays(ctx context.Context, p *Peer, group, month string, days uint64, per
 		}
 	}
 	return got, recs, flush()
+}
+
+// DatesHave: the date points the connected others give, per group and server (the most
+// any of them has, and how many have some).
+func (n *Node) DatesHave() map[string][]tiles.NetDates {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	type k struct{ g, s string }
+	m := map[k]tiles.NetDates{}
+	for c := range n.conns {
+		for _, d := range c.dates {
+			v := m[k{d.Group, d.Server}]
+			v.Server, v.Points, v.Peers = d.Server, max(v.Points, d.Points), v.Peers+1
+			m[k{d.Group, d.Server}] = v
+		}
+	}
+	out := map[string][]tiles.NetDates{}
+	for key, v := range m {
+		out[key.g] = append(out[key.g], v)
+	}
+	for _, l := range out {
+		sort.Slice(l, func(i, j int) bool { return l[i].Server < l[j].Server })
+	}
+	return out
+}
+
+// FetchDates takes the date points of a group on a server from the other that has the
+// most of them.
+func (n *Node) FetchDates(ctx context.Context, server, group string) ([]search.DatePoint, string, error) {
+	n.mu.Lock()
+	var best *conn
+	most := 0
+	for c := range n.conns {
+		for _, d := range c.dates {
+			if d.Server == server && d.Group == group && d.Points > most {
+				best, most = c, d.Points
+			}
+		}
+	}
+	n.mu.Unlock()
+	if best == nil {
+		return nil, "", errors.New("no other computer has date points of it now")
+	}
+	pts, err := best.p.Dates(ctx, server, group)
+	return pts, best.p.Name, err
 }

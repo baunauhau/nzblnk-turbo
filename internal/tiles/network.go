@@ -3,6 +3,8 @@ package tiles
 import (
 	"context"
 	"time"
+
+	"github.com/baunauhau/nzblnk-turbo/internal/search"
 )
 
 // Network is the other computers the index takes tiles from (package p2p).
@@ -14,6 +16,19 @@ type Network interface {
 	Fetch(ctx context.Context, group, month string, days uint64) (got uint64, recs []Record, from string, err error)
 	// Peers: the connections, for the page
 	Peers() []PeerView
+	// DatesHave: the date points the others give, per group, a NetDates per server
+	DatesHave() map[string][]NetDates
+	// FetchDates takes the date points of a group on a server (as the date cache names
+	// it) from the others
+	FetchDates(ctx context.Context, server, group string) (pts []search.DatePoint, from string, err error)
+}
+
+// NetDates: date points of a group on a server that the network has.
+type NetDates struct {
+	Server string `json:"server"`
+	Points int    `json:"points"` // the most one of the others has
+	Here   int    `json:"here"`   // points of it here
+	Peers  int    `json:"peers"`
 }
 
 // TileKey is a group's month.

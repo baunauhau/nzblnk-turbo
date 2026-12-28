@@ -20,9 +20,13 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/baunauhau/nzblnk-turbo/internal/index"
+	"github.com/baunauhau/nzblnk-turbo/internal/search"
 	"github.com/baunauhau/nzblnk-turbo/internal/tiles"
 )
 
@@ -53,6 +57,14 @@ type request struct {
 	Month   string   `json:"month,omitempty"`
 	Days    uint64   `json:"days,omitempty"`
 	Prefix  uint16   `json:"prefix,omitempty"`
+	Server  string   `json:"server,omitempty"` // dates: the server of the points
+}
+
+// DateHave: date points of a group on a server (the folder name of the date cache).
+type DateHave struct {
+	Server string `json:"server"`
+	Group  string `json:"group"`
+	Points int    `json:"points"`
 }
 
 type answer struct {
@@ -64,7 +76,19 @@ type answer struct {
 	Days    uint64            `json:"days,omitempty"`
 	Records string            `json:"records,omitempty"` // base64 of 10-byte records
 	Hits    []tiles.PrefixHit `json:"hits,omitempty"`
+	Dates   []DateHave        `json:"dates,omitempty"`
+	Points  [][2]int64        `json:"points,omitempty"` // article, unix time
 }
+
+var safeServer = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,200}$`)
+
+// Option sets up what a Peer gives besides the tiles.
+type Option func(*Peer)
+
+// WithDates gives the date points of the date cache in dir (index.DateCache) as well.
+// They come from the searches too (where a search looked tells what it looked for): give
+// them only to computers of your own.
+func WithDates(dir string) Option { return func(p *Peer) { p.dates = dir } }
 
 func pack(recs []tiles.Record) string {
 	b := make([]byte, len(recs)*recordLen)
@@ -142,12 +166,14 @@ type Peer struct {
 	st      *tiles.Store
 	name    string
 	key     string
+	dates   string // the date cache folder ("" = none given)
 	wmu     sync.Mutex
 	w       *bufio.Writer
 	mu      sync.Mutex
 	nextID  int
 	pending map[int]chan answer
 	greeted chan struct{} // the other side said hello with the right key
+	keyBad  atomic.Bool   // ... or with another key
 	done    chan struct{}
 	err     error
 }
@@ -155,16 +181,19 @@ type Peer struct {
 // Open starts the protocol on rw: both sides say hello with their key; it returns once
 // the other side's hello came and its own was answered. st answers the other side's
 // questions (nil: none are answered, a computer that only asks).
-func Open(ctx context.Context, rw io.ReadWriteCloser, st *tiles.Store, name, key string) (*Peer, error) {
+func Open(ctx context.Context, rw io.ReadWriteCloser, st *tiles.Store, name, key string, opts ...Option) (*Peer, error) {
 	p := &Peer{rw: rw, st: st, name: name, key: key, w: bufio.NewWriter(rw), pending: map[int]chan answer{},
 		greeted: make(chan struct{}), done: make(chan struct{})}
+	for _, o := range opts {
+		o(p)
+	}
 	go p.read()
 	stop := context.AfterFunc(ctx, func() { p.close(ctx.Err()) })
 	defer stop()
 	a, err := p.ask(request{Op: "hello", Version: Version, Name: name, Key: key})
 	if err != nil {
 		p.close(err)
-		if a.Error == ErrKey.Error() {
+		if a.Error == ErrKey.Error() || p.keyBad.Load() {
 			return nil, ErrKey
 		}
 		return nil, err
@@ -173,6 +202,9 @@ func Open(ctx context.Context, rw io.ReadWriteCloser, st *tiles.Store, name, key
 	select {
 	case <-p.greeted:
 	case <-p.done:
+		if p.keyBad.Load() {
+			return nil, ErrKey
+		}
 		return nil, p.Err()
 	case <-time.After(p.timeout()):
 		p.close(errors.New("p2p: no hello from the other side"))
@@ -293,6 +325,7 @@ const errTooLarge = "answer too large: ask for fewer days"
 func (p *Peer) handle(q request) answer {
 	if q.Op == "hello" {
 		if subtle.ConstantTimeCompare([]byte(q.Key), []byte(p.key)) != 1 {
+			p.keyBad.Store(true)
 			return answer{Error: ErrKey.Error()}
 		}
 		select {
@@ -306,6 +339,41 @@ func (p *Peer) handle(q request) answer {
 	case <-p.greeted:
 	default:
 		return answer{Error: "say hello first"}
+	}
+	switch q.Op {
+	case "dates_have":
+		if p.dates == "" {
+			return answer{}
+		}
+		var out []DateHave
+		for sv, gs := range index.Servers(p.dates) {
+			for g, n := range gs {
+				if safeServer.MatchString(sv) && safeGroup.MatchString(g) {
+					out = append(out, DateHave{Server: sv, Group: g, Points: n})
+				}
+			}
+		}
+		sort.Slice(out, func(i, j int) bool {
+			if out[i].Group != out[j].Group {
+				return out[i].Group < out[j].Group
+			}
+			return out[i].Server < out[j].Server
+		})
+		return answer{Dates: out}
+	case "dates":
+		if p.dates == "" {
+			return answer{Error: "no date points given here"}
+		}
+		if !safeServer.MatchString(q.Server) || !safeGroup.MatchString(q.Group) {
+			return answer{Error: "bad server or group"}
+		}
+		pts := index.NewDateCache(p.dates, q.Server).Points(q.Group)
+		sort.Slice(pts, func(i, j int) bool { return pts[i].Article < pts[j].Article })
+		out := make([][2]int64, 0, len(pts))
+		for _, pt := range pts {
+			out = append(out, [2]int64{int64(pt.Article), pt.Date.Unix()})
+		}
+		return answer{Points: out}
 	}
 	if p.st == nil {
 		return answer{Error: "this side answers nothing"}
@@ -432,6 +500,36 @@ func (c *Peer) Find(groups []string, prefix uint16) ([]tiles.PrefixHit, error) {
 		if asked[h.Group] && safeMonth.MatchString(h.Month) && uint16(h.Hash>>48) == prefix &&
 			h.HashBits > 0 && h.HashBits <= tiles.MaxHashBits && int(h.Minute) < tiles.Days(h.Month)*24*60 {
 			out = append(out, h)
+		}
+	}
+	return out, nil
+}
+
+// DatesHave lists the date points the other side gives (none if it gives none).
+func (c *Peer) DatesHave() ([]DateHave, error) {
+	a, err := c.ask(request{Op: "dates_have"})
+	if err != nil {
+		return nil, err
+	}
+	var out []DateHave
+	for _, d := range a.Dates {
+		if safeServer.MatchString(d.Server) && safeGroup.MatchString(d.Group) && d.Points > 0 {
+			out = append(out, d)
+		}
+	}
+	return out, nil
+}
+
+// Dates returns the other side's date points of a group on a server.
+func (c *Peer) Dates(ctx context.Context, server, group string) ([]search.DatePoint, error) {
+	a, err := c.askCtx(ctx, request{Op: "dates", Server: server, Group: group})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]search.DatePoint, 0, len(a.Points))
+	for _, pt := range a.Points {
+		if pt[0] > 0 && pt[1] > 946684800 && pt[1] < time.Now().Add(48*time.Hour).Unix() { // 2000 .. now
+			out = append(out, search.DatePoint{Article: int(pt[0]), Date: time.Unix(pt[1], 0)})
 		}
 	}
 	return out, nil

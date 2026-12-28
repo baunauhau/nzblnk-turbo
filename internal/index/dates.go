@@ -120,6 +120,61 @@ func (c *DateCache) Add(group string, points []search.DatePoint) {
 	}
 }
 
+// AddMissing keeps the points only in slots that have none yet (points from another
+// computer: those checked here stay) and returns how many it took.
+func (c *DateCache) AddMissing(group string, points []search.DatePoint) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	days := c.load(group)
+	for d, p := range c.read(group) {
+		if _, ok := days[d]; !ok {
+			days[d] = p
+		}
+	}
+	n := 0
+	for _, p := range points {
+		if p.Article > 0 && !p.Date.IsZero() {
+			if _, ok := days[slotOf(p)]; !ok {
+				days[slotOf(p)] = p
+				n++
+			}
+		}
+	}
+	if n > 0 {
+		if err := c.write(group, days); err != nil && c.Err != nil {
+			c.Err(err)
+		}
+	}
+	return n
+}
+
+// Servers lists the servers with points under dir (their folder names) and, per server,
+// the groups and how many points each has.
+func Servers(dir string) map[string]map[string]int {
+	out := map[string]map[string]int{}
+	svs, _ := os.ReadDir(dir)
+	for _, sv := range svs {
+		if !sv.IsDir() || strings.HasPrefix(sv.Name(), ".") {
+			continue
+		}
+		files, _ := filepath.Glob(filepath.Join(dir, sv.Name(), "*.txt"))
+		for _, f := range files {
+			g := strings.TrimSuffix(filepath.Base(f), ".txt")
+			n := 0
+			if b, err := os.ReadFile(f); err == nil {
+				n = strings.Count(string(b), "\n")
+			}
+			if n > 0 {
+				if out[sv.Name()] == nil {
+					out[sv.Name()] = map[string]int{}
+				}
+				out[sv.Name()][g] = n
+			}
+		}
+	}
+	return out
+}
+
 func (c *DateCache) write(group string, days map[int64]search.DatePoint) error {
 	pts := make([]search.DatePoint, 0, len(days))
 	for _, p := range days {

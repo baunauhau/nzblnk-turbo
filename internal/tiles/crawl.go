@@ -39,6 +39,9 @@ const (
 	// KindFetch: take the days of a year, a month, a day or ("" ) every month from the other
 	// computers of the network that have them and this index does not
 	KindFetch = "fetch"
+	// KindNetDates: take the date points of a group from the other computers (Job.Server:
+	// of that server only, "" = of every server they have); they only fill slots empty here
+	KindNetDates = "netdates"
 )
 
 // The check: three samples of checkLines lines a day; a day is read again when more than
@@ -263,6 +266,17 @@ func (c *Crawler) Add(s JobSpec) ([]Job, error) {
 			}
 			return nil, errors.New("map a year (YYYY) or a month (YYYY-MM) up to now")
 		}
+	case KindNetDates:
+		if c.Net == nil {
+			return nil, errors.New("no network set up ([network] in the configuration)")
+		}
+		ok := false
+		for _, d := range c.Net.DatesHave()[s.Group] {
+			ok = ok || s.Server == "" || d.Server == s.Server
+		}
+		if !ok {
+			return nil, errors.New("no date points of this group on the network")
+		}
 	case KindCrawl, KindCheck, KindFetch:
 		if s.Kind == KindFetch && c.Net == nil {
 			return nil, errors.New("no network set up ([network] in the configuration)")
@@ -333,7 +347,7 @@ func (c *Crawler) Add(s JobSpec) ([]Job, error) {
 	c.backends()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if s.Server != "" && c.backendOf(s.Server) == nil {
+	if s.Server != "" && s.Kind != KindNetDates && c.backendOf(s.Server) == nil {
 		return nil, errors.New("no such server for the index: " + s.Server)
 	}
 	var out []Job
@@ -348,6 +362,9 @@ func (c *Crawler) Add(s JobSpec) ([]Job, error) {
 	}
 	if s.Kind == KindDays {
 		add(&Job{Kind: KindDays, Group: s.Group, Month: s.Span, Server: s.Server})
+	}
+	if s.Kind == KindNetDates {
+		add(&Job{Kind: KindNetDates, Group: s.Group, Server: s.Server})
 	}
 	for _, cj := range crawl {
 		kind := KindCrawl
@@ -552,7 +569,7 @@ func (c *Crawler) LoadQueue() int {
 
 func validKind(k string) bool {
 	switch k {
-	case KindCrawl, KindCheck, KindMap, KindDays, KindFetch:
+	case KindCrawl, KindCheck, KindMap, KindDays, KindFetch, KindNetDates:
 		return true
 	}
 	return false
@@ -623,7 +640,7 @@ const (
 )
 
 func laneOf(j *Job) int {
-	if j.Kind == KindFetch {
+	if j.Kind == KindFetch || j.Kind == KindNetDates {
 		return laneNet
 	}
 	if readLane(j.Kind) {

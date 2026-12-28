@@ -773,7 +773,10 @@ Die Verbindung ist nicht verschlüsselt: über das Internet durch einen SSH-Tunn
 (`ssh -L 8091:127.0.0.1:8091 rechner`). Weitergegeben werden nur Tage, die ein Index
 selbst gelesen oder bekommen hat, nie die Namen und Zeiten eurer Suchen. Auf der
 Index-Seite zeigt die zweite Zeile je Gruppe, was die anderen haben (░ Tage, die hier
-fehlen); die 🌐-Knöpfe holen Tag, Monat, Jahr oder die ganze Gruppe als Job.
+fehlen); die 🌐-Knöpfe holen Tag, Monat, Jahr oder die ganze Gruppe als Job,
+in beide Richtungen. 📅🌐 übernimmt die Datumspunkte einer Gruppe (je Server): sie füllen
+nur leere 3-Stunden-Abschnitte, eigene bleiben. Datumspunkte entstehen auch bei euren
+Suchen (sie verraten, wo gesucht wurde): nur zwischen eigenen Rechnern teilen.
 
 ### Fenster länger offen, immer ein Debug-Log
 

@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8">
 <title>nzblnk-turbo index</title>
 <style>
-:root{--bg:#111;--fg:#ccc;--dim:#666;--full:#6c6;--part:#db4;--sel:#fff;--net:#8ab;--rule:#2a2a2a;--bad:#e66;--dot:#aaa;--netdot:#3c3c3c}
+:root{--bg:#111;--fg:#ccc;--dim:#666;--full:#6c6;--part:#db4;--sel:#fff;--net:#6ae;--rule:#2a2a2a;--bad:#e66;--dot:#aaa;--netdot:#3c3c3c}
 body{background:var(--bg);color:var(--fg);font:11px/1.35 ui-monospace,Menlo,Consolas,monospace;margin:16px}
 pre{margin:0;font:inherit}
 .dim{color:var(--dim)} .dot{color:var(--dot)} .rough{color:#5a5a5a} .netdot{color:var(--netdot)} .full{color:var(--full)} .half{color:var(--full)} .part{color:var(--part)} .net{color:var(--net)} .bad{color:var(--bad)}
@@ -30,7 +30,7 @@ Start it again from the menu (nzblnk-turbo index) or with: nzblnk-turbo --index<
 <pre class="box">add a group
 <input id="ng" size="28" placeholder="alt.binaries.…"> <button id="add">📅 map its months</button></pre>
 <pre class="box">all groups
-<button id="mapall" disabled>📅 map the months of all groups</button>
+<button id="mapall" disabled>📅 map the months of all groups</button> <button id="netdatesall" style="display:none"></button>
 <span class="dim">article counts per month (a few minutes each;
 searches then find their window faster)</span></pre>
 </div>
@@ -73,6 +73,14 @@ const NETTIP = 'takes the names of these days from the other computers of the ne
 function fetchAct(label, spec, days, there) {
   return `<button data-job='${esc(JSON.stringify({...spec, kind: 'fetch'}))}'${V.network && days > 0 ? '' : ' disabled'} title="${NETTIP}">🌐 ${esc(label)} ${days > 0 ? `(${days} day${days > 1 ? 's' : ''} new)` : there ? '(all taken already)' : '(nothing on the network)'}</button>`;
 }
+// the date points the network has of a group, per server: those with more points there than here
+const netDatesNew = g => (g.net_dates || []).filter(d => d.points > d.here);
+function netDatesActs(g) {
+  const ds = g.net_dates || [];
+  if (!V.network) return '';
+  if (!ds.length) return '<span class="dim">📅🌐 no date points of it on the network</span>';
+  return ds.map(d => `<button data-job='${esc(JSON.stringify({kind: 'netdates', group: g.name, server: d.server}))}'${d.points > d.here ? '' : ' disabled'} title="takes the date points of this group on that server from the others: they fill only the 3-hour slots that have none here (article counts per month, faster searches on that server)">📅🌐 dates of ${esc(d.server)}: ${d.points} there, ${d.here} here</button>`).join('  ');
+}
 function peersLine() {
   if (!V.network) return '';
   const ps = V.peers || [];
@@ -92,6 +100,18 @@ function mapAllBtn() {
   const nm = V.groups.filter(needsMap).length;
   $('mapall').disabled = !V.crawl || nm === 0;
   $('mapall').textContent = nm ? `📅 map the months of all groups (${nm} to do)` : '📅 months of all groups mapped or queued';
+  const nd = $('netdatesall');
+  if (V.network) {
+    const todo = V.groups.filter(g => netDatesNew(g).length && !J.some(j => j.kind === 'netdates' && j.group === g.name && ['queued', 'running', 'paused'].includes(j.state)));
+    nd.style.display = '';
+    nd.disabled = !todo.length;
+    nd.textContent = todo.length ? `📅🌐 take the date points of all groups from the network (${todo.length})` : '📅🌐 date points of the network: all taken or queued';
+    nd.onclick = async () => {
+      nd.disabled = true;
+      for (const g of todo) if (!await post('api/jobs', {kind: 'netdates', group: g.name})) break;
+      pollJobs();
+    };
+  }
 }
 // spaceNote: how the space with every day read is estimated (the names kept per article
 // differ a lot between groups: obfuscated posts give names seen once, which are dropped)
@@ -259,7 +279,7 @@ Click a month for its days, another year to switch, the year or the group name a
     d.innerHTML = `<b>${esc(g.name)}</b>   ~${num(sum(g.articles))} articles · ${sum(g.records)} names · ${size(sum(g.bytes))} / ~${size(g.need)} (${(g.names_per_article * 1000).toFixed(1)} names per 1,000 articles, ${g.names_per_article === 0.003 ? 'assumed' : 'measured'})
 
 from your news server:  ${dateAct('map its months', {kind: 'map', group: g.name}, 'article counts per month, a few minutes')}  ${loadAll(g)}  ${checkAct('check', {kind: 'check', group: g.name}, g.days.reduce((n, x) => n + bits(x), 0))}
-${V.network ? `from the network:       ${fetchAct('take all of the group', {group: g.name, span: ''}, netNewIn(g, [...Array(V.months).keys()]), netIn(g, [...Array(V.months).keys()]))}\n` : ''}${TOOLS}
+${V.network ? `from the network:       ${fetchAct('take all of the group', {group: g.name, span: ''}, netNewIn(g, [...Array(V.months).keys()]), netIn(g, [...Array(V.months).keys()]))}\n                        ${netDatesActs(g)}\n` : ''}${TOOLS}
 
 Click a month for month and year actions, a year to see only that year, the group name again to drop it.`;
   } else {
@@ -340,13 +360,14 @@ function renderJobs() {
     if (j === ended[0] && todo.length > MAXTODO) s += `<span class="dim">… and ${todo.length - MAXTODO} more queued</span>\n`;
     const when = j.day ? `${j.month}-${String(j.day).padStart(2, "0")}` : j.month;
     const what = j.kind === 'map' ? `📅 map months ${j.month || ''}  ${j.group}` : j.kind === 'days' ? `📅 map days ${j.month}  ${j.group}`
-      : j.kind === 'check' ? `🔎 check ${when}  ${j.group}` : j.kind === 'fetch' ? `🌐 take ${when}  ${j.group}` : `📥 read ${j.again ? 'again ' : ''}${when}  ${j.group}`;
-    const on = V && V.servers && V.servers.length > 1 && j.server ? ` @${j.server}` : '';
+      : j.kind === 'check' ? `🔎 check ${when}  ${j.group}` : j.kind === 'fetch' ? `🌐 take ${when}  ${j.group}` : j.kind === 'netdates' ? `📅🌐 take dates ${j.server || '(all servers)'}  ${j.group}` : `📥 read ${j.again ? 'again ' : ''}${when}  ${j.group}`;
+    const on = V && V.servers && V.servers.length > 1 && j.server && j.kind !== 'netdates' ? ` @${j.server}` : '';
     let line = esc((what + on).padEnd(48 + (on ? 24 : 0)));
     if (j.state === 'running') {
       const secs = (Date.now() - Date.parse(j.started)) / 1000, rate = j.read / Math.max(1, secs);
       if (j.kind === 'map') line += `${bar(j.read / Math.max(1, j.total))} ${j.read}/${j.total} months placed`;
       else if (j.kind === 'fetch') line += `${bar(j.read / Math.max(1, j.total))} ${j.read}/${j.total} days taken  ${j.names} names`;
+      else if (j.kind === 'netdates') line += `${bar(j.read / Math.max(1, j.total))} ${j.read}/${j.total} servers  ${j.names} new points`;
       else line += j.total ? `${bar(j.read / j.total)} ${(100 * j.read / j.total).toFixed(0).padStart(3)} %  ${num(j.read)}/${num(j.total)}  ${num(rate)}/s  ${j.names} names  ~${dur((j.total - j.read) / Math.max(1, rate))} left` : 'looking up where the month starts …';
       line += `  <button data-act="pause" data-id="${j.id}">pause</button> <button data-cancel="${j.id}">cancel</button>`;
       if (j.limited) line += `  <span class="part" title="The server refused more connections. It may still count those of an index that ended a moment ago, or another program uses them. The job goes on with fewer and tries again.">server allows only ${j.limited} connection${j.limited > 1 ? 's' : ''} now: waiting for more</span>`;

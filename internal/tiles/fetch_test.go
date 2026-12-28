@@ -11,12 +11,14 @@ import (
 
 	"github.com/baunauhau/nzblnk-turbo/internal/index"
 	"github.com/baunauhau/nzblnk-turbo/internal/nntp"
+	"github.com/baunauhau/nzblnk-turbo/internal/search"
 )
 
 // storeNet is a network of one other index (a store here), with its questions counted.
 type storeNet struct {
-	st   *Store
-	asks int
+	st     *Store
+	asks   int
+	points map[string][]search.DatePoint // date points of server "srv", per group
 }
 
 func (n *storeNet) Have() map[TileKey]NetDays {
@@ -35,6 +37,18 @@ func (n *storeNet) Fetch(_ context.Context, group, month string, days uint64) (u
 }
 
 func (n *storeNet) Peers() []PeerView { return []PeerView{{Name: "other", Addr: "x:1", Up: true}} }
+
+func (n *storeNet) DatesHave() map[string][]NetDates {
+	out := map[string][]NetDates{}
+	for g, pts := range n.points {
+		out[g] = []NetDates{{Server: "srv", Points: len(pts), Peers: 1}}
+	}
+	return out
+}
+
+func (n *storeNet) FetchDates(_ context.Context, server, group string) ([]search.DatePoint, string, error) {
+	return n.points[group], "other", nil
+}
 
 func nameRecs(header string, minute uint16) []Record {
 	var out []Record
@@ -168,5 +182,45 @@ func TestViewNetwork(t *testing.T) {
 	aug, _ := MonthStart("2016-08")
 	if i := monthIndex(first, aug); v.Groups[0].Net[i] != 0b11 || v.Groups[0].NetPeers[i] != 2 {
 		t.Fatalf("%v", v.Groups[0].Net[i])
+	}
+}
+
+// Date points from the network fill only the slots empty here; a group with only date
+// points there gets a row.
+func TestNetDatesJob(t *testing.T) {
+	dir := t.TempDir()
+	here := NewStore(t.TempDir())
+	dc := func(server string) search.DateCache { return index.NewDateCache(dir, server) }
+	at := func(h int) time.Time { return time.Date(2016, 8, 1, h, 30, 0, 0, time.UTC) }
+	dc("srv").Add("alt.binaries.test", []search.DatePoint{{Article: 100, Date: at(0)}}) // checked here
+	net := &storeNet{st: NewStore(t.TempDir()), points: map[string][]search.DatePoint{
+		"alt.binaries.test": {{Article: 999, Date: at(1)}, {Article: 400, Date: at(4)}, {Article: 700, Date: at(7)}}}}
+	cr := NewCrawler(here, nntp.Config{}, "test", 4, dc)
+	cr.Net = net
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go cr.Run(ctx)
+	if _, err := cr.Add(JobSpec{Kind: KindNetDates, Group: "alt.binaries.other"}); err == nil {
+		t.Fatal("a group without points there was queued")
+	}
+	if _, err := cr.Add(JobSpec{Kind: KindNetDates, Group: "alt.binaries.test", Server: "srv"}); err != nil {
+		t.Fatal(err)
+	}
+	jobs := waitJobs(t, cr)
+	if j := jobs[0]; j.State != StateDone || !strings.HasPrefix(j.Note, "2 new date points of 1 server") {
+		t.Fatalf("%+v", j)
+	}
+	got := map[int]bool{}
+	for _, p := range index.NewDateCache(dir, "srv").Points("alt.binaries.test") {
+		got[p.Article] = true
+	}
+	if !got[100] || got[999] || !got[400] || !got[700] {
+		t.Fatalf("%v (the point checked here must stay)", got)
+	}
+	v, _ := BuildView(here, t.TempDir(), 4, time.Date(2017, 1, 5, 0, 0, 0, 0, time.UTC), nil)
+	v.AddNetworkAll(nil, map[string][]NetDates{"alt.binaries.dates.only": {{Server: "srv", Points: 50, Peers: 1}}},
+		map[string]map[string]int{"srv": {"alt.binaries.dates.only": 3}})
+	if len(v.Groups) != 1 || len(v.Groups[0].NetDates) != 1 || v.Groups[0].NetDates[0].Here != 3 {
+		t.Fatalf("%+v", v.Groups)
 	}
 }

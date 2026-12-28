@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/baunauhau/nzblnk-turbo/internal/index"
+	"github.com/baunauhau/nzblnk-turbo/internal/search"
 	"github.com/baunauhau/nzblnk-turbo/internal/tiles"
 )
 
@@ -73,5 +75,32 @@ func TestGetDaysSplits(t *testing.T) {
 	got, recs, err := getDays(context.Background(), near, group, month, 1<<2|1<<3, 1)
 	if err != nil || got != 1<<2|1<<3 || len(recs) == 0 {
 		t.Fatalf("%b %d %v", got, len(recs), err)
+	}
+}
+
+// Date points go both ways too, only from a side that gives them.
+func TestNodesDates(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	srvDates := t.TempDir()
+	at := time.Date(2016, 8, 1, 10, 0, 0, 0, time.UTC)
+	index.NewDateCache(srvDates, "news.example.com").Add(group, []search.DatePoint{{Article: 5000, Date: at}, {Article: 9000, Date: at.Add(6 * time.Hour)}})
+	srv := &Node{Store: tiles.NewStore(t.TempDir()), Dates: srvDates, Name: "server", Key: "0123456789abcdef", Listen: "127.0.0.1:0", HaveEvery: 100 * time.Millisecond}
+	go srv.Run(ctx)
+	waitFor(t, "listening", func() bool { return srv.Addr() != "" })
+	home := &Node{Store: tiles.NewStore(t.TempDir()), Name: "home", Key: "0123456789abcdef", Dial: []string{srv.Addr()}, HaveEvery: 100 * time.Millisecond}
+	go home.Run(ctx)
+	waitFor(t, "dates known", func() bool { return len(home.DatesHave()[group]) == 1 })
+	if d := home.DatesHave()[group][0]; d.Server != "news.example.com" || d.Points != 2 {
+		t.Fatalf("%+v", d)
+	}
+	pts, from, err := home.FetchDates(ctx, "news.example.com", group)
+	if err != nil || len(pts) != 2 || from != "server" || !pts[0].Date.Equal(at) {
+		t.Fatalf("%+v %q %v", pts, from, err)
+	}
+	// home gives none (no date folder): the server sees none
+	time.Sleep(300 * time.Millisecond)
+	if len(srv.DatesHave()) != 0 {
+		t.Fatalf("%+v", srv.DatesHave())
 	}
 }
