@@ -721,7 +721,7 @@ Seite.
 Ein Klick setzt die Auswahl, ein zweiter nimmt sie wieder weg; ein Jahr über den Zeilen
 wählt es in allen Gruppen. Knöpfe mit 📥 lesen Postnamen, Knöpfe mit 📅 nur Datumspunkte: „map months“
 sucht, wo die Monate beginnen (Artikelzahlen), „map days“ legt für jeden Tag alle 3 Stunden
-einen Punkt an. Damit findet die Direktsuche ihr Zeitfenster schneller (im Mittel etwa 2
+einen Punkt an (bei einer Gruppe „map all its days“: alle Jahre, ein Job je Jahr). Damit findet die Direktsuche ihr Zeitfenster schneller (im Mittel etwa 2
 statt 4 Sekunden je Gruppe); ein Monat kostet nur einige Sekunden.
 
 Der Knopf **🗺 day map** zeigt jeden Tag jeder Gruppe als kleine Zelle, eine Zeile pro
@@ -749,8 +749,8 @@ und ersetzt. So kommen Tage auf den neuen Stand, die eine ältere Version gelese
 1.11.5 fehlten Dateien aus einem einzigen Artikel, etwa E-Books), oder deren Lesen schiefging.
 
 Datums-Jobs laufen neben dem Lesen auf einem Sechstel der Verbindungen (2 bis 8), ohne
-Lesen auf demselben Server auf allen; die
-Knöpfe nennen Dauer, Download und Platz auf der Platte. Die Direktsuche liest Stunden, die
+Lesen auf demselben Server auf allen. Dauer, Download und Platz auf der Platte stehen im
+Tooltip der Knöpfe (Maus darüber halten). Die Direktsuche liest Stunden, die
 der Index ganz gelesen hat und in denen er den Namen nicht kennt, erst zuletzt.
 
 **Auf einem zweiten Server lesen:** `index = true` in einem Abschnitt

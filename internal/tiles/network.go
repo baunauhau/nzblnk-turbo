@@ -36,6 +36,9 @@ type NetDates struct {
 	Points int    `json:"points"` // the most one of the others has
 	Here   int    `json:"here"`   // points of it here
 	Peers  int    `json:"peers"`
+	// Mine: a server configured here (or with the same numbering as one): only its points
+	// are of use here
+	Mine bool `json:"mine"`
 }
 
 // TileKey is a group's month.

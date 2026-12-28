@@ -107,6 +107,10 @@ type Network struct {
 	Peers  []string
 	Key    string
 	Name   string
+	// TakeDates: taking a group's days from the network takes its date points too, of the
+	// servers configured here (and those with the same numbering): points of other servers
+	// are of no use here, their article numbers differ
+	TakeDates bool
 }
 
 // On: a network is set up.
@@ -211,6 +215,7 @@ func Default() Config {
 		Sources: []string{"nzbindex", "binsearch", "directsearch"},
 		DirectSearch: DirectSearch{Source: "directsearch", Port: 563, SSL: true, Connections: 20, Hours: 30, ForwardHours: 12,
 			DateCache: true, HeaderIndex: true},
+		Network: Network{TakeDates: true},
 	}
 }
 
@@ -298,6 +303,7 @@ func Load(path string) (Config, error) {
 	r.str("network", "listen", &c.Network.Listen)
 	r.str("network", "key", &c.Network.Key)
 	r.str("network", "name", &c.Network.Name)
+	r.bool("network", "take_dates", &c.Network.TakeDates)
 	if v, ok := in["network"]["peers"]; ok {
 		c.Network.Peers = splitList(v)
 	}

@@ -439,6 +439,11 @@ func HandlerWith(st *Store, cacheDir string, cr *Crawler, quit func(), x Extras)
 		if cr != nil && cr.Net != nil {
 			v.Network, v.Peers = true, cr.Net.Peers()
 			v.AddNetworkAll(cr.Net.Have(), cr.Net.DatesHave(), index.Servers(filepath.Join(cacheDir, "dates")))
+			for i := range v.Groups {
+				for k := range v.Groups[i].NetDates {
+					v.Groups[i].NetDates[k].Mine = cr.MyServer(v.Groups[i].NetDates[k].Server)
+				}
+			}
 			if nq, ok := cr.Net.(NetQueue); ok {
 				v.AddNetQueued(nq.Queued())
 			}

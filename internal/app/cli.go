@@ -1121,6 +1121,28 @@ func (env Env) indexView(ctx context.Context, cfgPath string, port int, debug bo
 			})
 		cr.Share = env.Dirs.Cache
 		cr.Chunk = d.IndexChunk
+		cr.TakeDates = cfg.Network.TakeDates
+		// the servers whose date points are of use here: those configured, and the ones with
+		// the same numbering (dates_as, same-numbering.txt)
+		mine := []string{}
+		for _, s := range cfg.Servers() {
+			if s.Host != "" {
+				mine = append(mine, index.Folder(s.Host))
+			}
+			if s.DatesAs != "" {
+				mine = append(mine, index.Folder(s.DatesAs))
+			}
+		}
+		cr.MyServers = func() map[string]bool {
+			out, same := map[string]bool{}, index.Same(datesDir)
+			for _, f := range mine {
+				out[f] = true
+				for _, t := range same[f] {
+					out[t] = true
+				}
+			}
+			return out
+		}
 		// the index's own log (debug = true or --debug), no secrets in it
 		if debug || cfg.General.Debug {
 			var mask logging.Masker

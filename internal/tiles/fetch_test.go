@@ -19,6 +19,7 @@ type storeNet struct {
 	st     *Store
 	asks   int
 	points map[string][]search.DatePoint // date points of server "srv", per group
+	also   string                        // a second server with the same points ("": none)
 }
 
 func (n *storeNet) Have() map[TileKey]NetDays {
@@ -42,6 +43,9 @@ func (n *storeNet) DatesHave() map[string][]NetDates {
 	out := map[string][]NetDates{}
 	for g, pts := range n.points {
 		out[g] = []NetDates{{Server: "srv", Points: len(pts), Peers: 1}}
+		if n.also != "" {
+			out[g] = append(out[g], NetDates{Server: n.also, Points: len(pts), Peers: 1})
+		}
 	}
 	return out
 }
@@ -269,5 +273,83 @@ func TestViewPrefersTwinDates(t *testing.T) {
 	v, _ := BuildView(NewStore(t.TempDir()), cache, 4, time.Date(2017, 1, 5, 0, 0, 0, 0, time.UTC), nil, "news-us.example")
 	if g := v.Groups[0]; g.DatesFrom != "news-eu.example" {
 		t.Fatalf("%q", g.DatesFrom)
+	}
+}
+
+// Without a server named, date points come only of the servers configured here (other
+// servers number their articles differently); a fetch takes them along (TakeDates).
+func TestNetDatesOnlyMine(t *testing.T) {
+	const g, m = "alt.binaries.test", "2016-08"
+	dir := t.TempDir()
+	dc := func(server string) search.DateCache { return index.NewDateCache(dir, server) }
+	at := func(h int) time.Time { return time.Date(2016, 8, 1, h, 30, 0, 0, time.UTC) }
+	there := NewStore(t.TempDir())
+	if _, err := there.Put(Shard{Header: Header{Group: g, Month: m, HashBits: MaxHashBits, Source: CrawlSource, Days: 0b110},
+		Records: nameRecs("There.Day.2", dayMinute(2, 600))}); err != nil {
+		t.Fatal(err)
+	}
+	net := &storeNet{st: there, also: "far.example", points: map[string][]search.DatePoint{
+		g: {{Article: 100, Date: at(1)}, {Article: 400, Date: at(4)}, {Article: 700, Date: at(7)}}}}
+	cr := NewCrawler(NewStore(t.TempDir()), nntp.Config{}, "test", 4, dc)
+	cr.Net = net
+	mine := map[string]bool{"srv": true}
+	cr.MyServers = func() map[string]bool { return mine }
+	cr.TakeDates = true
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	runCrawler(t, ctx, cr)
+	// a fetch of days takes the points of the own server along, not those of the other
+	if _, err := cr.Add(JobSpec{Kind: KindFetch, Group: g, Span: m}); err != nil {
+		t.Fatal(err)
+	}
+	jobs := waitJobs(t, cr)
+	if j := jobs[0]; j.State != StateDone || !strings.Contains(j.Note, "; 3 date points of 1 server(s) taken too") {
+		t.Fatalf("%+v", j)
+	}
+	if n := len(dc("srv").Points(g)); n != 3 {
+		t.Fatalf("%d points of srv", n)
+	}
+	if n := len(dc("far.example").Points(g)); n != 0 {
+		t.Fatalf("%d points of the server not configured here", n)
+	}
+	// only points of servers not configured here: refused, unless the server is named
+	mine = map[string]bool{}
+	if _, err := cr.Add(JobSpec{Kind: KindNetDates, Group: g}); err == nil || !strings.Contains(err.Error(), "not configured here") {
+		t.Fatalf("%v", err)
+	}
+	if _, err := cr.Add(JobSpec{Kind: KindNetDates, Group: g, Server: "far.example"}); err != nil {
+		t.Fatal(err)
+	}
+	jobs = waitJobs(t, cr)
+	if j := jobs[len(jobs)-1]; j.State != StateDone || !strings.HasPrefix(j.Note, "3 new date points of 1 server") {
+		t.Fatalf("%+v", j)
+	}
+	if cr.MyServer("srv") {
+		t.Fatal("srv still counted as configured here")
+	}
+}
+
+// Without TakeDates a fetch takes only the days.
+func TestFetchWithoutDates(t *testing.T) {
+	const g, m = "alt.binaries.test", "2016-08"
+	dir := t.TempDir()
+	dc := func(server string) search.DateCache { return index.NewDateCache(dir, server) }
+	there := NewStore(t.TempDir())
+	if _, err := there.Put(Shard{Header: Header{Group: g, Month: m, HashBits: MaxHashBits, Source: CrawlSource, Days: 0b10},
+		Records: nameRecs("There.Day.2", dayMinute(2, 600))}); err != nil {
+		t.Fatal(err)
+	}
+	net := &storeNet{st: there, points: map[string][]search.DatePoint{g: {{Article: 100, Date: time.Date(2016, 8, 1, 1, 0, 0, 0, time.UTC)}}}}
+	cr := NewCrawler(NewStore(t.TempDir()), nntp.Config{}, "test", 4, dc)
+	cr.Net = net
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	runCrawler(t, ctx, cr)
+	cr.Add(JobSpec{Kind: KindFetch, Group: g, Span: m})
+	if j := waitJobs(t, cr)[0]; j.State != StateDone || strings.Contains(j.Note, "date points") {
+		t.Fatalf("%+v", j)
+	}
+	if n := len(dc("srv").Points(g)); n != 0 {
+		t.Fatalf("%d points taken", n)
 	}
 }

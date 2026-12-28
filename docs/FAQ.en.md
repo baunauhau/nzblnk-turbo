@@ -706,7 +706,8 @@ page.
 A click sets the selection, a second click takes it away; a year above the rows selects it
 in all groups. Buttons
 with 📥 read post names, buttons with 📅 only date points: "map months" finds where the
-months start (article counts), "map days" makes a point every 3 hours of each day. With
+months start (article counts), "map days" makes a point every 3 hours of each day (for a group, "map all its days": every
+year, a job per year). With
 them the direct search finds its time window faster (in the median about 2 instead of 4
 seconds per group); a month takes only a few seconds.
 
@@ -733,8 +734,8 @@ brings days read by an older version up to date (up to 1.11.5, files of a single
 such as e-books, were left out) and repairs reads that went wrong.
 
 Date jobs run beside the reads on a sixth of the connections (2 to 8), with no read on
-their server on all of them; the buttons give
-time, download and space on disk. The direct search reads the hours the index has read
+their server on all of them. Time, download and space on disk are in the buttons' tooltips
+(hover over them). The direct search reads the hours the index has read
 whole without the name last.
 
 **Reading on a second server:** `index = true` in a `[directsearch.<name>]` section lets

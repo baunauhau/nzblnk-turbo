@@ -1104,3 +1104,16 @@ func TestCrawlOlderThanServer(t *testing.T) {
 		t.Fatalf("days %b", d)
 	}
 }
+
+// A group's days are mapped with one job per year (spans).
+func TestDaysJobsPerYear(t *testing.T) {
+	cr := NewCrawler(NewStore(t.TempDir()), nntp.Config{}, "test", 4, nil)
+	cr.Now = func() time.Time { return time.Date(2017, 3, 5, 0, 0, 0, 0, time.UTC) }
+	jobs, err := cr.Add(JobSpec{Kind: KindDays, Group: "alt.binaries.test", Spans: []string{"2016", "2017"}})
+	if err != nil || len(jobs) != 2 || jobs[0].Month != "2016" || jobs[1].Month != "2017" || jobs[1].Kind != KindDays {
+		t.Fatalf("%+v %v", jobs, err)
+	}
+	if _, err := cr.Add(JobSpec{Kind: KindDays, Group: "alt.binaries.test", Spans: []string{"2018"}}); err == nil {
+		t.Fatal("a year to come was queued")
+	}
+}

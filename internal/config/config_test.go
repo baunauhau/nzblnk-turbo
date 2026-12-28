@@ -466,7 +466,7 @@ func TestNetwork(t *testing.T) {
 	base := "[sources]\norder = binsearch\n"
 	c, err := Load(write(t, base+"[network]\nlisten = 127.0.0.1:8091\npeers = 10.0.0.2:8091, [::1]:8091\nkey = 0123456789abcdef\nname = box\n"))
 	if err != nil || !c.Network.On() || c.Network.Listen != "127.0.0.1:8091" || !reflect.DeepEqual(c.Network.Peers, []string{"10.0.0.2:8091", "[::1]:8091"}) ||
-		c.Network.Name != "box" {
+		c.Network.Name != "box" || !c.Network.TakeDates {
 		t.Fatalf("%+v %v", c.Network, err)
 	}
 	if !reflect.DeepEqual(c.Secrets()[:1], []string{"0123456789abcdef"}) && !strings.Contains(strings.Join(c.Secrets(), " "), "0123456789abcdef") {
@@ -476,6 +476,9 @@ func TestNetwork(t *testing.T) {
 		if _, err := Load(write(t, base+"[network]\n"+bad)); err == nil || !strings.Contains(err.Error(), "[network]") {
 			t.Fatalf("%q: %v", bad, err)
 		}
+	}
+	if c, err := Load(write(t, base+"[network]\nlisten = 127.0.0.1:8091\nkey = 0123456789abcdef\ntake_dates = false\n")); err != nil || c.Network.TakeDates {
+		t.Fatalf("take_dates = false: %+v %v", c.Network, err)
 	}
 	if c, err := Load(write(t, base)); err != nil || c.Network.On() {
 		t.Fatalf("%+v %v", c.Network, err)

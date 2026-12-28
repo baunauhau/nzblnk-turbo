@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/baunauhau/nzblnk-turbo/internal/index"
 	"github.com/baunauhau/nzblnk-turbo/internal/search"
 )
 
@@ -43,6 +44,9 @@ func (c *Crawler) runNet(ctx context.Context) {
 			note, err = c.fetchDates(jctx, j, p)
 		} else {
 			note, err = c.fetch(jctx, j, p)
+			if err == nil {
+				note += c.takeDates(jctx, j.Group)
+			}
 		}
 		if err != nil && jctx.Err() != nil {
 			err = context.Canceled
@@ -162,35 +166,74 @@ func (c *Crawler) fetch(ctx context.Context, j *Job, p *progress) (string, error
 	return note, nil
 }
 
+// keys: the keys of a set.
+func keys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}
+
 func joinSorted(s []string) string {
 	sort.Strings(s)
 	return strings.Join(s, ", ")
 }
 
+// MyServer: the date points of this server (its folder or host) are of use here.
+func (c *Crawler) MyServer(server string) bool {
+	return c.MyServers == nil || c.MyServers()[index.Folder(server)]
+}
+
 // fetchDates takes the date points of the job's group from the network: per server they
-// fill only the slots empty here (points checked here stay).
+// fill only the slots that have none here. Without Job.Server only those of MyServers.
 func (c *Crawler) fetchDates(ctx context.Context, j *Job, p *progress) (string, error) {
-	var offers []NetDates
-	for _, d := range c.Net.DatesHave()[j.Group] {
-		if j.Server == "" || d.Server == j.Server {
-			offers = append(offers, d)
-		}
-	}
+	offers, others := c.dateOffers(j.Group, j.Server)
 	if len(offers) == 0 {
+		if others > 0 {
+			return fmt.Sprintf("the network has date points of it only of %d server(s) not configured here", others), nil
+		}
 		return "no date points of it on the network now", nil
 	}
 	if c.Dates == nil {
 		return "", errors.New("no date cache here")
 	}
 	p.total.Store(int64(len(offers)))
-	added, servers := 0, 0
-	from := map[string]bool{}
-	var last error
+	added, servers, names, last := c.copyDates(ctx, j.Group, offers, p)
+	note := fmt.Sprintf("%d new date points of %d server(s)", added, servers)
+	if names != "" {
+		note += " from " + names
+	}
+	if added == 0 && last != nil {
+		return note, last
+	}
+	return note, nil
+}
+
+// dateOffers: the servers the network has date points of the group of (only server, if
+// set; else those of MyServers), and how many other servers were left out.
+func (c *Crawler) dateOffers(group, server string) (offers []NetDates, others int) {
+	for _, d := range c.Net.DatesHave()[group] {
+		switch {
+		case server != "" && d.Server != server:
+		case server == "" && !c.MyServer(d.Server):
+			others++
+		default:
+			offers = append(offers, d)
+		}
+	}
+	return offers, others
+}
+
+// copyDates takes the date points of the offers into the date cache here (only into slots
+// without one). p (optional) counts the servers done and the points added.
+func (c *Crawler) copyDates(ctx context.Context, group string, offers []NetDates, p *progress) (added, servers int, from string, last error) {
+	who := map[string]bool{}
 	for _, o := range offers {
-		pts, who, err := c.Net.FetchDates(ctx, o.Server, j.Group)
+		pts, by, err := c.Net.FetchDates(ctx, o.Server, group)
 		if err != nil {
 			if ctx.Err() != nil {
-				return "", ctx.Err()
+				return added, servers, joinSorted(keys(who)), ctx.Err()
 			}
 			last = err
 			continue
@@ -200,28 +243,42 @@ func (c *Crawler) fetchDates(ctx context.Context, j *Job, p *progress) (string, 
 		if am, ok := dc.(interface {
 			AddMissing(string, []search.DatePoint) int
 		}); ok {
-			n = am.AddMissing(j.Group, pts)
+			n = am.AddMissing(group, pts)
 		} else {
-			dc.Add(j.Group, pts)
+			dc.Add(group, pts)
 		}
 		added += n
 		if n > 0 {
 			servers++
 		}
-		from[who] = true
-		p.read.Add(1)
-		p.names.Add(int64(n))
+		who[by] = true
+		if p != nil {
+			p.read.Add(1)
+			p.names.Add(int64(n))
+		}
 	}
-	var names []string
-	for w := range from {
-		names = append(names, w)
+	return added, servers, joinSorted(keys(who)), last
+}
+
+// takeDates (after a fetch, with TakeDates): the group's date points of MyServers where
+// the network has more than here; "" when nothing was taken.
+func (c *Crawler) takeDates(ctx context.Context, group string) string {
+	if !c.TakeDates || c.Net == nil || c.Dates == nil {
+		return ""
 	}
-	note := fmt.Sprintf("%d new date points of %d server(s)", added, servers)
-	if len(names) > 0 {
-		note += " from " + joinSorted(names)
+	offers, _ := c.dateOffers(group, "")
+	var more []NetDates
+	for _, o := range offers {
+		if o.Points > len(c.Dates(o.Server).Points(group)) {
+			more = append(more, o)
+		}
 	}
-	if added == 0 && last != nil {
-		return note, last
+	if len(more) == 0 {
+		return ""
 	}
-	return note, nil
+	added, servers, _, _ := c.copyDates(ctx, group, more, nil)
+	if added == 0 {
+		return ""
+	}
+	return fmt.Sprintf("; %d date points of %d server(s) taken too", added, servers)
 }

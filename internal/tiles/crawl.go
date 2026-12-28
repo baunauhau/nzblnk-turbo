@@ -195,6 +195,14 @@ type Crawler struct {
 	Log *slog.Logger
 	// Net (optional): the other computers fetch jobs take days from
 	Net Network
+	// MyServers (optional): the date folders (index.Folder) of the servers configured here
+	// and of those with the same numbering. Date points of other servers on the network are
+	// of no use here (their article numbers differ): they are taken only when a job names
+	// the server. nil = every server counts as one of these.
+	MyServers func() map[string]bool
+	// TakeDates: a fetch job takes the group's date points of MyServers too, when the
+	// network has more of them than here
+	TakeDates bool
 
 	mu      sync.Mutex
 	jobs    []*Job
@@ -301,9 +309,13 @@ func (c *Crawler) Add(s JobSpec) ([]Job, error) {
 		if c.Net == nil {
 			return nil, errors.New("no network set up ([network] in the configuration)")
 		}
-		ok := false
+		ok, any := false, false
 		for _, d := range c.Net.DatesHave()[s.Group] {
-			ok = ok || s.Server == "" || d.Server == s.Server
+			any = true
+			ok = ok || (s.Server == "" && c.MyServer(d.Server)) || d.Server == s.Server
+		}
+		if !ok && any && s.Server == "" {
+			return nil, errors.New("the network has date points of this group only of servers not configured here")
 		}
 		if !ok {
 			return nil, errors.New("no date points of this group on the network")
