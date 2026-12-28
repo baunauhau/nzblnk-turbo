@@ -312,3 +312,52 @@ func TestClientChecksAnswers(t *testing.T) {
 		t.Fatalf("%+v %v", hits, err)
 	}
 }
+
+// TestBusyDayInParts: a single day whose names do not fit one answer comes in parts by
+// hash, all of its names, and counts as had only then.
+func TestBusyDayInParts(t *testing.T) {
+	a := tiles.NewStore(t.TempDir())
+	var recs []tiles.Record
+	for i := 0; i < 3000; i++ { // different names (letters: digits would be cut off)
+		w := ""
+		for n := i + 1; n > 0; n /= 26 {
+			w += string(rune('a' + n%26))
+		}
+		recs = append(recs, names("Busy."+w+".Post", day(4, i%1440))...)
+	}
+	if _, err := a.Put(tiles.Shard{Header: tiles.Header{Group: group, Month: month, HashBits: tiles.MaxHashBits,
+		Source: tiles.CrawlSource, Days: 1 << 3}, Records: recs}); err != nil {
+		t.Fatal(err)
+	}
+	_, want, err := a.DayRecords(group, month, 1<<3)
+	if err != nil || len(want) < 3000 {
+		t.Fatalf("%d %v", len(want), err)
+	}
+	old := maxAnswer
+	t.Cleanup(func() { maxAnswer = old })
+	maxAnswer = len(want) * recordLen * 4 / 3 / 3 // a third of the day fits
+	c, lines := connect(t, a)
+	got, recs, err := getDays(context.Background(), c, group, month, 1<<3, 8)
+	if err != nil || got != 1<<3 {
+		t.Fatalf("days %b, %v\n%s", got, err, strings.Join(*lines, "\n"))
+	}
+	if len(recs) != len(want) {
+		t.Fatalf("%d names, want %d", len(recs), len(want))
+	}
+	seen := map[tiles.Record]bool{}
+	for _, r := range recs {
+		seen[r] = true
+	}
+	for _, r := range want {
+		if !seen[r] {
+			t.Fatalf("missing %+v", r)
+		}
+	}
+	if !strings.Contains(strings.Join(*lines, "\n"), `"parts":4`) {
+		t.Fatalf("not asked in 4 parts: %q", *lines)
+	}
+	// a bad part is refused
+	if _, err := c.askCtx(context.Background(), request{Op: "get", Group: group, Month: month, Days: 1 << 3, Part: 0, Parts: 3}); err == nil {
+		t.Fatal("3 parts accepted")
+	}
+}

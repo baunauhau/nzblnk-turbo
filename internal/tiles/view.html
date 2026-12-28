@@ -67,7 +67,7 @@ searches then find their window faster)</span></pre>
 </div>
 <div id="glist"></div><div id="legend" class="legend"></div>
 <pre id="detail" class="box">Click a year in a group's row for its days, a group name for the group, a year above the rows for that year in all groups.</pre>
-<pre class="box" id="dmbox"><button id="dmtoggle">🗺 day map</button>  <span id="dminfo" class="dim">every day of every group as a cell (a row per year; its 8 pixel rows are the 3-hour date slots): what was just read or dated lights up</span><div id="daymap"></div></pre>
+<pre class="box" id="dmbox"><button id="dmtoggle">🗺 day map</button>  <span id="dminfo" class="dim">every day of every group as a cell (a row per year): green read, yellow copied from the network; on days without names its 8 pixel rows are the 3-hour date slots. What was just read or dated lights up</span><div id="daymap"></div></pre>
 </div>
 <div id="pane-jobs" style="display:none"><div id="tput" class="box" style="white-space:normal"></div><div id="jobs"></div></div>
 <div id="pane-set" style="display:none"><div id="set">loading …</div></div>
@@ -780,12 +780,12 @@ const DW = 4, DH = 8, GUT = 34, FADE = 10000;
 let dmOn = localStorage.getItem('nzblnk-daymap') === '1', lastLoad = 0, dmPrev = null, dmFrame = 0;
 const dmHeat = new Map(); // "g|m|d" -> when it changed
 const RGB = {bg: [17, 17, 17], gap: [8, 8, 8], known: [38, 38, 38], rough: [27, 27, 27], full: [102, 204, 102], half: [51, 102, 51],
-  slot: [110, 140, 160], slotFull: [170, 235, 170]};
+  slot: [110, 140, 160], copied: [224, 184, 74]};
 const dmSlots = (g, m, d) => g.slots[m] ? parseInt(g.slots[m].substr(2 * (d - 1), 2), 16) : 0;
 // the state of a day: 0 nothing known, 1 articles guessed, 2 articles known, 3 names from
-// searches only, 4 names read
+// searches only, 4 names read, 5 names copied from the network
 function dmState(g, m, d) {
-  if (g.days[m] & (1 << (d - 1))) return 4;
+  if (g.days[m] & (1 << (d - 1))) return g.peer && g.peer[m] & (1 << (d - 1)) ? 5 : 4;
   if (g.name_days[m] & (1 << (d - 1))) return 3;
   return g.articles[m] > 0 ? (g.rough[m] ? 1 : 2) : 0;
 }
@@ -849,8 +849,10 @@ function dayMap() {
         if (m < 0 || m >= V.months) continue;
         const st = dmState(g, m, d), sl = dmSlots(g, m, d);
         for (let s = 0; s < DH; s++) for (let i = 0; i < DW; i++) {
-          let c = [RGB.bg, RGB.rough, RGB.known, (i + s) % 2 ? RGB.half : RGB.full, RGB.full][st];
-          if (sl & (1 << s)) c = st === 4 ? RGB.slotFull : RGB.slot;
+          let c = [RGB.bg, RGB.rough, RGB.known, (i + s) % 2 ? RGB.half : RGB.full, RGB.full, RGB.copied][st];
+          // date points show where names are missing: a day with its names is whole (its
+          // points belong to one server, names copied from another computer bring none)
+          if (st < 4 && sl & (1 << s)) c = RGB.slot;
           put(GUT + doy * DW + i, r * (DH + 1) + s, c);
         }
       }
@@ -871,7 +873,7 @@ function dmCell(gi, e, yf) {
   const m = (dt.getUTCFullYear() - +V.first.slice(0, 4)) * 12 + dt.getUTCMonth(), d = dt.getUTCDate();
   if (m < 0 || m >= V.months) return null;
   const st = dmState(g, m, d), n = bits(dmSlots(g, m, d));
-  const what = ['nothing known', 'articles guessed', 'no names read yet', 'names from your searches only', 'names read'][st];
+  const what = ['nothing known', 'articles guessed', 'no names read yet', 'names from your searches only', 'names read', 'names copied from the network'][st];
   return {gi, m, d, text: `${g.name}  ${dt.toISOString().slice(0, 10)} (UTC): ${what} · date points in ${n} of 8 slots · ${g.records[m]} names in the month (click: the month below)`};
 }
 // dmGlow draws the lit days on the glow layers and fades them

@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/bits"
 	"regexp"
 	"sort"
 	"sync"
@@ -36,7 +37,6 @@ const Version = 1
 // Limits of one line: requests are small, answers may carry the names of a busy day.
 const (
 	maxRequest = 64 << 10
-	maxAnswer  = 64 << 20
 	maxGroups  = 64
 	recordLen  = 10
 )
@@ -58,7 +58,17 @@ type request struct {
 	Days    uint64   `json:"days,omitempty"`
 	Prefix  uint16   `json:"prefix,omitempty"`
 	Server  string   `json:"server,omitempty"` // dates: the server of the points
+	// get: only the names whose hash, in Parts (a power of two, at most maxParts) equal
+	// ranges, falls into range Part (a busy day too large for one answer comes in parts)
+	Part  int `json:"part,omitempty"`
+	Parts int `json:"parts,omitempty"`
 }
+
+// maxAnswer: the longest line (a variable for the tests)
+var maxAnswer = 64 << 20
+
+// maxParts: the most parts a day's names are asked for in
+const maxParts = 64
 
 // DateHave: date points of a group on a server (the folder name of the date cache).
 type DateHave struct {
@@ -78,6 +88,21 @@ type answer struct {
 	Hits    []tiles.PrefixHit `json:"hits,omitempty"`
 	Dates   []DateHave        `json:"dates,omitempty"`
 	Points  [][2]int64        `json:"points,omitempty"` // article, unix time
+	Parts   int               `json:"parts,omitempty"`  // get: the parts the names were cut in (0 = all names)
+}
+
+// inPart: the hash falls into part of parts (a power of two). The hash is mixed first
+// (splitmix64's finish): names alike differ mostly in the low bits of their FNV hash, and
+// the parts would be very unequal by the top bits.
+func inPart(hash uint64, part, parts int) bool {
+	if parts <= 1 {
+		return true
+	}
+	h := hash
+	h = (h ^ h>>30) * 0xbf58476d1ce4e5b9
+	h = (h ^ h>>27) * 0x94d049bb133111eb
+	h ^= h >> 31
+	return int(h>>(64-bits.TrailingZeros(uint(parts)))) == part
 }
 
 var safeServer = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,200}$`)
@@ -172,17 +197,19 @@ type Peer struct {
 	mu      sync.Mutex
 	nextID  int
 	pending map[int]chan answer
-	greeted chan struct{} // the other side said hello with the right key
-	keyBad  atomic.Bool   // ... or with another key
-	done    chan struct{}
-	err     error
+	// maxAnswer: the longest line (maxAnswer when opened)
+	maxAnswer int
+	greeted   chan struct{} // the other side said hello with the right key
+	keyBad    atomic.Bool   // ... or with another key
+	done      chan struct{}
+	err       error
 }
 
 // Open starts the protocol on rw: both sides say hello with their key; it returns once
 // the other side's hello came and its own was answered. st answers the other side's
 // questions (nil: none are answered, a computer that only asks).
 func Open(ctx context.Context, rw io.ReadWriteCloser, st *tiles.Store, name, key string, opts ...Option) (*Peer, error) {
-	p := &Peer{rw: rw, st: st, name: name, key: key, w: bufio.NewWriter(rw), pending: map[int]chan answer{},
+	p := &Peer{rw: rw, st: st, name: name, key: key, w: bufio.NewWriter(rw), pending: map[int]chan answer{}, maxAnswer: maxAnswer,
 		greeted: make(chan struct{}), done: make(chan struct{})}
 	for _, o := range opts {
 		o(p)
@@ -266,7 +293,7 @@ func (p *Peer) read() {
 			a := p.handle(q)
 			a.Re = q.ID
 			b, _ := json.Marshal(a)
-			if len(b) > maxAnswer {
+			if len(b) > p.maxAnswer {
 				a = answer{Re: q.ID, Error: errTooLarge}
 			}
 			if p.send(a) != nil {
@@ -280,7 +307,7 @@ func (p *Peer) read() {
 	}()
 	defer close(work)
 	for {
-		b, err := readLine(r, maxAnswer)
+		b, err := readLine(r, p.maxAnswer)
 		if err != nil {
 			p.close(err)
 			return
@@ -429,11 +456,23 @@ func handle(st *tiles.Store, q request) answer {
 		if !safeGroup.MatchString(q.Group) || !safeMonth.MatchString(q.Month) || q.Days == 0 {
 			return answer{Error: "bad group, month or days"}
 		}
+		if q.Parts != 0 && (q.Parts < 2 || q.Parts > maxParts || q.Parts&(q.Parts-1) != 0 || q.Part < 0 || q.Part >= q.Parts) {
+			return answer{Error: "bad part"}
+		}
 		days, recs, err := st.DayRecords(q.Group, q.Month, q.Days)
 		if err != nil {
 			return answer{Error: "cannot read"}
 		}
-		return answer{Days: days, Records: pack(recs)}
+		if q.Parts > 1 {
+			keep := recs[:0]
+			for _, r := range recs {
+				if inPart(r.Hash, q.Part, q.Parts) {
+					keep = append(keep, r)
+				}
+			}
+			recs = keep
+		}
+		return answer{Days: days, Records: pack(recs), Parts: q.Parts}
 	case "find":
 		if len(q.Groups) == 0 {
 			return answer{Error: "find needs groups"}
@@ -483,6 +522,30 @@ func (c *Peer) GetContext(ctx context.Context, group, month string, days uint64)
 		return 0, nil, err
 	}
 	return a.Days & days, recs, nil
+}
+
+// getParts returns the names of the days in parts parts (by hash), together: the days
+// count as had only if every part came. An earlier version of the other side, which does
+// not cut, answers the whole days to the first part.
+func (c *Peer) getParts(ctx context.Context, group, month string, days uint64, parts int) (uint64, []tiles.Record, error) {
+	had := days
+	var recs []tiles.Record
+	for part := 0; part < parts; part++ {
+		a, err := c.askCtx(ctx, request{Op: "get", Group: group, Month: month, Days: days, Part: part, Parts: parts})
+		if err != nil {
+			return 0, nil, err
+		}
+		r, err := unpack(a.Records)
+		if err != nil {
+			return 0, nil, err
+		}
+		recs = append(recs, r...)
+		had &= a.Days
+		if a.Parts != parts { // (all names came at once)
+			break
+		}
+	}
+	return had & days, recs, nil
 }
 
 // Find returns the names in the groups whose hash begins with prefix.

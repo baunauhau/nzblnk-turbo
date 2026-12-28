@@ -303,6 +303,11 @@ func getDays(ctx context.Context, p *Peer, group, month string, days uint64, per
 			return nil
 		}
 		g, r, err := p.GetContext(ctx, group, month, batch)
+		// one day too large for an answer (a busy day of a big group): in parts by hash,
+		// twice as many each time one is still too large
+		for parts := 2; err != nil && strings.Contains(err.Error(), errTooLarge) && bits.OnesCount64(batch) == 1 && parts <= maxParts; parts *= 2 {
+			g, r, err = p.getParts(ctx, group, month, batch, parts)
+		}
 		if err != nil && strings.Contains(err.Error(), errTooLarge) && bits.OnesCount64(batch) > 1 {
 			// halves
 			lo, hi := uint64(0), batch
