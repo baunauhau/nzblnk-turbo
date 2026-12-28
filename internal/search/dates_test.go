@@ -2,6 +2,7 @@ package search
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -48,8 +49,15 @@ func dateGroup() testkit.Group {
 }
 
 type memCache struct {
-	mu  sync.Mutex
-	pts map[string][]DatePoint
+	mu     sync.Mutex
+	pts    map[string][]DatePoint
+	ranges []string // Range calls: "group first-last"
+}
+
+func (c *memCache) Range(g string, first, last int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.ranges = append(c.ranges, fmt.Sprintf("%s %d-%d", g, first, last))
 }
 
 func (c *memCache) Points(g string) []DatePoint {
@@ -184,6 +192,9 @@ func TestDatesCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	cold := st.Probes
+	if want := fmt.Sprintf("%s %d-%d", g.Name, g.First, g.Last); len(c.ranges) != 1 || c.ranges[0] != want {
+		t.Errorf("Range calls %q, want %q", c.ranges, want)
+	}
 	targets := []time.Time{postedAt(705_000)} // a later search a little later
 	res, err := Dates(context.Background(), p, o, targets)
 	if err != nil {

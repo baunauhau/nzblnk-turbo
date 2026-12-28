@@ -150,6 +150,10 @@ func Dates(ctx context.Context, p *pool.Pool, o DateOptions, targets []time.Time
 		o.hedgeAfter = 1500 * time.Millisecond
 	}
 	o.Workers = max(1, o.Workers)
+	// a cache that keeps the group's article range drops points of an older numbering
+	if r, ok := o.Cache.(interface{ Range(string, int, int) }); ok {
+		r.Range(o.Group, o.First, o.Last)
+	}
 	d := &dateSearch{o: o, targets: targets, first: o.First, last: o.Last,
 		known: map[int]time.Time{}, checked: map[int]bool{}, probed: map[int]bool{},
 		noDate: map[int]bool{}, fails: map[int]int{}, flight: map[int]flying{},
