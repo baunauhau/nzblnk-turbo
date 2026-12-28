@@ -73,6 +73,9 @@ type Env struct {
 	// that cannot draw it); BoardColor: with colours
 	Board      io.Writer
 	BoardColor bool
+	// Network connects the index with the other computers of [network] (nil = none: only
+	// nzblnk-indexer has the network)
+	Network func(ctx context.Context, cfg config.Config, env Env, st *tiles.Store, cr *tiles.Crawler, u Console)
 }
 
 // System is the part of the platform the command line changes.
@@ -287,6 +290,9 @@ func Main(ctx context.Context, env Env, args []string) int {
 		env.showPaths(cfgPath)
 		return 0
 	case indexView:
+		if code, ok := env.toIndexer(ctx, cfgPath, indexPort, debug); ok {
+			return code
+		}
 		return env.indexView(ctx, cfgPath, indexPort, debug)
 	case install:
 		return env.done(env.install(cfgPath, debug), 30)
@@ -1180,8 +1186,12 @@ func (env Env) indexView(ctx context.Context, cfgPath string, port int, debug bo
 		if dl := downloaderFor(cfg); dl != nil {
 			cr.Others = cachedOthers(ctx, newDownloaderGate(dl, false, logging.Discard()), d.Host, 15*time.Second)
 		}
-		// the other computers of the network ([network]): only in builds with the p2p tag
-		startNetwork(ctx, cfg, env, st, cr, u)
+		// the other computers of the network ([network]): only nzblnk-indexer has it
+		if env.Network != nil {
+			env.Network(ctx, cfg, env, st, cr, u)
+		} else if cfg.Network.On() {
+			u.Warn("[network] is set, but the network comes with nzblnk-indexer: the section is ignored here")
+		}
 		// hosts that count alike share their date points: the article ranges of servers the
 		// index reads from both are compared once (before the jobs take the connections),
 		// and the points of all servers every 10 minutes (points come from the network too)

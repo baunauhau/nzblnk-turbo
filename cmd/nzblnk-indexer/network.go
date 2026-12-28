@@ -1,20 +1,19 @@
-//go:build p2p
-
-package app
+package main
 
 import (
 	"context"
 	"path/filepath"
 	"strings"
 
+	"github.com/baunauhau/nzblnk-turbo/internal/app"
 	"github.com/baunauhau/nzblnk-turbo/internal/config"
 	"github.com/baunauhau/nzblnk-turbo/internal/p2p"
 	"github.com/baunauhau/nzblnk-turbo/internal/tiles"
 )
 
 // startNetwork connects the index with the other computers of [network] (by their
-// addresses for now). Only in builds with the p2p tag: the network is still a test.
-func startNetwork(ctx context.Context, cfg config.Config, env Env, st *tiles.Store, cr *tiles.Crawler, u Console) {
+// addresses for now).
+func startNetwork(ctx context.Context, cfg config.Config, env app.Env, st *tiles.Store, cr *tiles.Crawler, u app.Console) {
 	nw := cfg.Network
 	if !nw.On() {
 		return

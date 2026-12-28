@@ -10,14 +10,17 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/baunauhau/nzblnk-turbo/internal/config"
 	"github.com/baunauhau/nzblnk-turbo/internal/platform"
 	"github.com/baunauhau/nzblnk-turbo/internal/testkit"
+	"github.com/baunauhau/nzblnk-turbo/internal/tiles"
 )
 
 type recUI struct{ fakeUI }
@@ -964,5 +967,77 @@ func TestInstallOtherHandler(t *testing.T) {
 		if !yes && (code != 1 || took != "" || !strings.Contains(text, "Kept: nzblnk links still open")) {
 			t.Fatalf("no: %d %q\n%s", code, took, text)
 		}
+	}
+}
+
+// TestIndexerNetwork: nzblnk-indexer runs the index with the network (env.Network);
+// nzblnk-turbo --index leaves a [network] section aside with a word.
+func TestIndexerNetwork(t *testing.T) {
+	s := testkit.Start(t, testkit.Options{Groups: []testkit.Group{{Name: "alt.binaries.test", First: 1, Last: 100}}, MaxConns: 4})
+	host, port, _ := strings.Cut(s.Addr(), ":")
+	for _, indexer := range []bool{true, false} {
+		env, u := testEnv(t)
+		os.MkdirAll(env.Dirs.Config, 0o700)
+		os.WriteFile(filepath.Join(env.Dirs.Config, "nzblnk-turbo.conf"), []byte(fmt.Sprintf(`[general]
+target = folder
+[folder]
+path = "%s"
+[directsearch]
+host = %s
+port = %s
+ssl = false
+connections = 2
+[network]
+listen = 127.0.0.1:0
+key = test-key-of-the-network
+`, filepath.ToSlash(t.TempDir()), host, port)), 0o600)
+		ctx, cancel := context.WithCancel(context.Background())
+		sys := (&fakeSys{}).sys()
+		sys.Open = func(string, bool) error { cancel(); return nil }
+		env.Sys = sys
+		called := false
+		if indexer {
+			env.Network = func(_ context.Context, cfg config.Config, _ Env, st *tiles.Store, cr *tiles.Crawler, _ Console) {
+				called = st != nil && cr != nil && cfg.Network.Listen == "127.0.0.1:0"
+			}
+		}
+		var code int
+		if indexer {
+			code = IndexerMain(ctx, env, nil)
+		} else {
+			code = Main(ctx, env, []string{"--index"})
+		}
+		cancel()
+		warned := strings.Contains(u.text(), "the network comes with nzblnk-indexer")
+		if code != 0 || called != indexer || warned == indexer {
+			t.Fatalf("indexer %v: code %d, called %v\n%s", indexer, code, called, u.text())
+		}
+	}
+	env, u := testEnv(t)
+	if IndexerMain(context.Background(), env, []string{"--version"}) != 0 || !strings.Contains(u.text(), "nzblnk-indexer test") {
+		t.Fatal(u.text())
+	}
+	if IndexerMain(context.Background(), env, []string{"nzblnk:?h=x"}) != 2 {
+		t.Fatal(u.text())
+	}
+}
+
+// TestIndexHandsOver: nzblnk-turbo --index runs nzblnk-indexer when it lies beside the
+// program, with the configuration, port and --debug.
+func TestIndexHandsOver(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a shell script stands in for nzblnk-indexer")
+	}
+	env, u := testEnv(t)
+	dir := t.TempDir()
+	env.Exe = filepath.Join(dir, "nzblnk-turbo")
+	out := filepath.Join(dir, "args")
+	os.WriteFile(filepath.Join(dir, "nzblnk-indexer"), []byte("#!/bin/sh\necho \"$@\" > "+out+"\nexit 3\n"), 0o755)
+	cfg := filepath.Join(dir, "my.conf")
+	if code := Main(context.Background(), env, []string{"--index", "--config", cfg, "--index-port", "8091", "--debug"}); code != 3 {
+		t.Fatalf("%d\n%s", code, u.text())
+	}
+	if b, _ := os.ReadFile(out); string(b) != "--config "+cfg+" --port 8091 --debug\n" {
+		t.Fatalf("%q", b)
 	}
 }
