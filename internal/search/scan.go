@@ -183,8 +183,8 @@ type ScanStats struct {
 	// Focus: the hit the chunks left were ordered around (a probe's or, with Rank, the
 	// scan's first; 0 = none)
 	Focus int
-	Split                            int  // chunks split into pieces after failing
-	Dead                             int  // chunks (or pieces) silent past DeadAfter
+	Split int // chunks split into pieces after failing
+	Dead  int // chunks (or pieces) silent past DeadAfter
 	// Waited: failed requests not counted, as the server answered nothing at the time
 	Waited int
 	// LastErr: the last failure of a request, for the debug log
@@ -401,7 +401,7 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 
 		probeNext int
 		probeDone bool
-		focused   bool // the chunks left are ordered by their distance to a hit
+		focused   bool           // the chunks left are ordered by their distance to a hit
 		probing   = opts.Workers // workers still probing
 		start     = time.Now()
 		deadAfter = opts.DeadAfter // grows with the p90 of the chunk times

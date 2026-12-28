@@ -37,13 +37,13 @@ type ViewGroup struct {
 	DatedSome []uint64  `json:"dated_some"` // days with a date point in some slots
 	// Slots: per month, hex of a byte per day (bit s = a date point in slot s of the day,
 	// UTC, index.SlotHours each); "" = none in the month
-	Slots    []string `json:"slots"`
+	Slots []string `json:"slots"`
 	// DatesFrom: the server whose date points Articles, Dated and Slots come from
-	DatesFrom string `json:"dates_from,omitempty"`
-	Imported []bool   `json:"imported"`  // names from the local header index (extent unknown)
-	NameDays []uint64 `json:"name_days"` // days with such names (same bits as Days)
-	Records  []int    `json:"records"`
-	Bytes    []int64  `json:"bytes"`
+	DatesFrom string   `json:"dates_from,omitempty"`
+	Imported  []bool   `json:"imported"`  // names from the local header index (extent unknown)
+	NameDays  []uint64 `json:"name_days"` // days with such names (same bits as Days)
+	Records   []int    `json:"records"`
+	Bytes     []int64  `json:"bytes"`
 	// Need: estimated bytes of all its tiles when complete; NamesPerArticle the rate used
 	Need            int64   `json:"need"`
 	NamesPerArticle float64 `json:"names_per_article"`
@@ -64,7 +64,7 @@ type View struct {
 	Rate        int          `json:"rate"`        // overview lines per second and connection (measured on old ranges, 20k at a time)
 	Network     bool         `json:"network"`     // a network is set up ([network])
 	Peers       []PeerView   `json:"peers,omitempty"`
-	Crawl       bool         `json:"crawl"`       // a news server is set up for reading
+	Crawl       bool         `json:"crawl"` // a news server is set up for reading
 	MaxConns    int          `json:"max_conns"`
 	Servers     []ServerView `json:"servers,omitempty"` // the servers jobs run on, the first first
 }

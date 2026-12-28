@@ -25,7 +25,7 @@ type Node struct {
 	// Name: what this side calls itself (a program name, nothing personal)
 	Name string
 	// Key: every side must give the same, or the connection ends after the hello
-	Key    string
+	Key string
 	// Dates (optional): the date cache folder, its points are given as well
 	Dates  string
 	Listen string   // host:port to take connections on ("" = none)
