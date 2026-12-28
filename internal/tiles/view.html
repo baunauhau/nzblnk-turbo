@@ -179,6 +179,32 @@ function thirdColour(g, m, a, b, today) {
   return c.k ? COL.k : null;
 }
 const YW = 64, SQ = 4, ROWH = 18; // a year's width, a square, a row's canvas height
+// queuedDays: the days reads (or takes from the network) waiting, paused or running will
+// cover, by "group|month": a set of days, or 'all' for the month
+function queuedDays() {
+  const q = new Map();
+  for (const j of J) {
+    if ((j.kind !== 'crawl' && j.kind !== 'fetch') || !j.month || !['queued', 'running', 'paused'].includes(j.state)) continue;
+    const k = `${j.group}|${j.month}`, cur = q.get(k);
+    if (!j.day) q.set(k, 'all');
+    else if (cur !== 'all') q.set(k, (cur || new Set()).add(j.day));
+  }
+  return q;
+}
+// inQueue: days a..b of month m that are not read and are covered by the queue
+function inQueue(q, g, m, a, b, today) {
+  const e = q.get(`${g.name}|${ym(m)}`);
+  if (!e) return 0;
+  let n = 0;
+  for (let d = a; d <= Math.min(b, daysIn(m)); d++) {
+    const st = dayState(g, m, d, today);
+    if (st !== 'g' && st !== 'y' && st !== 'e' && `${ym(m)}-${String(d).padStart(2, '0')}` < today && (e === 'all' || e.has(d))) n++;
+  }
+  return n;
+}
+// the jobs the rows last showed (drawn again when they change)
+let rowJobs = '';
+const rowJobsSig = () => J.filter(j => (j.kind === 'crawl' || j.kind === 'fetch') && ['queued', 'running', 'paused'].includes(j.state)).map(j => `${j.id}:${j.state}`).join(',');
 // the years of the rows: to the next one (room for it when it comes)
 const years = () => { const y0 = +V.first.slice(0, 4); return [...Array(Math.ceil(V.months / 12) + 1).keys()].map(i => y0 + i); };
 let gFilter = '';
@@ -215,7 +241,8 @@ ${V.groups.length} groups · ~${num(all)} articles · ${size(bytes)} / ~${size(n
   if (!order.length) h += `<div class="grow dim">${V.groups.length ? 'no group matches the filter' : 'no group yet: add one above'}</div>`;
   list.innerHTML = h;
   list.scrollTop = keep;
-  const today = todayISO(), dpr = window.devicePixelRatio || 1;
+  const today = todayISO(), dpr = window.devicePixelRatio || 1, q = queuedDays();
+  rowJobs = rowJobsSig();
   list.querySelectorAll('canvas.gm').forEach(cv => {
     const gi = +cv.dataset.gi, g = V.groups[gi];
     cv.width = ys.length * YW * dpr; cv.height = ROWH * dpr;
@@ -224,10 +251,15 @@ ${V.groups.length} groups · ~${num(all)} articles · ${size(bytes)} / ~${size(n
     for (let m = 0; m < ys.length * 12; m++) {
       const x = Math.floor(m / 12) * YW + 2 + (m % 12) * (SQ + 1);
       [[1, 10], [11, 20], [21, 31]].forEach(([a, b], r) => {
-        const c = thirdColour(g, m, a, b, today);
-        if (!c) return;
-        cx.fillStyle = c;
-        cx.fillRect(x, 2 + r * (SQ + 1), SQ, SQ);
+        const c = thirdColour(g, m, a, b, today), y = 2 + r * (SQ + 1);
+        if (c) {
+          cx.fillStyle = c;
+          cx.fillRect(x, y, SQ, SQ);
+        }
+        if (m < V.months && inQueue(q, g, m, a, b, today)) { // in the queue: a yellow frame
+          cx.strokeStyle = '#db4'; cx.lineWidth = 1;
+          cx.strokeRect(x + 0.5, y + 0.5, SQ - 1, SQ - 1);
+        }
       });
     }
     // the selected year: an orange frame
@@ -242,7 +274,7 @@ ${V.groups.length} groups · ~${num(all)} articles · ${size(bytes)} / ~${size(n
       ...(V.network ? [[COL.y, 'copied from the network, all'], [COL.yd, 'some copied'], [COL.b, 'on the network, not here, all'], [COL.bd, 'some on the network']] : []),
       [COL.k, 'articles known: could be read']]
       .map(([c, t]) => `<span><i style="background:${c}"></i>${t}</span>`).join('') +
-    '<span><i style="border:1px solid #333"></i>nothing known, or read and nothing there</span>' + (V.network ? '<span>blue over yellow over green</span>' : '');
+    '<span><i style="border:1px solid #333"></i>nothing known, or read and nothing there</span><span><i style="border:1px solid #db4"></i>in the queue</span>' + (V.network ? '<span>blue over yellow over green</span>' : '');
   dmMark();
   detail();
 }
@@ -267,7 +299,8 @@ $('glist').onmousemove = e => {
   if (m < 0 || m >= V.months) { showTip(e, `${g.name} ${y}: click for its days`); return; }
   const today = todayISO(), c = {g: 0, y: 0, b: 0, h: 0, k: 0, n: 0, e: 0};
   for (let d = 1; d <= daysIn(m); d++) c[dayState(g, m, d, today)]++;
-  showTip(e, `${ym(m)}  ${g.name}  (click: the days of ${y})\n~${num(g.articles[m])} articles${g.rough[m] ? ' (guessed)' : ''} · ${c.g + c.y} days read` +
+  const nq = inQueue(queuedDays(), g, m, 1, 31, today);
+  showTip(e, `${ym(m)}  ${g.name}  (click: the days of ${y})\n~${num(g.articles[m])} articles${g.rough[m] ? ' (guessed)' : ''} · ${c.g + c.y} days read` + (nq ? ` · ${nq} in the queue` : '') +
     (c.y ? ` (${c.y} copied)` : '') + (c.e ? ` · ${c.e} read: nothing on the server` : '') + (V.network ? ` · ${c.b} more on the network` : '') + (c.h ? ` · names from searches on ${c.h}` : '') + ` · ${size(g.bytes[m])}`);
 };
 $('glist').onmouseleave = () => { tip.style.display = 'none'; };
@@ -616,7 +649,8 @@ async function pollJobs() {
   clearTimeout(timer);
   J = await (await fetch('api/jobs')).json();
   renderJobs();
-  detail();
+  if (V && rowJobsSig() !== rowJobs) render(); // (render calls detail)
+  else detail();
   const done = J.filter(j => j.state !== 'queued' && j.state !== 'running').length;
   const mapping = J.some(j => j.kind === 'map' && j.state === 'running');
   if (done !== lastDone || mapping) { lastDone = done; await load(); }
