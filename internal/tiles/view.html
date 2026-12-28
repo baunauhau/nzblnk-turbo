@@ -149,25 +149,27 @@ const spaceNote = g => `space now ${size(sum(g.bytes))}; with every day read abo
 const COL = {g: '#6c6', gd: '#3d6b3d', y: '#e0b84a', yd: '#7a6428', b: '#7fa6d9', bd: '#3f5675', k: '#2c2c2c', n: '#181818'};
 const MON = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 const todayISO = () => new Date().toISOString().slice(0, 10);
-// dayState: g read here (y: copied from the network), b on the network only, h names from
-// your searches only, k articles known, n nothing known (or not over yet)
+// dayState: g read here (y: copied from the network), e read but the server had nothing,
+// b on the network only, h names from your searches only, k articles known, n nothing
+// known (or not over yet)
 function dayState(g, m, d, today) {
   if (m < 0 || m >= V.months || d > daysIn(m) || `${ym(m)}-${String(d).padStart(2, '0')}` >= today) return 'n';
   const b = 1 << (d - 1);
-  if (g.days[m] & b) return g.peer && g.peer[m] & b ? 'y' : 'g';
+  if (g.days[m] & b) return g.empty && g.empty[m] & b ? 'e' : g.peer && g.peer[m] & b ? 'y' : 'g';
   if (g.net && g.net[m] & b) return 'b';
   if (g.name_days[m] & b) return 'h';
   return g.articles[m] > 0 ? 'k' : 'n';
 }
 // thirdColour: a square of the overview, days a..b of month m: blue over yellow over green,
-// bright when every day of it (that is over) is so
+// bright when every day of it (that is over, and has articles) is so
 function thirdColour(g, m, a, b, today) {
-  let n = 0, c = {g: 0, y: 0, b: 0, h: 0, k: 0, n: 0};
+  let n = 0, c = {g: 0, y: 0, b: 0, h: 0, k: 0, n: 0, e: 0};
   for (let d = a; d <= b; d++) {
     if (m >= V.months || d > daysIn(m) || `${ym(m)}-${String(d).padStart(2, '0')}` >= today) continue;
     n++;
     c[dayState(g, m, d, today)]++;
   }
+  n -= c.e; // (read: nothing there)
   if (!n) return null;
   if (c.b) return c.b === n ? COL.b : COL.bd;
   if (c.y) return c.y === n ? COL.y : COL.yd;
@@ -238,7 +240,7 @@ ${V.groups.length} groups · ~${num(all)} articles · ${size(bytes)} / ~${size(n
     [[COL.g, 'read here, all'], [COL.gd, 'read here, some (or names from your searches)'], [COL.y, 'copied from the network, all'], [COL.yd, 'some copied'],
       [COL.b, 'on the network, not here, all'], [COL.bd, 'some on the network'], [COL.k, 'articles known: could be read']]
       .map(([c, t]) => `<span><i style="background:${c}"></i>${t}</span>`).join('') +
-    '<span><i style="border:1px solid #333"></i>nothing known</span><span>blue over yellow over green</span>';
+    '<span><i style="border:1px solid #333"></i>nothing known, or read and nothing there</span><span>blue over yellow over green</span>';
   dmMark();
   detail();
 }
@@ -261,10 +263,10 @@ $('glist').onmousemove = e => {
   if (!cv) { tip.style.display = 'none'; return; }
   const g = V.groups[+cv.dataset.gi], {yi, m} = rowMonth(cv, e), y = years()[yi];
   if (m < 0 || m >= V.months) { showTip(e, `${g.name} ${y}: click for its days`); return; }
-  const today = todayISO(), c = {g: 0, y: 0, b: 0, h: 0, k: 0, n: 0};
+  const today = todayISO(), c = {g: 0, y: 0, b: 0, h: 0, k: 0, n: 0, e: 0};
   for (let d = 1; d <= daysIn(m); d++) c[dayState(g, m, d, today)]++;
   showTip(e, `${ym(m)}  ${g.name}  (click: the days of ${y})\n~${num(g.articles[m])} articles${g.rough[m] ? ' (guessed)' : ''} · ${c.g + c.y} days read` +
-    (c.y ? ` (${c.y} copied)` : '') + (V.network ? ` · ${c.b} more on the network` : '') + (c.h ? ` · names from searches on ${c.h}` : '') + ` · ${size(g.bytes[m])}`);
+    (c.y ? ` (${c.y} copied)` : '') + (c.e ? ` · ${c.e} read: nothing on the server` : '') + (V.network ? ` · ${c.b} more on the network` : '') + (c.h ? ` · names from searches on ${c.h}` : '') + ` · ${size(g.bytes[m])}`);
 };
 $('glist').onmouseleave = () => { tip.style.display = 'none'; };
 $('glist').onclick = e => {
@@ -299,9 +301,9 @@ function yearBlocks(g, y) {
     for (const [a, b] of [[1, 10], [11, 20], [21, dn]]) {
       h += '<div class="dr">';
       for (let d = a; d <= b; d++) {
-        const st = inRange ? dayState(g, m, d, today) : 'n', c = {g: COL.g, y: COL.y, b: COL.b, h: COL.gd, k: COL.k, n: COL.n}[st];
-        const q = st !== 'g' && st !== 'y' && queued.some(j => !j.day || j.day === d);
-        const what = {g: 'read here', y: 'copied from the network', b: 'on the network, not here', h: 'names from your searches only', k: 'not read yet', n: 'nothing known'}[st];
+        const st = inRange ? dayState(g, m, d, today) : 'n', c = {g: COL.g, y: COL.y, b: COL.b, h: COL.gd, k: COL.k, n: COL.n, e: COL.n}[st];
+        const q = st !== 'g' && st !== 'y' && st !== 'e' && queued.some(j => !j.day || j.day === d);
+        const what = {g: 'read here', y: 'copied from the network', e: 'read: the server has nothing on this day', b: 'on the network, not here', h: 'names from your searches only', k: 'not read yet', n: 'nothing known'}[st];
         h += `<span class="dq${on && selDay === d ? ' on' : ''}${q ? ' q' : ''}" style="background:${c}"${inRange ? ` data-dm="${m}" data-dd="${d}"` : ''} title="${y}-${String(mi + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}: ${what}${q ? ' (in the queue)' : ''}"></span>`;
       }
       h += '</div>';

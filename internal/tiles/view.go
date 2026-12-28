@@ -34,6 +34,7 @@ type ViewGroup struct {
 	Rough     []bool    `json:"rough"`      // the estimate interpolates over more than a month
 	Days      []uint64  `json:"days"`       // days read: bit d-1 = day d (UTC)
 	Peer      []uint64  `json:"peer"`       // of them, days taken from another computer
+	Empty     []uint64  `json:"empty"`      // of them, days where the server had nothing
 	Dated     []uint64  `json:"dated"`      // days with a date point in every slot of the cache (of the server with the most), same bits
 	DatedSome []uint64  `json:"dated_some"` // days with a date point in some slots
 	// Slots: per month, hex of a byte per day (bit s = a date point in slot s of the day,
@@ -102,7 +103,7 @@ func BuildView(st *Store, cacheDir string, connections int, now time.Time, live 
 		g := groups[name]
 		if g == nil {
 			g = &ViewGroup{Name: name, Articles: make([]float64, n), Rough: make([]bool, n), Days: make([]uint64, n), Dated: make([]uint64, n), DatedSome: make([]uint64, n), Slots: make([]string, n),
-				Imported: make([]bool, n), NameDays: make([]uint64, n), Records: make([]int, n), Bytes: make([]int64, n), Peer: make([]uint64, n)}
+				Imported: make([]bool, n), NameDays: make([]uint64, n), Records: make([]int, n), Bytes: make([]int64, n), Peer: make([]uint64, n), Empty: make([]uint64, n)}
 			groups[name] = g
 		}
 		return g
@@ -201,6 +202,7 @@ func BuildView(st *Store, cacheDir string, connections int, now time.Time, live 
 		g := get(t.Group)
 		g.Days[i] = t.Days
 		g.Peer[i] = t.PeerDays
+		g.Empty[i] = t.EmptyDays
 		g.Imported[i] = t.Imported
 		g.NameDays[i] = t.NameDays
 		g.Records[i] += t.Records
@@ -240,7 +242,7 @@ func (v *View) AddNetworkAll(have map[TileKey]NetDays, dates map[string][]NetDat
 			n := v.Months
 			v.Groups = append(v.Groups, ViewGroup{Name: name, Articles: make([]float64, n), Rough: make([]bool, n), Days: make([]uint64, n),
 				Dated: make([]uint64, n), DatedSome: make([]uint64, n), Slots: make([]string, n), Imported: make([]bool, n),
-				NameDays: make([]uint64, n), Records: make([]int, n), Bytes: make([]int64, n), Peer: make([]uint64, n), NamesPerArticle: defaultNamesPerArticle})
+				NameDays: make([]uint64, n), Records: make([]int, n), Bytes: make([]int64, n), Peer: make([]uint64, n), Empty: make([]uint64, n), NamesPerArticle: defaultNamesPerArticle})
 			gi = len(v.Groups) - 1
 			idx[name] = gi
 		}

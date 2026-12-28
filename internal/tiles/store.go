@@ -157,7 +157,7 @@ func (s *Store) Compact(group, month string) error {
 	}
 	alike := map[key][]shardFile{}
 	for _, sf := range sfs {
-		if sf.header.Month == month && sf.header.HashBits == MaxHashBits {
+		if sf.header.Month == month && sf.header.HashBits == MaxHashBits && !emptyMark(sf) {
 			k := key{sf.header.Source, class(sf.header.SlackHours)}
 			alike[k] = append(alike[k], sf)
 		}
@@ -250,6 +250,7 @@ type TileInfo struct {
 	Bytes        int64
 	Days         uint64 // days read by any shard
 	PeerDays     uint64 // of them, days taken from another computer (PeerSource)
+	EmptyDays    uint64 // of them, days read where the server had nothing (empty marks only)
 	NameDays     uint64 // days with names from shards of unknown extent (searches, imports)
 	Imported     bool   // has shards of unknown extent
 	SlackHours   float64
@@ -301,6 +302,7 @@ func (s *Store) Tiles() ([]TileInfo, error) {
 		return nil, err
 	}
 	m := map[[2]string]*TileInfo{}
+	empty, full := map[[2]string]uint64{}, map[[2]string]uint64{}
 	var keys [][2]string
 	for _, sf := range sfs {
 		k := [2]string{sf.header.Group, sf.header.Month}
@@ -316,6 +318,11 @@ func (s *Store) Tiles() ([]TileInfo, error) {
 		t.Days |= sf.header.Days
 		if sf.header.Source == PeerSource {
 			t.PeerDays |= sf.header.Days
+		}
+		if emptyMark(sf) {
+			empty[k] |= sf.header.Days
+		} else {
+			full[k] |= sf.header.Days
 		}
 		t.Imported = t.Imported || sf.header.Days == 0
 		if sf.header.Days == 0 {
@@ -336,8 +343,15 @@ func (s *Store) Tiles() ([]TileInfo, error) {
 	out := make([]TileInfo, len(keys))
 	for i, k := range keys {
 		out[i] = *m[k]
+		out[i].EmptyDays = empty[k] &^ full[k]
 	}
 	return out, nil
+}
+
+// emptyMark: a shard that marks days read where the server had no article (no names,
+// no articles). Compact leaves them apart, so the days stay told apart.
+func emptyMark(sf shardFile) bool {
+	return sf.header.Days != 0 && sf.header.Articles == 0 && sf.n == 0
 }
 
 // Hit is where and when a name of a header was seen.

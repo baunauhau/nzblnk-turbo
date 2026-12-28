@@ -86,7 +86,7 @@ func TestHoldRelease(t *testing.T) {
 			t.Fatalf("after Release: %+v", j)
 		}
 	}
-	if s := n.Stats(); s.Lines == 0 || s.Bytes == 0 || s.Held {
+	if s := n.Stats(); s.Bytes == 0 || s.Held { // (the lines may all have been read before the hold)
 		t.Fatalf("stats after the reads %+v", s)
 	}
 	_ = b
@@ -192,5 +192,30 @@ func TestOverlap(t *testing.T) {
 	}
 	if most < 2 {
 		t.Fatal("the second read did not start before the first ended")
+	}
+	if s := cr.Stats(); s.Lines == 0 || s.Bytes == 0 {
+		t.Fatalf("stats after the reads %+v", s)
+	}
+}
+
+// TestEmptyDays: days read where the server had nothing stay told apart from days with
+// names, also after Compact.
+func TestEmptyDays(t *testing.T) {
+	st := NewStore(t.TempDir())
+	g := "alt.binaries.test"
+	st.Put(Shard{Header: Header{Group: g, Month: "2016-08", HashBits: MaxHashBits, Days: 1<<0 | 1<<1, Source: CrawlSource}})
+	st.Put(Shard{Header: Header{Group: g, Month: "2016-08", HashBits: MaxHashBits, Days: 1 << 2, Articles: 500, Source: CrawlSource},
+		Records: []Record{{Hash: 1, Minute: 2*1440 + 5}}})
+	st.Put(Shard{Header: Header{Group: g, Month: "2016-08", HashBits: MaxHashBits, Days: 1 << 3, Articles: 400, Source: CrawlSource},
+		Records: []Record{{Hash: 2, Minute: 3*1440 + 5}}})
+	if err := st.Compact(g, "2016-08"); err != nil {
+		t.Fatal(err)
+	}
+	ts, err := st.Tiles()
+	if err != nil || len(ts) != 1 {
+		t.Fatal(ts, err)
+	}
+	if ts[0].Days != 0b1111 || ts[0].EmptyDays != 0b11 || ts[0].Shards != 2 {
+		t.Fatalf("%+v", ts[0])
 	}
 }
