@@ -73,7 +73,8 @@ apply from the next link on.
   `--install`; "nzblnk-turbo index", "nzblnk-turbo update" and "nzblnk-turbo uninstall"
   are there too).
 - **macOS:** open the app in Applications (double-click): a small menu offers "Open
-  config", "Open logs", "Set up again" and "Uninstall".
+  the index", "Open config", "Open logs", "Check for updates", "Set up again" and
+  "Uninstall".
 - **Windows:** Start menu, folder "nzblnk-turbo": "nzblnk-turbo config", "nzblnk-turbo
   logs", "nzblnk-turbo index", "nzblnk-turbo update", "nzblnk-turbo uninstall".
 - **Everywhere:** `nzblnk-turbo --open-config` (writes a configuration first if there is
