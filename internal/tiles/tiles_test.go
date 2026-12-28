@@ -1,6 +1,7 @@
 package tiles
 
 import (
+	"context"
 	"fmt"
 	"github.com/Tensai75/nzbparser"
 
@@ -266,5 +267,54 @@ func TestViewEmpty(t *testing.T) {
 	b, _ := json.Marshal(v)
 	if !strings.Contains(string(b), `"groups":[]`) {
 		t.Fatalf("%s", b)
+	}
+}
+
+// TestSettingsRoutes: the Settings tab's data comes only from the extras; opening a file
+// and the update check need the page's own header (a POST from another web page cannot
+// set it), and only config and logs can be opened.
+func TestSettingsRoutes(t *testing.T) {
+	st := NewStore(t.TempDir())
+	var opened []string
+	h := HandlerWith(st, t.TempDir(), nil, nil, Extras{
+		Settings: func() any { return map[string]string{"version": "v1"} },
+		Open:     func(what string) error { opened = append(opened, what); return nil },
+		Latest: func(context.Context) (string, string, bool, error) {
+			return "v2", "https://example.invalid/v2", true, nil
+		},
+	})
+	do := func(method, path string, page bool) (int, string) {
+		r := httptest.NewRequest(method, "http://127.0.0.1"+path, strings.NewReader("{}"))
+		if page {
+			r.Header.Set("X-Nzblnk-Index", "1")
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code, w.Body.String()
+	}
+	if c, b := do("GET", "/api/settings", false); c != 200 || !strings.Contains(b, `"version":"v1"`) {
+		t.Fatalf("settings %d %s", c, b)
+	}
+	if c, _ := do("POST", "/api/open/config", false); c != 403 || len(opened) != 0 {
+		t.Fatalf("open without the header: %d %v", c, opened)
+	}
+	if c, _ := do("POST", "/api/open/config", true); c != 200 || len(opened) != 1 || opened[0] != "config" {
+		t.Fatalf("open config: %d %v", c, opened)
+	}
+	if c, _ := do("POST", "/api/open/..%2f..%2fetc", true); c != 404 || len(opened) != 1 {
+		t.Fatalf("open something else: %d %v", c, opened)
+	}
+	if c, _ := do("POST", "/api/update", false); c != 403 {
+		t.Fatalf("update check without the header: %d", c)
+	}
+	if c, b := do("POST", "/api/update", true); c != 200 || !strings.Contains(b, `"newer":true`) {
+		t.Fatalf("update check %d %s", c, b)
+	}
+	// the plain Handler has no settings
+	if w := httptest.NewRecorder(); true {
+		Handler(st, t.TempDir(), nil, nil).ServeHTTP(w, httptest.NewRequest("GET", "http://127.0.0.1/api/settings", nil))
+		if w.Code != 404 {
+			t.Fatalf("plain handler: %d", w.Code)
+		}
 	}
 }

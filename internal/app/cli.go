@@ -1189,7 +1189,7 @@ func (env Env) indexView(ctx context.Context, cfgPath string, port int, debug bo
 	} else {
 		u.Warn("No news server in the configuration: the index can only be looked at, not filled")
 	}
-	err := tiles.Serve(ctx, port, tiles.Handler(st, env.Dirs.Cache, cr, quit), func(url string) {
+	err := tiles.Serve(ctx, port, tiles.HandlerWith(st, env.Dirs.Cache, cr, quit, env.pageExtras(cfgPath)), func(url string) {
 		u.Info("The index is at %s (closing this window or Ctrl+C ends it)", url)
 		os.MkdirAll(env.Dirs.Cache, 0o755)
 		os.WriteFile(urlFile, []byte(url+"\n"), 0o644)

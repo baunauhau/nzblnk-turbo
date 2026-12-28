@@ -689,8 +689,15 @@ im Cache-Ordner (`--paths` zeigt ihn) und dürfen jederzeit gelöscht werden.
 
 ### Der lokale Index im Browser
 
-Der Menüeintrag **nzblnk-turbo index** (oder `nzblnk-turbo --index`) zeigt den lokalen Index
-auf einer Seite im Browser: eine Zeile je Gruppe, die größten zuerst, mit ihren Artikeln
+Der Menüeintrag **nzblnk-turbo index** (oder `nzblnk-turbo --index`) öffnet **nzblnk GUI**,
+eine Seite im Browser mit drei Reitern: Local Index, Jobs und Settings. **Settings** zeigt,
+was in der Konfiguration steht (Server, Suche, Dateien; nie Logins oder Passwörter), das
+vom Index gemessene Tempo je Server, Hinweise, wo sich eine Einstellung lohnt (etwa
+`index_chunk` für einen Server, der alte Monate langsam liefert), Knöpfe zum Öffnen der
+Konfiguration und der Logs, und eine Prüfung auf Updates. Geändert wird in der Datei; der
+laufende Index übernimmt es beim nächsten Start.
+
+Der Reiter Local Index zeigt den lokalen Index: eine Zeile je Gruppe, die größten zuerst, mit ihren Artikeln
 und dem Platz, den er jetzt braucht und mit allen Tagen etwa bräuchte. Jeder Monat ist
 eine Spalte aus drei kleinen Quadraten (Tage 1–10, 11–20, 21–Ende): grün, wo die Tage
 gelesen sind (gedämpft: nur einige der Tage, oder nur Namen aus deinen Suchen). Grau heißt:

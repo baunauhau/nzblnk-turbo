@@ -332,10 +332,59 @@ func writeJSON(w http.ResponseWriter, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
+// Extras: what the page offers beyond the index, given by the program (nil = not offered).
+type Extras struct {
+	// Settings: what the configuration says, for the Settings tab: no logins, no passwords
+	Settings func() any
+	// Open shows the configuration file ("config") or the log folder ("logs")
+	Open func(what string) error
+	// Latest asks for the newest release: its tag, its page, and whether it is newer
+	Latest func(ctx context.Context) (tag, url string, newer bool, err error)
+}
+
 // Handler serves the page and its data; cr (nil = no news server) runs the jobs, quit (if
 // set) ends the program (the page's stop button).
 func Handler(st *Store, cacheDir string, cr *Crawler, quit func()) http.Handler {
+	return HandlerWith(st, cacheDir, cr, quit, Extras{})
+}
+
+// HandlerWith is Handler with the extras of the Settings tab.
+func HandlerWith(st *Store, cacheDir string, cr *Crawler, quit func(), x Extras) http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/settings", func(w http.ResponseWriter, r *http.Request) {
+		if x.Settings == nil {
+			http.Error(w, "no settings here", http.StatusNotFound)
+			return
+		}
+		writeJSON(w, x.Settings())
+	})
+	mux.HandleFunc("POST /api/open/{what}", func(w http.ResponseWriter, r *http.Request) {
+		what := r.PathValue("what")
+		if x.Open == nil || what != "config" && what != "logs" {
+			http.Error(w, "nothing to open", http.StatusNotFound)
+			return
+		}
+		if err := x.Open(what); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, map[string]bool{"ok": true})
+	})
+	// a POST, so no other web page can make this program ask GitHub (an image tag sends GET)
+	mux.HandleFunc("POST /api/update", func(w http.ResponseWriter, r *http.Request) {
+		if x.Latest == nil {
+			http.Error(w, "no update check here", http.StatusNotFound)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+		tag, url, newer, err := x.Latest(ctx)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		writeJSON(w, map[string]any{"tag": tag, "url": url, "newer": newer})
+	})
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write(viewHTML)

@@ -676,8 +676,15 @@ repeated. The caches are in the cache folder
 
 ### The local index in the browser
 
-The menu entry **nzblnk-turbo index** (or `nzblnk-turbo --index`) shows the local index on
-a page in your browser: one row per group, the largest first, with its articles and the
+The menu entry **nzblnk-turbo index** (or `nzblnk-turbo --index`) opens **nzblnk GUI**, a
+page in your browser with three tabs: Local Index, Jobs and Settings. The **Settings** tab
+shows what the configuration says (servers, search, files; never logins or passwords), the
+speed the index measured per server, hints where a setting would pay (such as
+`index_chunk` for a server that answers old months slowly), buttons to open the
+configuration and the logs, and a check for updates. Changes are made in the file; the
+running index takes them at its next start.
+
+The Local Index tab shows the local index: one row per group, the largest first, with its articles and the
 space it takes now and about with every day read. Each month is a column of three small
 squares (days 1–10, 11–20, 21–end): green where the days are read (dim: only some of the
 days, or names from your searches only). Grey marks articles known on the server (there

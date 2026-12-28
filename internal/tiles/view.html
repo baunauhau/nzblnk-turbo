@@ -15,6 +15,9 @@ button,input,select{font:inherit;background:#222;color:var(--fg);border:1px soli
 button:hover:not(:disabled){border-color:#999}
 button:disabled{color:#666;border-color:#333;cursor:default}
 .box{border:1px solid #333;padding:8px;margin-top:10px;white-space:pre}
+.sbox{border:1px solid #333;padding:8px 10px;margin-top:10px} .sbox h3{margin:0 0 6px;font-size:inherit;color:#ddd;font-weight:bold}
+.stab{border-collapse:collapse} .stab td,.stab th{padding:2px 14px 2px 0;text-align:left;vertical-align:top} .stab th{color:#888;font-weight:normal}
+.hint{color:#9c9;margin:4px 0 0} .hint::before{content:'💡 '} .note{color:#888;margin:4px 0 0}
 .row{display:flex;gap:10px;align-items:stretch;flex-wrap:wrap}
 .row>.box{margin-top:10px;margin-bottom:0}
 .row>.box:first-child{flex:1 1 auto}
@@ -45,7 +48,7 @@ table.jt{border-collapse:separate;border-spacing:0;width:100%;margin:4px 0 14px;
 <pre id="gone" class="box bad" style="display:none">The index has stopped (its window was closed, or stop was pressed): this page does nothing any more.
 Start it again from the menu (nzblnk-turbo index) or with: nzblnk-turbo --index</pre>
 <div class="hdr"><svg class="logo" viewBox="32 32 448 448" width="60" height="60" role="img" aria-label="nzblnk-turbo"><rect x="32" y="32" width="448" height="448" rx="104" fill="#0F172A"/><path d="M 162.7 311.3 A 132 132 0 1 1 349.3 311.3" fill="none" stroke="#334155" stroke-width="38" stroke-linecap="round"/><path d="M 256.0 86.0 A 132 132 0 0 1 349.3 311.3" fill="none" stroke="#F59E0B" stroke-width="38" stroke-linecap="round"/><line x1="256" y1="218" x2="334.9" y2="151.8" stroke="#F8FAFC" stroke-width="22" stroke-linecap="round"/><circle cx="256" cy="218" r="26" fill="#F8FAFC"/><path d="M 151.0 420 L 151.0 348 L 205.0 420 L 205.0 348 M 229.0 348 L 283.0 348 L 229.0 420 L 283.0 420 M 307.0 420 L 307.0 348 L 339.0 348 A 18.0 18.0 0 0 1 339.0 384.0 L 307.0 384.0 L 341.0 384.0 A 18.0 18.0 0 0 1 341.0 420 L 307.0 420" fill="none" stroke="#F8FAFC" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/></svg><pre id="top">loading …</pre></div>
-<div class="tabs"><button class="tab" id="tab-groups">Local Index</button><button class="tab" id="tab-jobs">Jobs</button>
+<div class="tabs"><button class="tab" id="tab-groups">Local Index</button><button class="tab" id="tab-jobs">Jobs</button><button class="tab" id="tab-set">Settings</button>
 <span id="stats"></span></div>
 <div id="pane-groups">
 <div class="row">
@@ -67,6 +70,7 @@ searches then find their window faster)</span></pre>
 <pre class="box" id="dmbox"><button id="dmtoggle">🗺 day map</button>  <span id="dminfo" class="dim">every day of every group as a cell (a row per year; its 8 pixel rows are the 3-hour date slots): what was just read or dated lights up</span><div id="daymap"></div></pre>
 </div>
 <div id="pane-jobs" style="display:none"><div id="tput" class="box" style="white-space:normal"></div><div id="jobs"></div></div>
+<div id="pane-set" style="display:none"><div id="set">loading …</div></div>
 <div id="tip"></div>
 <script>
 let V = null, sel = null, J = [], lastDone = 0;
@@ -630,13 +634,105 @@ function showTab(t) {
   localStorage.setItem('nzblnk-tab', t);
   $('pane-groups').style.display = t === 'groups' ? '' : 'none';
   $('pane-jobs').style.display = t === 'jobs' ? '' : 'none';
+  $('pane-set').style.display = t === 'set' ? '' : 'none';
   $('tab-groups').classList.toggle('on', t === 'groups');
   $('tab-jobs').classList.toggle('on', t === 'jobs');
+  $('tab-set').classList.toggle('on', t === 'set');
   tip.style.display = 'none';
   if (t === 'jobs') { renderJobs(); renderTput(); }
+  if (t === 'set') loadSettings();
 }
 $('tab-groups').onclick = () => showTab('groups');
 $('tab-jobs').onclick = () => showTab('jobs');
+$('tab-set').onclick = () => showTab('set');
+// ---- the Settings tab: what the configuration file says, with hints where they pay
+let S = null;
+async function loadSettings() {
+  const r = await fetch('api/settings');
+  if (!r.ok) { $('set').innerHTML = '<div class="sbox dim">This program offers no settings view.</div>'; return; }
+  S = await r.json();
+  renderSettings();
+}
+// serverSpeed: headers per second of the finished reads on host, for months older than two
+// years and for newer ones (reads of at least 500,000 headers and 30 s)
+function serverSpeed(host) {
+  const now = Date.now(), acc = {old: [0, 0], new: [0, 0]};
+  for (const j of J) {
+    if (j.kind !== 'crawl' || j.state !== 'done' || j.server !== host || !j.started || !j.ended || j.read < 5e5) continue;
+    const secs = (Date.parse(j.ended) - Date.parse(j.started)) / 1000;
+    if (secs < 30) continue;
+    const age = (now - Date.parse(j.month + '-15')) / 864e5 / 365;
+    const a = acc[age > 2 ? 'old' : 'new'];
+    a[0] += j.read; a[1] += secs;
+  }
+  const rate = a => a[1] ? a[0] / a[1] : 0;
+  return {old: rate(acc.old), new: rate(acc.new)};
+}
+const yesNo = b => b ? '<span class="full">yes</span>' : '<span class="dim">no</span>';
+function renderSettings() {
+  if (!S) return;
+  const k = s => `<code>${esc(s)}</code>`;
+  let h = '';
+  if (S.error) h += `<div class="sbox bad">The configuration cannot be read: ${esc(S.error)}</div>`;
+  else if (!S.written) h += `<div class="sbox">No configuration written yet: <button data-open="config">open config</button> writes one.</div>`;
+  // servers
+  h += '<div class="sbox"><h3>News servers</h3>';
+  if (!S.servers || !S.servers.length) h += '<div class="dim">No news server in the configuration: the index cannot read.</div>';
+  else {
+    h += '<table class="stab"><tr><th>section</th><th>server</th><th>connections</th><th>reads for the index</th><th>request size</th><th>measured here (headers/s)</th></tr>';
+    const hints = [];
+    for (const s of S.servers) {
+      const sp = serverSpeed(s.host), f = v => v ? `~${num(v)}` : '–';
+      const idx = s.first ? 'always (first server)' : s.index ? 'yes' + (s.index_from ? `, from ${esc(s.index_from)}` : '') + (s.index_budget_mb ? `, ${s.index_budget_mb} MB a run` : '') : '<span class="dim">no</span>';
+      h += `<tr><td>${k('[' + s.section + ']')}</td><td>${esc(s.host)}:${s.port}${s.ssl ? ' (TLS)' : ''}</td><td>${s.connections}</td><td>${idx}</td>` +
+        `<td>${s.index_chunk ? num(s.index_chunk) : `${num(S.search.default_chunk)} <span class="dim">(default)</span>`}</td>` +
+        `<td>older than 2 years ${f(sp.old)} · newer ${f(sp.new)}</td></tr>`;
+      if ((s.first || s.index) && !s.index_chunk && sp.old && sp.old < 150e3)
+        hints.push(`${esc(s.host)} answers old months slowly (~${num(sp.old)} headers/s): ${k('index_chunk = 5000')} in ${k('[' + s.section + ']')} read such a server about 1.8 times as fast in a test.`);
+      if (s.index_chunk && s.index_chunk < 5000)
+        hints.push(`${k('index_chunk = ' + s.index_chunk)} on ${esc(s.host)}: below about 5,000 a fast server gets slower (more requests, each with its round trip).`);
+      if (!s.first && !s.index)
+        hints.push(`${esc(s.host)} only searches: ${k('index = true')} in ${k('[' + s.section + ']')} lets it read for the index too, on its own connections.`);
+      if (!s.first && s.index && !s.index_from && sp.new && sp.old === 0)
+        hints.push(`${esc(s.host)} has read only newer months so far; if its group overview reaches back only so far, ${k('index_from = YYYY-MM')} keeps older months away from it.`);
+    }
+    h += '</table>' + hints.map(x => `<div class="hint">${x}</div>`).join('');
+    h += '<div class="note">Passwords and logins are never shown here. More servers: further sections [directsearch.&lt;name&gt;], see the FAQ.</div>';
+  }
+  h += '</div>';
+  // search
+  const q = S.search || {};
+  h += `<div class="sbox"><h3>Search from a link</h3><table class="stab">` +
+    `<tr><td>searched before the link's date</td><td>${q.hours} h ${k('hours')}</td></tr>` +
+    `<tr><td>and after it</td><td>${q.forward_hours} h ${k('forward_hours')}</td></tr>` +
+    `<tr><td>remembers where days start in a group</td><td>${yesNo(q.date_cache)} ${k('date_cache')}</td></tr>` +
+    `<tr><td>adds the names a search reads to the local index</td><td>${yesNo(q.header_index)} ${k('header_index')}</td></tr>` +
+    `<tr><td>sources, in this order</td><td>${(S.sources || []).map(esc).join(' → ')}</td></tr>` +
+    `<tr><td>NZB goes to</td><td>${esc(S.target || '–')}</td></tr></table>`;
+  if (q.hours < 24) h += `<div class="hint">Links whose date is the forum post's (added by the board) point after the upload: 24 h or more before the date find most of them.</div>`;
+  if (!q.header_index) h += `<div class="hint">With ${k('header_index = true')} every search adds what it read to the local index: the next search there is a cache hit.</div>`;
+  h += '</div>';
+  // index and files
+  let bytes = 0;
+  if (V) for (const g of V.groups) bytes += sum(g.bytes);
+  h += `<div class="sbox"><h3>Local index and files</h3><table class="stab">` +
+    (S.paths || []).map(p => `<tr><td>${esc(p.name)}</td><td>${esc(p.path)}</td></tr>`).join('') +
+    `<tr><td>space of the index now</td><td>${size(bytes)}${V ? ` · ${V.groups.length} groups` : ''}</td></tr>` +
+    `<tr><td>debug log</td><td>${yesNo(S.debug)} ${k('debug')} <span class="dim">(the index writes its own log with it)</span></td></tr></table>` +
+    `<div style="margin-top:6px"><button data-open="config">open config</button> <button data-open="logs">open logs</button></div>` +
+    `<div class="note">Changes in the file show here at once; the running index takes them at its next start (stop the index, start it again).</div></div>`;
+  // about
+  h += `<div class="sbox"><h3>About</h3>nzblnk-turbo ${esc(S.version)} <button id="updchk">check for updates</button> <span id="updres"></span></div>`;
+  $('set').innerHTML = h;
+  for (const b of $('set').querySelectorAll('[data-open]')) b.onclick = () => post('api/open/' + b.dataset.open, {});
+  $('updchk').onclick = async () => {
+    $('updres').textContent = 'asking …';
+    const r = await post('api/update', {});
+    if (!r) { $('updres').textContent = ''; return; }
+    $('updres').innerHTML = r.newer ? `<span class="part">${esc(r.tag)} is out</span> – <a href="${esc(r.url)}" target="_blank" rel="noopener">its page</a>; the menu entry "nzblnk-turbo update" (Mac: "Check for updates") installs it`
+      : `<span class="full">up to date</span> (newest release ${esc(r.tag)})`;
+  };
+}
 // ---- the largest groups of the server, for adding one
 async function loadTop() {
   let l;
@@ -651,6 +747,7 @@ let timer = null;
 async function pollJobs() {
   clearTimeout(timer);
   J = await (await fetch('api/jobs')).json();
+  if ($('pane-set').style.display !== 'none' && !$('set').contains(document.activeElement)) renderSettings(); // the measured speeds
   renderJobs();
   if (V && rowJobsSig() !== rowJobs) render(); // (render calls detail)
   else detail();
@@ -853,10 +950,10 @@ function unselect() {
 }
 document.addEventListener('click', e => {
   if (!e.target.isConnected) return; // (a click that re-rendered its own part)
-  if (!e.target.closest('[data-g], [data-y], #detail, #glist, #pane-jobs, .tabs, button, input, select, a')) unselect();
+  if (!e.target.closest('[data-g], [data-y], #detail, #glist, #pane-jobs, #pane-set, .tabs, button, input, select, a')) unselect();
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') unselect(); });
-showTab(localStorage.getItem('nzblnk-tab') === 'jobs' ? 'jobs' : 'groups');
+showTab(['jobs', 'set'].includes(localStorage.getItem('nzblnk-tab')) ? localStorage.getItem('nzblnk-tab') : 'groups');
 setInterval(pollStats, 2000);
 pollStats();
 load().then(() => { pollJobs(); loadTop(); });
