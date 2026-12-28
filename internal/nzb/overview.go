@@ -73,10 +73,117 @@ func ParseDate(date string) (time.Time, error) {
 	if i := strings.LastIndex(date, " ("); i > 0 && strings.HasSuffix(date, ")") {
 		date = date[:i]
 	}
+	if t, ok := fastDate(date); ok {
+		return t, nil
+	}
+	return slowDate(date)
+}
+
+// slowDate tries every layout (a failed time.Parse builds an error value: for millions of
+// overview lines that was most of the program's CPU, hence fastDate first).
+func slowDate(date string) (time.Time, error) {
 	for _, layout := range dateLayouts {
 		if t, err := time.Parse(layout, date); err == nil {
 			return t, nil
 		}
 	}
 	return time.Time{}, errors.New("nzb: date cannot be parsed")
+}
+
+var months = map[string]time.Month{"Jan": 1, "Feb": 2, "Mar": 3, "Apr": 4, "May": 5, "Jun": 6, "Jul": 7, "Aug": 8, "Sep": 9, "Oct": 10, "Nov": 11, "Dec": 12}
+var weekdays = map[string]bool{"Mon": true, "Tue": true, "Wed": true, "Thu": true, "Fri": true, "Sat": true, "Sun": true}
+
+// fastDate reads the usual form "[Mon, ]2 Jan 2006 15:04[:05] -0700" (or GMT, UTC) by
+// hand; ok false for anything else (slowDate then decides).
+func fastDate(s string) (t time.Time, ok bool) {
+	if len(s) > 5 && s[3] == ',' && s[4] == ' ' {
+		if !weekdays[s[:3]] {
+			return t, false
+		}
+		s = s[5:]
+	}
+	num := func(n int) (int, bool) { // exactly n digits
+		if len(s) < n {
+			return 0, false
+		}
+		v := 0
+		for i := 0; i < n; i++ {
+			c := s[i]
+			if c < '0' || c > '9' {
+				return 0, false
+			}
+			v = v*10 + int(c-'0')
+		}
+		s = s[n:]
+		return v, true
+	}
+	lit := func(c byte) bool {
+		if len(s) == 0 || s[0] != c {
+			return false
+		}
+		s = s[1:]
+		return true
+	}
+	var day int
+	if len(s) > 1 && s[1] == ' ' {
+		day, ok = num(1)
+	} else {
+		day, ok = num(2)
+	}
+	if !ok || !lit(' ') || len(s) < 4 {
+		return t, false
+	}
+	mon, found := months[s[:3]]
+	if !found || s[3] != ' ' {
+		return t, false
+	}
+	s = s[4:]
+	year, ok := num(4)
+	if !ok || !lit(' ') {
+		return t, false
+	}
+	h, ok := num(2)
+	if !ok || !lit(':') {
+		return t, false
+	}
+	mi, ok := num(2)
+	if !ok {
+		return t, false
+	}
+	sec := 0
+	if len(s) > 0 && s[0] == ':' {
+		s = s[1:]
+		if sec, ok = num(2); !ok {
+			return t, false
+		}
+	}
+	if !lit(' ') {
+		return t, false
+	}
+	off := 0
+	switch {
+	case s == "GMT" || s == "UTC":
+	case len(s) == 5 && (s[0] == '+' || s[0] == '-'):
+		sign := 1
+		if s[0] == '-' {
+			sign = -1
+		}
+		s = s[1:]
+		zh, ok1 := num(2)
+		zm, ok2 := num(2)
+		if !ok1 || !ok2 || zm > 59 {
+			return t, false
+		}
+		off = sign * (zh*3600 + zm*60)
+	default:
+		return t, false
+	}
+	if day < 1 || day > 31 || h > 23 || mi > 59 || sec > 59 {
+		return t, false
+	}
+	t = time.Date(year, mon, day, h, mi, sec, 0, time.UTC).Add(-time.Duration(off) * time.Second)
+	if t.Add(time.Duration(off)*time.Second).Day() != day { // 31 Feb and the like
+		return time.Time{}, false
+	}
+	return t, true
 }
