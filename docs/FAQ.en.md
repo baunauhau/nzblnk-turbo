@@ -711,10 +711,7 @@ year, a job per year). With
 them the direct search finds its time window faster (in the median about 2 instead of 4
 seconds per group); a month takes only a few seconds.
 
-The button **🗺 day map** shows every day of every group as a small cell, a row per year:
-green where the names were read, hatched where some come from your searches, and a pixel
-row per 3-hour date point. What was just read or dated lights up. **▶ now** in the
-pipeline runs a waiting job at once (the running one is paused).
+**▶ now** in the pipeline runs a waiting job at once (the running one is paused).
 
 **Which names are kept:** a subject gives up to two names, the file name without its
 ending and the title before it (without counters like `[01/14]`); each name is in the

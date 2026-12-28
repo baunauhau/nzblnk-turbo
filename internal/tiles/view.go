@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -38,10 +37,7 @@ type ViewGroup struct {
 	Empty     []uint64  `json:"empty"`      // of them, days where the server had nothing
 	Dated     []uint64  `json:"dated"`      // days with a date point in every slot of the cache (of the server with the most), same bits
 	DatedSome []uint64  `json:"dated_some"` // days with a date point in some slots
-	// Slots: per month, hex of a byte per day (bit s = a date point in slot s of the day,
-	// UTC, index.SlotHours each); "" = none in the month
-	Slots []string `json:"slots"`
-	// DatesFrom: the server whose date points Articles, Dated and Slots come from
+	// DatesFrom: the server whose date points Articles and Dated come from
 	DatesFrom string   `json:"dates_from,omitempty"`
 	Imported  []bool   `json:"imported"`  // names from the local header index (extent unknown)
 	NameDays  []uint64 `json:"name_days"` // days with such names (same bits as Days)
@@ -97,7 +93,7 @@ func BuildView(st *Store, cacheDir string, connections int, now time.Time, live 
 	get := func(name string) *ViewGroup {
 		g := groups[name]
 		if g == nil {
-			g = &ViewGroup{Name: name, Articles: make([]float64, n), Rough: make([]bool, n), Days: make([]uint64, n), Dated: make([]uint64, n), DatedSome: make([]uint64, n), Slots: make([]string, n),
+			g = &ViewGroup{Name: name, Articles: make([]float64, n), Rough: make([]bool, n), Days: make([]uint64, n), Dated: make([]uint64, n), DatedSome: make([]uint64, n),
 				Imported: make([]bool, n), NameDays: make([]uint64, n), Records: make([]int, n), Bytes: make([]int64, n), Copied: make([]uint64, n), Empty: make([]uint64, n)}
 			groups[name] = g
 		}
@@ -145,7 +141,6 @@ func BuildView(st *Store, cacheDir string, connections int, now time.Time, live 
 				slots[u/86400] |= 1 << (u % 86400 / (index.SlotHours * 3600))
 			}
 		}
-		perMonth := map[int][]byte{}
 		for d, mask := range slots {
 			if u := time.Unix(d*86400, 0).UTC(); !u.Before(first) {
 				if i := monthIndex(first, u); i < n {
@@ -153,15 +148,8 @@ func BuildView(st *Store, cacheDir string, connections int, now time.Time, live 
 					if bits.OnesCount8(mask) >= 24/index.SlotHours {
 						g.Dated[i] |= 1 << (u.Day() - 1)
 					}
-					if perMonth[i] == nil {
-						perMonth[i] = make([]byte, 31)
-					}
-					perMonth[i][u.Day()-1] = mask
 				}
 			}
-		}
-		for i, b := range perMonth {
-			g.Slots[i] = hex.EncodeToString(b)
 		}
 		for i := 0; i < n; i++ {
 			a, sa, ok1 := pts.atTime(first.AddDate(0, i, 0))
@@ -229,7 +217,7 @@ func (v *View) AddGroup(name string) *ViewGroup {
 	}
 	n := v.Months
 	v.Groups = append(v.Groups, ViewGroup{Name: name, Articles: make([]float64, n), Rough: make([]bool, n), Days: make([]uint64, n),
-		Dated: make([]uint64, n), DatedSome: make([]uint64, n), Slots: make([]string, n), Imported: make([]bool, n),
+		Dated: make([]uint64, n), DatedSome: make([]uint64, n), Imported: make([]bool, n),
 		NameDays: make([]uint64, n), Records: make([]int, n), Bytes: make([]int64, n), Copied: make([]uint64, n), Empty: make([]uint64, n), NamesPerArticle: defaultNamesPerArticle})
 	return &v.Groups[len(v.Groups)-1]
 }

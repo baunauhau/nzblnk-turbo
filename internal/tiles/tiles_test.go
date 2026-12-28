@@ -175,12 +175,12 @@ func TestViewAndHandler(t *testing.T) {
 	if nd := v3.Groups[0].NameDays[aug16+1]; nd != 1<<4|1<<9 {
 		t.Fatalf("name days of sep 2016: %b", nd)
 	}
-	// the slots of a day with date points (live ones here): 1:00 and 22:00 UTC = slots 0 and 7
+	// a day with date points in some slots (live ones here): 1:00 and 22:00 UTC
 	live := map[string][]search.DatePoint{g.Name: {
 		{Article: 1, Date: time.Date(2016, 8, 3, 1, 0, 0, 0, time.UTC)}, {Article: 2, Date: time.Date(2016, 8, 3, 22, 0, 0, 0, time.UTC)}}}
 	v2, _ := BuildView(st, cache, 10, time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC), live)
-	if s := v2.Groups[0].Slots[aug16]; len(s) != 62 || s[4:6] != "81" {
-		t.Fatalf("slots of aug 2016: %q", s)
+	if g := v2.Groups[0]; g.DatedSome[aug16]&(1<<2) == 0 || g.Dated[aug16]&(1<<2) != 0 {
+		t.Fatalf("dated days of aug 2016: some %b all %b", g.DatedSome[aug16], g.DatedSome[aug16])
 	}
 	srv := httptest.NewServer(Handler(st, cache, nil, nil))
 	defer srv.Close()

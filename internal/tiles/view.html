@@ -44,7 +44,6 @@ svg.gm{display:block;cursor:pointer;flex:none}
 table.jt{border-collapse:separate;border-spacing:0;width:100%;margin:4px 0 14px;white-space:nowrap} .jt th{color:#888;font-weight:normal;text-align:left;padding:3px 8px;border-bottom:1px solid var(--rule)} .jt td{padding:3px 8px;border-bottom:1px solid #1d1d1d}
 .jt tbody tr:last-child td{border-bottom:none} .jh{margin-top:6px}
 .pbar{display:inline-block;width:120px;height:6px;background:#2a2a2a;vertical-align:middle;margin-right:6px} .pbar>span{display:block;height:6px;background:var(--full)}
-#daymap{margin-top:6px} .dmg{position:relative;margin:6px 0 2px} .dmg canvas{display:block;image-rendering:pixelated} .dmg canvas.glow{position:absolute;left:0;pointer-events:none}
 </style></head><body>
 <pre id="gone" class="box bad" style="display:none">The index has stopped (its window was closed, or stop was pressed): this page does nothing any more.
 Start it again from the menu (nzblnk-turbo open GUI; Mac: Open GUI) or with: nzblnk-turbo --index</pre>
@@ -68,7 +67,6 @@ searches then find their window faster)</span></pre>
 </div>
 <div id="glist"></div><div id="legend" class="legend"></div>
 <pre id="detail" class="box">Click a year in a group's row for its days, a group name for the group, a year above the rows for that year in all groups.</pre>
-<pre class="box" id="dmbox"><button id="dmtoggle">🗺 day map</button>  <span id="dminfo" class="dim">every day of every group as a cell (a row per year): green read, yellow copied from another index; on days without names its 8 pixel rows are the 3-hour date slots. What was just read or dated lights up</span><div id="daymap"></div></pre>
 </div>
 <div id="pane-jobs" style="display:none"><div id="tput" class="box" style="white-space:normal"></div><div id="jobs"></div></div>
 <div id="pane-set" style="display:none"><div id="set">loading …</div></div>
@@ -288,7 +286,6 @@ ${V.groups.length} groups · ~${num(all)} articles · ${size(bytes)} / ~${size(n
     (V.groups.some(g => g.copied && g.copied.some(Boolean)) ? box(COL.y, 'copied') + box(COL.yd, 'partly') : '') + X.legendFills(box) +
     box(COL.k, 'could be read') + frame('#333', 'nothing') +
     '<span class="dim">frames:</span>' + frame('#6c6', 'to read') + X.legendFrames(frame);
-  dmMark();
   detail();
 }
 // the month under the mouse in a group's row
@@ -497,17 +494,17 @@ function detail() {
   }
   d.innerHTML = html;
   if (rndFn) d.querySelector('#rnd').onclick = rndFn;
-  d.querySelectorAll('[data-day]').forEach(e => e.onclick = () => { selDay = +e.dataset.day; detail(); dmMark(); });
+  d.querySelectorAll('[data-day]').forEach(e => e.onclick = () => { selDay = +e.dataset.day; detail(); });
   d.querySelectorAll('[data-dm]').forEach(e => e.onclick = () => {
     const m = +e.dataset.dm, dd = +e.dataset.dd;
     if (sel.month === m && selDay === dd) selDay = 0; else { sel = {g: sel.g, year: ym(m).slice(0, 4), months: [m], month: m}; selDay = dd; }
-    detail(); dmMark();
+    detail();
   });
   d.querySelectorAll('[data-mo]').forEach(e => e.onclick = () => {
     const m = +e.dataset.mo;
     selDay = 0;
     sel = sel.month === m ? {g: sel.g, year: sel.year, month: null, months: [...Array(V.months).keys()].filter(i => ym(i).startsWith(sel.year))} : {g: sel.g, year: ym(m).slice(0, 4), months: [m], month: m};
-    detail(); dmMark();
+    detail();
   });
   d.querySelectorAll('button[data-forget]').forEach(b => b.onclick = async () => {
     const f = JSON.parse(b.dataset.forget);
@@ -762,7 +759,6 @@ async function pollJobs() {
   const done = J.filter(j => j.state !== 'queued' && j.state !== 'running').length;
   const mapping = J.some(j => j.kind === 'map' && j.state === 'running');
   if (done !== lastDone || mapping) { lastDone = done; await load(); }
-  else if (dmOn && J.some(j => j.state === 'running' && j.kind !== 'map') && Date.now() - lastLoad > 3000) await load(); // the day map shows days as they are done
   if (J.some(j => j.state === 'queued' || j.state === 'running')) timer = setTimeout(pollJobs, mapping ? 2000 : 1000);
 }
 async function load() {
@@ -780,150 +776,8 @@ async function load() {
     else if (gi >= 0) sel = {g: gi, year: null, months: all, month: null};
   }
   render();
-  dayMap();
 }
-// ---- the day map: a block per group, a row per year, a 4×8 cell per day (UTC); a pixel
-// row of a cell per 3-hour slot with a date point. A day whose state changed since the last
-// load lights up and fades to its colour.
-const DW = 4, DH = 8, GUT = 34, FADE = 10000;
-let dmOn = localStorage.getItem('nzblnk-daymap') === '1', lastLoad = 0, dmPrev = null, dmFrame = 0;
-const dmHeat = new Map(); // "g|m|d" -> when it changed
-const RGB = {bg: [17, 17, 17], gap: [8, 8, 8], known: [38, 38, 38], rough: [27, 27, 27], full: [102, 204, 102], half: [51, 102, 51],
-  slot: [110, 140, 160], copied: [224, 184, 74]};
-const dmSlots = (g, m, d) => g.slots[m] ? parseInt(g.slots[m].substr(2 * (d - 1), 2), 16) : 0;
-// the state of a day: 0 nothing known, 1 articles guessed, 2 articles known, 3 names from
-// searches only, 4 names read, 5 names copied from another index
-function dmState(g, m, d) {
-  if (g.days[m] & (1 << (d - 1))) return g.copied && g.copied[m] & (1 << (d - 1)) ? 5 : 4;
-  if (g.name_days[m] & (1 << (d - 1))) return 3;
-  return g.articles[m] > 0 ? (g.rough[m] ? 1 : 2) : 0;
-}
-function dmYears() {
-  const y0 = +V.first.slice(0, 4), last = y0 + Math.floor((V.months - 1) / 12);
-  let first = last;
-  for (const g of V.groups) for (let m = 0; m < V.months; m++)
-    if (g.articles[m] > 0 || g.days[m] || g.slots[m] || g.imported[m]) { first = Math.min(first, y0 + Math.floor(m / 12)); break; }
-  return [first, last];
-}
-function dayMap() {
-  const box = $('daymap');
-  $('dmtoggle').textContent = dmOn ? '🗺 hide the day map' : '🗺 day map';
-  if (!dmOn || !V) { box.innerHTML = ''; dmPrev = null; return; }
-  const [yf, yl] = dmYears(), rows = yl - yf + 1, W = GUT + 366 * DW, H = rows * DH + rows - 1;
-  const y0 = +V.first.slice(0, 4), today = new Date().toISOString().slice(0, 10), now = Date.now();
-  // what changed since the last load lights up
-  const sig = new Map();
-  V.groups.forEach((g, gi) => { for (let m = 0; m < V.months; m++) for (let d = 1; d <= 31; d++) {
-    const v = dmState(g, m, d) * 256 + dmSlots(g, m, d);
-    if (v) sig.set(`${g.name}|${m}|${d}`, v);
-  } });
-  if (dmPrev) for (const [k, v] of sig) if (dmPrev.get(k) !== v && (dmPrev.has(k) || v >= 4 * 256 || v % 256)) dmHeat.set(k, now);
-  dmPrev = sig;
-  if (box.childElementCount !== V.groups.length + 1 || box.dataset.rows !== String(rows)) {
-    box.dataset.rows = rows;
-    const mon = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    let head = ' '.repeat(Math.round(GUT / 6.6));
-    // month names over the columns (by the days of a leap year)
-    const ticks = [0, 31, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335];
-    let col = head.length;
-    ticks.forEach((t, i) => { const at = Math.round((GUT + t * DW) / 6.6); head += ' '.repeat(Math.max(0, at - col)) + mon[i]; col = Math.max(at, col) + 3; });
-    box.innerHTML = `<div class="dim">${head}</div>` + V.groups.map((g, gi) => `<div class="dmg" data-dg="${gi}"><span class="g" data-g="${gi}">${esc(g.name)}</span>` +
-      `<canvas width="${W}" height="${H}"></canvas><canvas class="glow" width="${W + 16}" height="${H + 16}" style="top:${0}px"></canvas></div>`).join('');
-    box.querySelectorAll('.dmg').forEach(el => {
-      const base = el.querySelector('canvas'), glow = el.querySelector('canvas.glow');
-      glow.style.top = (base.offsetTop - 8) + 'px'; glow.style.left = '-8px';
-      base.onmousemove = e => { const c = dmCell(+el.dataset.dg, e, yf); $('dminfo').textContent = c ? c.text : ''; };
-      base.onclick = e => {
-        const c = dmCell(+el.dataset.dg, e, yf);
-        if (!c) return;
-        sel = {g: c.gi, year: ym(c.m).slice(0, 4), months: [c.m], month: c.m}; selDay = c.d;
-        render();
-        $('detail').scrollIntoView({block: 'nearest'});
-      };
-    });
-  }
-  box.querySelectorAll('.dmg').forEach(el => {
-    const gi = +el.dataset.dg, g = V.groups[gi], cv = el.querySelector('canvas'), cx = cv.getContext('2d');
-    const img = cx.createImageData(W, H), px = img.data;
-    const put = (x, y, c) => { const o = (y * W + x) * 4; px[o] = c[0]; px[o + 1] = c[1]; px[o + 2] = c[2]; px[o + 3] = 255; };
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) put(x, y, (y + 1) % (DH + 1) === 0 ? RGB.gap : RGB.bg);
-    for (let r = 0; r < rows; r++) {
-      const yr = yf + r;
-      for (let doy = 0; doy < 366; doy++) {
-        const dt = new Date(Date.UTC(yr, 0, 1 + doy));
-        if (dt.getUTCFullYear() !== yr) continue;
-        const iso = dt.toISOString().slice(0, 10);
-        if (iso >= today) break;
-        const m = (yr - y0) * 12 + dt.getUTCMonth(), d = dt.getUTCDate();
-        if (m < 0 || m >= V.months) continue;
-        const st = dmState(g, m, d), sl = dmSlots(g, m, d);
-        for (let s = 0; s < DH; s++) for (let i = 0; i < DW; i++) {
-          let c = [RGB.bg, RGB.rough, RGB.known, (i + s) % 2 ? RGB.half : RGB.full, RGB.full, RGB.copied][st];
-          // date points show where names are missing: a day with its names is whole (its
-          // points belong to one server, names copied from another computer bring none)
-          if (st < 4 && sl & (1 << s)) c = RGB.slot;
-          put(GUT + doy * DW + i, r * (DH + 1) + s, c);
-        }
-      }
-    }
-    cx.putImageData(img, 0, 0);
-    cx.fillStyle = '#666'; cx.font = '8px ui-monospace,monospace'; cx.textBaseline = 'top';
-    for (let r = 0; r < rows; r++) cx.fillText(String(yf + r), 2, r * (DH + 1));
-  });
-  if (!dmFrame) dmFrame = requestAnimationFrame(dmGlow);
-}
-// dmCell: the day under the mouse
-function dmCell(gi, e, yf) {
-  const g = V.groups[gi], b = e.target.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top;
-  const doy = Math.floor((x - GUT) / DW), r = Math.floor(y / (DH + 1));
-  if (doy < 0 || doy > 365) return null;
-  const dt = new Date(Date.UTC(yf + r, 0, 1 + doy));
-  if (dt.getUTCFullYear() !== yf + r) return null;
-  const m = (dt.getUTCFullYear() - +V.first.slice(0, 4)) * 12 + dt.getUTCMonth(), d = dt.getUTCDate();
-  if (m < 0 || m >= V.months) return null;
-  const st = dmState(g, m, d), n = bits(dmSlots(g, m, d));
-  const what = ['nothing known', 'articles guessed', 'no names read yet', 'names from your searches only', 'names read', 'names copied from another index'][st];
-  return {gi, m, d, text: `${g.name}  ${dt.toISOString().slice(0, 10)} (UTC): ${what} · date points in ${n} of 8 slots · ${g.records[m]} names in the month (click: the month below)`};
-}
-// dmGlow draws the lit days on the glow layers and fades them
-function dmGlow() {
-  dmFrame = 0;
-  if (!dmOn || !V) return;
-  const now = Date.now(), [yf] = dmYears(), y0 = +V.first.slice(0, 4);
-  const byGroup = new Map();
-  for (const [k, t] of dmHeat) {
-    if (now - t > FADE) { dmHeat.delete(k); continue; }
-    const [name, m, d] = k.split('|'), gi = V.groups.findIndex(g => g.name === name);
-    if (gi < 0) continue;
-    if (!byGroup.has(gi)) byGroup.set(gi, []);
-    byGroup.get(gi).push([+m, +d, 1 - (now - t) / FADE]);
-  }
-  document.querySelectorAll('#daymap .dmg').forEach(el => {
-    const cv = el.querySelector('canvas.glow'), cx = cv.getContext('2d');
-    cx.clearRect(0, 0, cv.width, cv.height);
-    for (const [m, d, h] of byGroup.get(+el.dataset.dg) || []) {
-      const yr = y0 + Math.floor(m / 12), dt = Date.UTC(yr, m % 12, d), doy = Math.round((dt - Date.UTC(yr, 0, 1)) / 864e5);
-      const x = 8 + GUT + doy * DW, y = 8 + (yr - yf) * (DH + 1), a = h * h;
-      cx.shadowColor = `rgba(190,255,190,${a})`; cx.shadowBlur = 12 * a;
-      cx.fillStyle = `rgba(235,255,235,${a})`;
-      cx.fillRect(x - a, y - a, DW + 2 * a, DH + 2 * a);
-    }
-  });
-  // the day selected below: an orange frame
-  if (sel && sel.month !== null && selDay) {
-    const el = document.querySelector(`#daymap .dmg[data-dg="${sel.g}"] canvas.glow`);
-    if (el) {
-      const m = sel.month, yr = y0 + Math.floor(m / 12), doy = Math.round((Date.UTC(yr, m % 12, selDay) - Date.UTC(yr, 0, 1)) / 864e5);
-      const cx = el.getContext('2d'), x = 8 + GUT + doy * DW, y = 8 + (yr - yf) * (DH + 1);
-      cx.shadowBlur = 0; cx.strokeStyle = '#ff6a00'; cx.lineWidth = 2;
-      cx.strokeRect(x - 2, y - 2, DW + 4, DH + 4);
-    }
-  }
-  if (dmHeat.size) dmFrame = requestAnimationFrame(dmGlow);
-}
-// dmMark: redraw the glow layers (the selected day's frame)
-function dmMark() { if (dmOn && V && !dmFrame) dmFrame = requestAnimationFrame(dmGlow); }
-$('dmtoggle').onclick = () => { dmOn = !dmOn; localStorage.setItem('nzblnk-daymap', dmOn ? '1' : '0'); dayMap(); if (dmOn) pollJobs(); };
+let lastLoad = 0; // when the view was loaded last
 $('go').onclick = async () => {
   const h = $('q').value.trim(), out = $('hits');
   if (!h) return;

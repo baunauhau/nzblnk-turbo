@@ -724,11 +724,7 @@ sucht, wo die Monate beginnen (Artikelzahlen), „map days“ legt für jeden Ta
 einen Punkt an (bei einer Gruppe „map all its days“: alle Jahre, ein Job je Jahr). Damit findet die Direktsuche ihr Zeitfenster schneller (im Mittel etwa 2
 statt 4 Sekunden je Gruppe); ein Monat kostet nur einige Sekunden.
 
-Der Knopf **🗺 day map** zeigt jeden Tag jeder Gruppe als kleine Zelle, eine Zeile pro
-Jahr: grün, wo die Namen gelesen sind, schraffiert, wo einige aus deinen Suchen stammen,
-und eine Pixelzeile pro Datumspunkt alle 3 Stunden. Was gerade gelesen oder datiert wurde,
-leuchtet auf. **▶ now** in der Pipeline startet einen wartenden Job sofort (der laufende
-pausiert).
+**▶ now** in der Pipeline startet einen wartenden Job sofort (der laufende pausiert).
 
 **Welche Namen behalten werden:** Ein Betreff ergibt bis zu zwei Namen, den Dateinamen
 ohne Endung und den Titel davor (ohne Zähler wie `[01/14]`); jeder Name steht pro Tag
