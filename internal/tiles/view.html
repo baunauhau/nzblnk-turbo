@@ -29,8 +29,9 @@ button:disabled{color:#666;border-color:#333;cursor:default}
 #hold.held{color:#111;background:var(--part);border-color:var(--part)}
 #glist{max-height:64vh;overflow:auto;border:1px solid var(--rule);margin-top:10px}
 .ghead{position:sticky;top:0;background:var(--bg);display:flex;padding:4px 8px;border-bottom:1px solid var(--rule);z-index:2;color:#888}
-.grow{display:flex;align-items:center;padding:3px 8px;border-bottom:1px solid #1b1b1b}
-.gname{width:232px;flex:none;cursor:pointer;display:flex;flex-direction:column;overflow:hidden;white-space:nowrap} .gname:hover .n{color:var(--sel)} .gname.on .n{color:#ff8a3d} .gname .n{color:#ddd}
+.grow{display:flex;align-items:center;padding:2px 8px;height:16px}
+.gname{width:256px;flex:none;cursor:pointer;display:flex;align-items:baseline;gap:6px;padding-right:8px;box-sizing:border-box;overflow:hidden;white-space:nowrap;line-height:16px}
+.gname .n{overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto} .gname .st{flex:none;font-size:10px;margin-left:auto} .gname:hover .n{color:var(--sel)} .gname.on .n{color:#ff8a3d} .gname .n{color:#ddd}
 .yh{width:64px;flex:none;cursor:pointer} .yh:hover{color:var(--sel)} .yh.on{color:#ff8a3d}
 svg.gm{display:block;cursor:pointer;flex:none}
 .legend{display:flex;gap:14px;flex-wrap:wrap;align-items:center;color:#888;margin:8px 0} .legend i{display:inline-block;width:9px;height:9px;margin-right:5px;vertical-align:-1px}
@@ -180,7 +181,7 @@ function thirdColour(g, m, a, b, today) {
   if (c.h) return COL.gd;
   return c.k ? COL.k : null;
 }
-const YW = 64, SQ = 4, ROWH = 18; // a year's width, a square, a row's canvas height
+const YW = 64, SQ = 4, ROWH = 16; // a year's width, a square, a row's canvas height
 // queuedDays: the days reads (or takes from the network) waiting, paused or running will
 // cover, by "group|month": a set of days, or 'all' for the month
 function queuedDays() {
@@ -229,7 +230,7 @@ ${V.groups.length} groups · ~${num(all)} articles · ${size(bytes)} / ~${size(n
   mapAllBtn();
   const ys = years(), list = $('glist'), keep = list.scrollTop;
   const selYear = sel && sel.year ? +sel.year : 0;
-  let h = `<div class="ghead"><span style="width:232px;flex:none" title="articles on the server · the space the index takes now / with every day read">group · articles · space</span>` +
+  let h = `<div class="ghead"><span style="width:256px;flex:none" title="articles on the server · the space the index takes now / with every day read">group · articles · space</span>` +
     ys.map(y => `<span class="yh${sel && sel.g === null && selYear === y ? ' on' : ''}" data-y="${y}" title="${y} in all groups">${y}</span>`).join('') + '</div>';
   // the largest first
   const order = V.groups.map((g, gi) => gi).filter(gi => !gFilter || V.groups[gi].name.includes(gFilter))
@@ -237,7 +238,7 @@ ${V.groups.length} groups · ~${num(all)} articles · ${size(bytes)} / ~${size(n
   for (const gi of order) {
     const g = V.groups[gi], on = sel && sel.g === gi && !sel.year && sel.month === null ? ' on' : '';
     h += `<div class="grow"><span class="gname${on}" data-g="${gi}" title="${esc(g.name)}: the group's actions (click again to drop it)">` +
-      `<span class="n">${esc(g.name)}</span><span class="dim" title="${esc(spaceNote(g))}">~${num(sum(g.articles))} · ${size(sum(g.bytes))} / ~${size(g.need)}</span></span>` +
+      `<span class="n">${esc(g.name)}</span><span class="dim st" title="${esc(spaceNote(g))}">~${num(sum(g.articles))} · ${size(sum(g.bytes))}</span></span>` +
       `<canvas class="gm" data-gi="${gi}" width="${ys.length * YW}" height="${ROWH}" style="width:${ys.length * YW}px;height:${ROWH}px"></canvas></div>`;
   }
   if (!order.length) h += `<div class="grow dim">${V.groups.length ? 'no group matches the filter' : 'no group yet: add one above'}</div>`;
@@ -253,7 +254,7 @@ ${V.groups.length} groups · ~${num(all)} articles · ${size(bytes)} / ~${size(n
     for (let m = 0; m < ys.length * 12; m++) {
       const x = Math.floor(m / 12) * YW + 2 + (m % 12) * (SQ + 1);
       [[1, 10], [11, 20], [21, 31]].forEach(([a, b], r) => {
-        const c = thirdColour(g, m, a, b, today), y = 2 + r * (SQ + 1);
+        const c = thirdColour(g, m, a, b, today), y = 1 + r * (SQ + 1);
         if (c) {
           cx.fillStyle = c;
           cx.fillRect(x, y, SQ, SQ);
