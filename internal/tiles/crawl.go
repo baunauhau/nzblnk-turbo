@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -114,6 +115,7 @@ type Job struct {
 	Server     string `json:"server,omitempty"`
 	Again      bool   `json:"again,omitempty"` // reads the days again, replacing them
 	pausing    bool
+	held       bool // paused by Hold: Release queues it again
 	forced     bool // Force: the next to run
 	overBudget bool // paused: its server read its budget
 }
@@ -190,10 +192,14 @@ type Crawler struct {
 	live    map[int]*progress
 	points  map[string][]search.DatePoint // dates found by a running map, for the view
 	netCh   chan struct{}                 // wakes the network lane
+	pools   map[*pool.Pool]string         // the pools open now, by server (Stats)
+	hold    atomic.Bool                   // Hold: no job starts
+	lines   atomic.Int64                  // overview lines read in this run (Stats)
 }
 
 type progress struct {
 	read, total, names atomic.Int64
+	lines              *atomic.Int64 // the crawler's count of all lines read (nil: none)
 	yielding           atomic.Bool
 	limited            atomic.Int32
 }
@@ -202,7 +208,7 @@ type progress struct {
 func NewCrawler(st *Store, cfg nntp.Config, host string, maxConns int, dates func(string) search.DateCache) *Crawler {
 	c := &Crawler{Store: st, NNTP: cfg, Host: host, MaxConns: maxConns, Dates: dates, wake: make(chan struct{}, 1),
 		cancels: map[int]context.CancelFunc{}, live: map[int]*progress{}, points: map[string][]search.DatePoint{},
-		netCh: make(chan struct{}, 1)}
+		netCh: make(chan struct{}, 1), pools: map[*pool.Pool]string{}}
 	c.conns.Store(int32(maxConns)) // all of them: a search from a link still gets its own (share)
 	return c
 }
@@ -496,6 +502,143 @@ func (c *Crawler) Cancel(id int) {
 	c.saveQueue()
 }
 
+// Hold stops the whole queue: running jobs are paused (the days read are kept) and no job
+// starts until Release. It outlasts a restart of the index.
+func (c *Crawler) Hold() {
+	c.mu.Lock()
+	c.hold.Store(true)
+	for _, j := range c.jobs {
+		if j.State == StateRunning {
+			j.pausing, j.held = true, true
+			if f := c.cancels[j.ID]; f != nil {
+				f()
+			}
+		}
+	}
+	c.saveQueue()
+	c.mu.Unlock()
+	if c.QueueFile != "" {
+		os.WriteFile(c.QueueFile+".hold", []byte("held\n"), 0o644)
+	}
+}
+
+// Release lets the queue run again; the jobs Hold paused are queued again (those paused
+// one by one stay paused).
+func (c *Crawler) Release() {
+	c.mu.Lock()
+	c.hold.Store(false)
+	for _, j := range c.jobs {
+		if j.held {
+			j.held = false
+			if j.State == StatePaused {
+				j.State, j.Note = StateQueued, ""
+			}
+		}
+	}
+	c.saveQueue()
+	c.mu.Unlock()
+	if c.QueueFile != "" {
+		os.Remove(c.QueueFile + ".hold")
+	}
+	c.signal()
+}
+
+// Held: the queue is held (Hold).
+func (c *Crawler) Held() bool { return c.hold.Load() }
+
+// MoveUp moves a waiting job (queued or paused) before the waiting job ahead of it.
+func (c *Crawler) MoveUp(id int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	waiting := func(j *Job) bool { return j.State == StateQueued || j.State == StatePaused }
+	prev := -1
+	for i, j := range c.jobs {
+		if !waiting(j) {
+			continue
+		}
+		if j.ID == id {
+			if prev >= 0 {
+				c.jobs[prev], c.jobs[i] = c.jobs[i], c.jobs[prev]
+			}
+			break
+		}
+		prev = i
+	}
+	c.saveQueue()
+}
+
+// ClearFinished forgets the jobs that ended (done, cancelled, failed).
+func (c *Crawler) ClearFinished() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	keep := c.jobs[:0]
+	for _, j := range c.jobs {
+		if j.State == StateQueued || j.State == StateRunning || j.State == StatePaused {
+			keep = append(keep, j)
+		}
+	}
+	clear(c.jobs[len(keep):])
+	c.jobs = keep
+}
+
+// Writing reports whether a running job may still write days of the group's month (a
+// read, a check or a take from the network).
+func (c *Crawler) Writing(group, month string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, j := range c.jobs {
+		if j.State == StateRunning && strings.EqualFold(j.Group, group) && (j.Kind == KindCrawl || j.Kind == KindCheck || j.Kind == KindFetch) &&
+			(j.Month == "" || j.Month == month) {
+			return true
+		}
+	}
+	return false
+}
+
+// CancelWaiting drops every waiting job (queued or paused); running ones go on.
+func (c *Crawler) CancelWaiting() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, j := range c.jobs {
+		if j.State == StateQueued || j.State == StatePaused {
+			j.State, j.Ended, j.held = StateCancelled, c.now(), false
+		}
+	}
+	c.saveQueue()
+}
+
+// Stats is the index's work now, for a throughput display: counters since the start (the
+// page takes differences) and the connections open.
+type Stats struct {
+	At      int64   `json:"at"`      // Unix milliseconds
+	Lines   int64   `json:"lines"`   // overview lines read
+	Bytes   int64   `json:"bytes"`   // bytes received from the news servers
+	Open    int     `json:"open"`    // connections open now
+	Allowed int     `json:"allowed"` // connections the jobs may use
+	CPU     float64 `json:"cpu"`     // CPU seconds of the program (0 = not known here)
+	Cores   int     `json:"cores"`
+	Held    bool    `json:"held"`
+}
+
+// Stats returns the counters.
+func (c *Crawler) Stats() Stats {
+	s := Stats{At: c.now().UnixMilli(), Lines: c.lines.Load(), CPU: cpuSeconds(), Cores: runtime.NumCPU(), Held: c.hold.Load()}
+	for _, b := range c.backends() {
+		s.Bytes += b.Read()
+		s.Allowed += int(b.conns.Load())
+	}
+	c.mu.Lock()
+	pools := make([]*pool.Pool, 0, len(c.pools))
+	for pl := range c.pools {
+		pools = append(pools, pl)
+	}
+	c.mu.Unlock()
+	for _, pl := range pools {
+		s.Open += pl.Stats().Open
+	}
+	return s
+}
+
 // queued is a job of the queue file.
 type queued struct {
 	Kind   string `json:"kind"`
@@ -505,6 +648,7 @@ type queued struct {
 	Server string `json:"server,omitempty"`
 	Again  bool   `json:"again,omitempty"`
 	Paused bool   `json:"paused,omitempty"`
+	Held   bool   `json:"held,omitempty"` // paused by Hold
 }
 
 // saveQueue writes the jobs not over (waiting, paused, running: to run again) to QueueFile.
@@ -518,7 +662,7 @@ func (c *Crawler) saveQueue() {
 		switch j.State {
 		case StateQueued, StatePaused, StateRunning:
 			q = append(q, queued{Kind: j.Kind, Group: j.Group, Month: j.Month, Day: j.Day, Server: j.Server,
-				Again: j.Again, Paused: j.State == StatePaused || j.pausing})
+				Again: j.Again, Paused: j.State == StatePaused || j.pausing, Held: j.held})
 		}
 	}
 	b, err := json.Marshal(q)
@@ -535,6 +679,9 @@ func (c *Crawler) saveQueue() {
 func (c *Crawler) LoadQueue() int {
 	if c.QueueFile == "" {
 		return 0
+	}
+	if _, err := os.Stat(c.QueueFile + ".hold"); err == nil {
+		c.hold.Store(true) // held when the index ended: still held
 	}
 	b, err := os.ReadFile(c.QueueFile)
 	if err != nil {
@@ -559,7 +706,7 @@ func (c *Crawler) LoadQueue() int {
 		j := &Job{ID: c.nextID, Kind: x.Kind, Group: x.Group, Month: x.Month, Day: x.Day, Server: x.Server,
 			Again: x.Again, State: StateQueued}
 		if x.Paused {
-			j.State = StatePaused
+			j.State, j.held = StatePaused, x.Held
 		}
 		c.jobs = append(c.jobs, j)
 		n++
@@ -702,6 +849,10 @@ func (c *Crawler) runOn(ctx context.Context, b *Backend, lane int) {
 	// is left, and lowering the limit (a search from a link) closes the idle ones at once
 	pl := pool.New(pool.Config{MaxConns: max(1, most), IdleClose: time.Minute, NNTP: b.NNTP})
 	defer pl.Close()
+	c.mu.Lock()
+	c.pools[pl] = b.Host
+	c.mu.Unlock()
+	defer func() { c.mu.Lock(); delete(c.pools, pl); c.mu.Unlock() }()
 	for {
 		j := c.next(b, lane)
 		if j == nil {
@@ -722,7 +873,7 @@ func (c *Crawler) runOn(ctx context.Context, b *Backend, lane int) {
 		hctx, hard := context.WithCancel(context.WithoutCancel(ctx))
 		stopDrain := context.AfterFunc(jctx, func() { time.AfterFunc(drainGrace, hard) })
 		jctx = withHard(jctx, hctx)
-		p := &progress{}
+		p := &progress{lines: &c.lines}
 		c.mu.Lock()
 		c.cancels[j.ID] = cancel
 		c.live[j.ID] = p
@@ -818,6 +969,9 @@ func (c *Crawler) reading(b *Backend) bool {
 func (c *Crawler) next(b *Backend, lane int) *Job {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.hold.Load() {
+		return nil
+	}
 	for _, forced := range []bool{true, false} {
 		for _, j := range c.jobs {
 			if j.State == StateQueued && (j.forced || !forced) && laneOf(j) == lane && b.canRun(j) && c.preferred(j, b) {

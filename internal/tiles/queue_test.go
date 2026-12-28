@@ -1,0 +1,151 @@
+package tiles
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/baunauhau/nzblnk-turbo/internal/testkit"
+)
+
+func waitState(t *testing.T, cr *Crawler, id int, state string) {
+	t.Helper()
+	deadline := time.Now().Add(60 * time.Second)
+	for time.Now().Before(deadline) {
+		for _, j := range cr.Jobs() {
+			if j.ID == id && j.State == state {
+				return
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("job %d not %s: %+v", id, state, cr.Jobs())
+}
+
+// TestHoldRelease: Hold pauses the running job and starts no other, also after a restart;
+// Release runs them again. The counters move while a job reads.
+func TestHoldRelease(t *testing.T) {
+	var slow atomic.Bool
+	slow.Store(true)
+	cr, st, _ := crawlServer2(t, testkit.Faults{DelayFor: func(_, cmd string, first, last int) time.Duration {
+		if slow.Load() && cmd == "XOVER" {
+			return 100 * time.Millisecond
+		}
+		return 0
+	}})
+	queue := filepath.Join(t.TempDir(), "index-queue.json")
+	cr.QueueFile = queue
+	a, err := cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016-08-03"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016-08-04"})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { cr.Run(ctx); close(done) }()
+	waitState(t, cr, a[0].ID, StateRunning)
+	cr.Hold()
+	waitState(t, cr, a[0].ID, StatePaused)
+	time.Sleep(200 * time.Millisecond)
+	for _, j := range cr.Jobs() {
+		if j.State == StateRunning {
+			t.Fatalf("a job runs while held: %+v", j)
+		}
+	}
+	if s := cr.Stats(); !s.Held || s.Cores < 1 || s.Allowed < 1 {
+		t.Fatalf("stats %+v", s)
+	}
+	cancel()
+	<-done
+
+	// a restart: still held, the job paused by Hold is held too
+	n := NewCrawler(st, cr.NNTP, cr.Host, cr.MaxConns, cr.Dates)
+	n.Now, n.QueueFile = cr.Now, queue
+	if got := n.LoadQueue(); got != 2 || !n.Held() {
+		t.Fatalf("%d jobs loaded, held %v", got, n.Held())
+	}
+	slow.Store(false)
+	ctx, cancel = context.WithCancel(context.Background())
+	defer cancel()
+	go n.Run(ctx)
+	time.Sleep(200 * time.Millisecond)
+	for _, j := range n.Jobs() {
+		if j.State == StateRunning || j.State == StateDone {
+			t.Fatalf("a job ran while held after the restart: %+v", j)
+		}
+	}
+	n.Release()
+	if _, err := os.Stat(queue + ".hold"); !os.IsNotExist(err) {
+		t.Fatal("the hold mark stays after Release")
+	}
+	for _, j := range waitJobs(t, n) {
+		if j.State != StateDone {
+			t.Fatalf("after Release: %+v", j)
+		}
+	}
+	if s := n.Stats(); s.Lines == 0 || s.Bytes == 0 || s.Held {
+		t.Fatalf("stats after the reads %+v", s)
+	}
+	_ = b
+}
+
+// TestQueueOrder: MoveUp swaps with the waiting job ahead; ClearFinished and
+// CancelWaiting.
+func TestQueueOrder(t *testing.T) {
+	cr, _ := crawlServer(t)
+	var ids []int
+	for _, d := range []string{"2016-08-03", "2016-08-04", "2016-08-05"} {
+		js, err := cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: d})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, js[0].ID)
+	}
+	cr.Pause(ids[1])
+	cr.MoveUp(ids[2])
+	cr.MoveUp(ids[0]) // the first: stays
+	order := func() (o []int) {
+		for _, j := range cr.Jobs() {
+			o = append(o, j.ID)
+		}
+		return
+	}
+	if o := order(); o[0] != ids[0] || o[1] != ids[2] || o[2] != ids[1] {
+		t.Fatalf("order %v, want %v %v %v", o, ids[0], ids[2], ids[1])
+	}
+	cr.Cancel(ids[0])
+	cr.ClearFinished()
+	if o := order(); len(o) != 2 {
+		t.Fatalf("after clearing: %v", o)
+	}
+	cr.CancelWaiting()
+	for _, j := range cr.Jobs() {
+		if j.State != StateCancelled {
+			t.Fatalf("%+v", j)
+		}
+	}
+}
+
+// TestLargestGroups: the server's groups by size, kept for a day.
+func TestLargestGroups(t *testing.T) {
+	cr, _ := crawlServer(t)
+	dir := t.TempDir()
+	l := cr.LargestGroups(context.Background(), dir, 50)
+	if l.Error != "" || len(l.Groups) != 1 || l.Groups[0].Name != "alt.binaries.test" || l.Groups[0].Articles != 100_000 {
+		t.Fatalf("%+v", l)
+	}
+	files, _ := filepath.Glob(filepath.Join(dir, "groups-*.json"))
+	if len(files) != 1 {
+		t.Fatalf("kept: %v", files)
+	}
+	cr.NNTP.Addr = "127.0.0.1:1" // the kept list, without asking
+	for _, b := range cr.backends() {
+		b.NNTP.Addr = "127.0.0.1:1"
+	}
+	if l := cr.LargestGroups(context.Background(), dir, 50); l.Error != "" || len(l.Groups) != 1 {
+		t.Fatalf("from the file: %+v", l)
+	}
+}

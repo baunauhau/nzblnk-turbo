@@ -33,6 +33,7 @@ type ViewGroup struct {
 	Articles  []float64 `json:"articles"`   // estimated articles per month (0 = unknown or none)
 	Rough     []bool    `json:"rough"`      // the estimate interpolates over more than a month
 	Days      []uint64  `json:"days"`       // days read: bit d-1 = day d (UTC)
+	Peer      []uint64  `json:"peer"`       // of them, days taken from another computer
 	Dated     []uint64  `json:"dated"`      // days with a date point in every slot of the cache (of the server with the most), same bits
 	DatedSome []uint64  `json:"dated_some"` // days with a date point in some slots
 	// Slots: per month, hex of a byte per day (bit s = a date point in slot s of the day,
@@ -101,7 +102,7 @@ func BuildView(st *Store, cacheDir string, connections int, now time.Time, live 
 		g := groups[name]
 		if g == nil {
 			g = &ViewGroup{Name: name, Articles: make([]float64, n), Rough: make([]bool, n), Days: make([]uint64, n), Dated: make([]uint64, n), DatedSome: make([]uint64, n), Slots: make([]string, n),
-				Imported: make([]bool, n), NameDays: make([]uint64, n), Records: make([]int, n), Bytes: make([]int64, n)}
+				Imported: make([]bool, n), NameDays: make([]uint64, n), Records: make([]int, n), Bytes: make([]int64, n), Peer: make([]uint64, n)}
 			groups[name] = g
 		}
 		return g
@@ -199,6 +200,7 @@ func BuildView(st *Store, cacheDir string, connections int, now time.Time, live 
 		}
 		g := get(t.Group)
 		g.Days[i] = t.Days
+		g.Peer[i] = t.PeerDays
 		g.Imported[i] = t.Imported
 		g.NameDays[i] = t.NameDays
 		g.Records[i] += t.Records
@@ -238,7 +240,7 @@ func (v *View) AddNetworkAll(have map[TileKey]NetDays, dates map[string][]NetDat
 			n := v.Months
 			v.Groups = append(v.Groups, ViewGroup{Name: name, Articles: make([]float64, n), Rough: make([]bool, n), Days: make([]uint64, n),
 				Dated: make([]uint64, n), DatedSome: make([]uint64, n), Slots: make([]string, n), Imported: make([]bool, n),
-				NameDays: make([]uint64, n), Records: make([]int, n), Bytes: make([]int64, n), NamesPerArticle: defaultNamesPerArticle})
+				NameDays: make([]uint64, n), Records: make([]int, n), Bytes: make([]int64, n), Peer: make([]uint64, n), NamesPerArticle: defaultNamesPerArticle})
 			gi = len(v.Groups) - 1
 			idx[name] = gi
 		}
@@ -428,6 +430,72 @@ func Handler(st *Store, cacheDir string, cr *Crawler, quit func()) http.Handler 
 			writeJSON(w, cr.Jobs())
 		})
 	}
+	// the whole queue: hold and release, order, clearing; the throughput counters
+	for _, act := range []string{"hold", "release", "clear", "cancel-waiting"} {
+		mux.HandleFunc("POST /api/queue/"+act, func(w http.ResponseWriter, r *http.Request) {
+			if cr == nil {
+				http.Error(w, "no news server set up", http.StatusConflict)
+				return
+			}
+			switch act {
+			case "hold":
+				cr.Hold()
+			case "release":
+				cr.Release()
+			case "clear":
+				cr.ClearFinished()
+			default:
+				cr.CancelWaiting()
+			}
+			writeJSON(w, cr.Jobs())
+		})
+	}
+	mux.HandleFunc("POST /api/jobs/{id}/up", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.Atoi(r.PathValue("id"))
+		if err != nil || cr == nil {
+			http.Error(w, "no such job", http.StatusNotFound)
+			return
+		}
+		cr.MoveUp(id)
+		writeJSON(w, cr.Jobs())
+	})
+	// forget a day or a month: its names and marks from reads and the network go (as if
+	// never read), e.g. a day read by mistake
+	mux.HandleFunc("POST /api/forget", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Group, Span string }
+		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil || !safeGroup.MatchString(req.Group) {
+			http.Error(w, "a group and a day (YYYY-MM-DD) or month (YYYY-MM)", http.StatusBadRequest)
+			return
+		}
+		month, days, ok := forgetSpan(req.Span)
+		if !ok {
+			http.Error(w, "not a day (YYYY-MM-DD) or month (YYYY-MM): "+req.Span, http.StatusBadRequest)
+			return
+		}
+		if cr != nil && cr.Writing(req.Group, month) {
+			http.Error(w, "a job is reading this month right now: pause or cancel it first", http.StatusConflict)
+			return
+		}
+		if err := st.Forget(req.Group, month, days); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, map[string]string{"forgot": req.Span})
+	})
+	mux.HandleFunc("GET /api/stats", func(w http.ResponseWriter, r *http.Request) {
+		if cr == nil {
+			writeJSON(w, Stats{At: time.Now().UnixMilli()})
+			return
+		}
+		writeJSON(w, cr.Stats())
+	})
+	mux.HandleFunc("GET /api/groups", func(w http.ResponseWriter, r *http.Request) {
+		if cr == nil {
+			writeJSON(w, GroupList{})
+			return
+		}
+		writeJSON(w, cr.LargestGroups(r.Context(), cacheDir, 50))
+	})
 	mux.HandleFunc("GET /api/ping", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, PingAnswer) })
 	mux.HandleFunc("POST /api/quit", func(w http.ResponseWriter, r *http.Request) {
 		if quit == nil {
@@ -497,4 +565,15 @@ func Serve(ctx context.Context, port int, h http.Handler, ready func(url string)
 		return err
 	}
 	return nil
+}
+
+// forgetSpan: the month and its day bits of "YYYY-MM-DD" or "YYYY-MM" (all days).
+func forgetSpan(span string) (string, uint64, bool) {
+	if t, err := time.Parse("2006-01-02", span); err == nil {
+		return span[:7], 1 << (t.Day() - 1), true
+	}
+	if _, err := time.Parse("2006-01", span); err == nil {
+		return span, 1<<31 - 1, true
+	}
+	return "", 0, false
 }

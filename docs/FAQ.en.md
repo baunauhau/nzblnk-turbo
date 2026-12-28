@@ -672,17 +672,27 @@ repeated. The caches are in the cache folder
 ### The local index in the browser
 
 The menu entry **nzblnk-turbo index** (or `nzblnk-turbo --index`) shows the local index on
-a page in your browser: one row per group, a dot per month, green where days are read, and
-the space it takes now and about with every day read. Click a group, a year or a month to
-read more of it from your news server (a day, a month, a year or all); the jobs run one
-after the other, can be paused, and what is done stays. The queue outlives a restart of
+a page in your browser: one row per group, the largest first, with its articles and the
+space it takes now and about with every day read. Each month is a column of three small
+squares (days 1–10, 11–20, 21–end): green where the days are read here, yellow where they
+were copied from another computer of the network, blue where the network has days that are
+missing here (dim: only some of the days); blue goes over yellow, yellow over green. Grey
+marks articles known on the server (there could be data), black nothing known. Click a
+year in a row: its twelve months appear below side by side, each day a square, with the
+buttons that read more from your news server (a day, a month, a year or all). The tab
+**Jobs** lists the jobs: they run one after the other, can be moved up, paused (also all
+at once: **pause all jobs**, which stays so after a restart) and what is done stays; above
+them the headers read per second of the last 10 minutes. **✕ forget** takes a day or a
+month out of the index again, as if never read (e.g. a day read by mistake); the names
+from your searches stay. "add a group" offers the 50 largest groups of your server. The queue outlives a restart of
 the index: jobs waiting and paused come back as they were, a running one waits again and
 reads the days left. While a link is searched, the index
 gives the search all but 2 connections. The page works only on this machine. Closing the
 window of the index ends it; started again from the menu while it runs, it only opens the
 page.
 
-Group and year combine: a click sets the selection, a second click takes it away. Buttons
+A click sets the selection, a second click takes it away; a year above the rows selects it
+in all groups. Buttons
 with 📥 read post names, buttons with 📅 only date points: "map months" finds where the
 months start (article counts), "map days" makes a point every 3 hours of each day. With
 them the direct search finds its time window faster (in the median about 2 instead of 4
@@ -754,8 +764,8 @@ name = server                           ; what it calls itself to the others
 
 The connection is not encrypted: over the internet, use an SSH tunnel
 (`ssh -L 8091:127.0.0.1:8091 host`). Only days an index read itself or received are
-given, never the names and times of your searches. On the index page the second row of
-each group shows what the others have (░ days missing here); the 🌐 buttons take a day,
+given, never the names and times of your searches. On the index page blue marks what the
+others have and is missing here, yellow what was copied from them; the 🌐 buttons take a day,
 month, year or the whole group as a job, in both directions. 📅🌐 takes a group's date
 points (per server): they fill only empty 3-hour slots, your own stay. Date points also
 come from your searches (they tell where a search looked): share them only between your

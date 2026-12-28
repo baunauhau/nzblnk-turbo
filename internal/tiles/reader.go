@@ -200,12 +200,17 @@ func readChunks(ctx context.Context, pl *pool.Pool, group string, ranges []nntp.
 		n := int64(0)
 		// the progress of the part (the most any copy read), shared by all readers: every
 		// 256 lines and at the end, not per line
+		reported := int64(0)
 		report := func() {
 			for d := pt.done.Load(); n > d; d = pt.done.Load() {
 				if pt.done.CompareAndSwap(d, n) {
 					p.read.Add(n - d)
 					break
 				}
+			}
+			if p.lines != nil { // every line read counts here (also of a copy that loses)
+				p.lines.Add(n - reported)
+				reported = n
 			}
 		}
 		var names nameCache

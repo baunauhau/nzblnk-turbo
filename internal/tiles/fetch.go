@@ -84,6 +84,9 @@ func (c *Crawler) netWake() <-chan struct{} { return c.netCh }
 func (c *Crawler) nextNet() *Job {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.hold.Load() {
+		return nil
+	}
 	for _, forced := range []bool{true, false} {
 		for _, j := range c.jobs {
 			if j.State == StateQueued && (j.forced || !forced) && laneOf(j) == laneNet {

@@ -20,26 +20,50 @@ button:disabled{color:#666;border-color:#333;cursor:default}
 #hits{white-space:pre-wrap}
 .drow{display:flex;gap:14px;align-items:center;margin:5px 0;white-space:normal} .dl{flex:none;width:7ch;color:var(--dim)} .ds{flex:none;white-space:pre} .db{display:flex;flex-wrap:wrap;gap:4px 6px;align-items:center}
 #tip{position:fixed;display:none;pointer-events:none;background:#222;border:1px solid #555;padding:2px 6px;z-index:9;white-space:pre}
+.tabs{display:flex;align-items:flex-end;border-bottom:1px solid var(--rule);margin-top:10px;flex-wrap:wrap}
+.tab{padding:5px 14px;cursor:pointer;color:#aaa;border:1px solid transparent;border-bottom:none;margin-bottom:-1px;background:none;font:inherit}
+.tab.on{color:#eee;border-color:var(--rule);background:var(--bg)}
+#stats{margin-left:auto;display:flex;gap:14px;align-items:center;padding:3px 0;flex-wrap:wrap} #stats b{color:#eee;font-weight:normal}
+#hold.held{color:#111;background:var(--part);border-color:var(--part)}
+#glist{max-height:64vh;overflow:auto;border:1px solid var(--rule);margin-top:10px}
+.ghead{position:sticky;top:0;background:var(--bg);display:flex;padding:4px 8px;border-bottom:1px solid var(--rule);z-index:2;color:#888}
+.grow{display:flex;align-items:center;padding:3px 8px;border-bottom:1px solid #1b1b1b}
+.gname{width:232px;flex:none;cursor:pointer;display:flex;flex-direction:column;overflow:hidden;white-space:nowrap} .gname:hover .n{color:var(--sel)} .gname.on .n{color:#ff8a3d} .gname .n{color:#ddd}
+.yh{width:64px;flex:none;cursor:pointer} .yh:hover{color:var(--sel)} .yh.on{color:#ff8a3d}
+svg.gm{display:block;cursor:pointer;flex:none}
+.legend{display:flex;gap:14px;flex-wrap:wrap;align-items:center;color:#888;margin:8px 0} .legend i{display:inline-block;width:9px;height:9px;margin-right:5px;vertical-align:-1px}
+.yd{display:flex;gap:10px;align-items:flex-start;margin:8px 0 10px;white-space:normal} .yl{width:5ch;color:#aaa;padding-top:15px} .mb{display:flex;flex-direction:column;gap:2px}
+.ml{color:#777;font-size:10px;letter-spacing:.1em;cursor:pointer;margin-bottom:2px} .ml:hover{color:var(--sel)} .dr{display:flex;gap:1px} .dq{width:7px;height:7px;cursor:pointer;box-sizing:border-box} .dq.on{outline:2px solid #ff6a00} .dq.q{outline:1px solid var(--part)}
+table.jt{border-collapse:separate;border-spacing:0;width:100%;margin:4px 0 14px;white-space:nowrap} .jt th{color:#888;font-weight:normal;text-align:left;padding:3px 8px;border-bottom:1px solid var(--rule)} .jt td{padding:3px 8px;border-bottom:1px solid #1d1d1d}
+.jt tbody tr:last-child td{border-bottom:none} .jh{margin-top:6px}
+.pbar{display:inline-block;width:120px;height:6px;background:#2a2a2a;vertical-align:middle;margin-right:6px} .pbar>span{display:block;height:6px;background:var(--full)}
 #daymap{margin-top:6px} .dmg{position:relative;margin:6px 0 2px} .dmg canvas{display:block;image-rendering:pixelated} .dmg canvas.glow{position:absolute;left:0;pointer-events:none}
 </style></head><body>
 <pre id="gone" class="box bad" style="display:none">The index has stopped (its window was closed, or stop was pressed): this page does nothing any more.
 Start it again from the menu (nzblnk-turbo index) or with: nzblnk-turbo --index</pre>
 <pre id="top">loading …</pre>
+<div class="tabs"><button class="tab" id="tab-groups">Groups</button><button class="tab" id="tab-jobs">Jobs</button>
+<span id="stats"></span></div>
+<div id="pane-groups">
 <div class="row">
 <pre class="box">find a header
 <input id="q" size="48" placeholder="header from an nzblnk link"> <button id="go">look up</button>
 <span id="hits" class="dim">Looks only in the tiles on this machine; nothing leaves it.</span></pre>
 <pre class="box">add a group
-<input id="ng" size="28" placeholder="alt.binaries.…"> <button id="add">📅 map its months</button></pre>
+<input id="ng" size="34" list="topg" placeholder="a name, or pick one of the largest"> <button id="add">📅 map its months</button>
+<span id="topinfo" class="dim">the 50 largest groups of the server: click the field</span><datalist id="topg"></datalist>
+show <input id="gf" size="20" placeholder="filter the groups"></pre>
 <pre class="box">all groups
 <button id="mapall" disabled>📅 map the months of all groups</button> <button id="netdatesall" style="display:none"></button>
 <span class="dim">article counts per month (a few minutes each;
 searches then find their window faster)</span></pre>
 </div>
-<pre id="map"></pre><div id="tip"></div>
+<div id="glist"></div><div id="legend" class="legend"></div>
+<pre id="detail" class="box">Click a year in a group's row for its days, a group name for the group, a year above the rows for that year in all groups.</pre>
 <pre class="box" id="dmbox"><button id="dmtoggle">🗺 day map</button>  <span id="dminfo" class="dim">every day of every group as a cell (a row per year; its 8 pixel rows are the 3-hour date slots): what was just read or dated lights up</span><div id="daymap"></div></pre>
-<pre id="detail" class="box">Click a month, a group name or a year (group and year combine).</pre>
-<pre id="jobs" class="box"></pre>
+</div>
+<div id="pane-jobs" style="display:none"><div id="tput" class="box" style="white-space:normal"></div><div id="jobs"></div></div>
+<div id="tip"></div>
 <script>
 let V = null, sel = null, J = [], lastDone = 0;
 const $ = id => document.getElementById(id);
@@ -120,17 +144,48 @@ function mapAllBtn() {
 const spaceNote = g => `space now ${size(sum(g.bytes))}; with every day read about ${size(g.need)}: ~${num(sum(g.articles))} articles × ` +
   `${(g.names_per_article * 1000).toFixed(2)} names kept per 1,000 articles (${g.names_per_article === 0.003 ? 'assumed: nothing read yet' : 'measured on the days read'}) × 10 bytes a name. ` +
   `Reading it all downloads about ${size(sum(g.articles) * BYTES_PER_LINE)} of overview lines.`;
+// ---- the colours of the days: read here, copied from the network, on the network only,
+// names from searches only, articles known (could be data), nothing known
+const COL = {g: '#6c6', gd: '#3d6b3d', y: '#e0b84a', yd: '#7a6428', b: '#7fa6d9', bd: '#3f5675', k: '#2c2c2c', n: '#181818'};
+const MON = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+const todayISO = () => new Date().toISOString().slice(0, 10);
+// dayState: g read here (y: copied from the network), b on the network only, h names from
+// your searches only, k articles known, n nothing known (or not over yet)
+function dayState(g, m, d, today) {
+  if (m < 0 || m >= V.months || d > daysIn(m) || `${ym(m)}-${String(d).padStart(2, '0')}` >= today) return 'n';
+  const b = 1 << (d - 1);
+  if (g.days[m] & b) return g.peer && g.peer[m] & b ? 'y' : 'g';
+  if (g.net && g.net[m] & b) return 'b';
+  if (g.name_days[m] & b) return 'h';
+  return g.articles[m] > 0 ? 'k' : 'n';
+}
+// thirdColour: a square of the overview, days a..b of month m: blue over yellow over green,
+// bright when every day of it (that is over) is so
+function thirdColour(g, m, a, b, today) {
+  let n = 0, c = {g: 0, y: 0, b: 0, h: 0, k: 0, n: 0};
+  for (let d = a; d <= b; d++) {
+    if (m >= V.months || d > daysIn(m) || `${ym(m)}-${String(d).padStart(2, '0')}` >= today) continue;
+    n++;
+    c[dayState(g, m, d, today)]++;
+  }
+  if (!n) return null;
+  if (c.b) return c.b === n ? COL.b : COL.bd;
+  if (c.y) return c.y === n ? COL.y : COL.yd;
+  if (c.g) return c.g === n ? COL.g : COL.gd;
+  if (c.h) return COL.gd;
+  return c.k ? COL.k : null;
+}
+const YW = 64, SQ = 4, ROWH = 18; // a year's width, a square, a row's canvas height
+// the years of the rows: to the next one (room for it when it comes)
+const years = () => { const y0 = +V.first.slice(0, 4); return [...Array(Math.ceil(V.months / 12) + 1).keys()].map(i => y0 + i); };
+let gFilter = '';
 function render() {
-  const label = g => `${abbrev(g.name)} (${num(sum(g.articles)).replace(' ', '')})`;
-  const SW = 22; // the space column
-  const HEAD = 'group (# articles)';
-  const W = Math.min(26, Math.max(HEAD.length, ...V.groups.map(g => label(g).length)));
   let bytes = 0, need = 0, all = 0;
   for (const g of V.groups) { bytes += sum(g.bytes); need += g.need; all += sum(g.articles); }
   $('top').innerHTML =
 `<b>nzblnk-turbo index</b>  <span class="dim">the post names your searches and reads saw, by group and day</span>  <button id="quit">stop the index</button>
 ${V.groups.length} groups · ~${num(all)} articles · ${size(bytes)} / ~${size(need)} · ` +
-    (V.crawl ? `reading with <input id="conns" size="2" value="${V.connections}"> of ${V.max_conns} connections (~${V.rate} articles/s each)` : '<span class="bad">no news server set up: reading is off</span>') +
+    (V.crawl ? `reading with <input id="conns" size="2" value="${V.connections}"> of ${V.max_conns} connections` : '<span class="bad">no news server set up: reading is off</span>') +
     (V.servers && V.servers.length > 1 ? `\nservers: ` + V.servers.map((s, i) => `${esc(s.host)} (${i ? s.conns + ' connections, ' : ''}${size(s.read)} read${s.budget ? ` of ${size(s.budget)}` : ''})`).join(' · ') +
       `   📅 dates on: <select id="dsrv">${V.servers.map(s => `<option${s.host === dateServer ? ' selected' : ''}>${esc(s.host)}</option>`).join('')}</select> <span class="dim">(reads run on all)</span>` : '') + peersLine();
   $('quit').onclick = async () => {
@@ -141,92 +196,123 @@ ${V.groups.length} groups · ~${num(all)} articles · ${size(bytes)} / ~${size(n
   if ($('dsrv')) $('dsrv').onchange = e => { dateServer = e.target.value; load(); };
   if (V.crawl) $('conns').onchange = async e => { const n = await post('api/connections', {N: +e.target.value}); if (n) { V.connections = n; e.target.value = n; detail(); } };
   mapAllBtn();
-  const yrs = Math.ceil(V.months / 12);
-  let s = `<span class="dim">${HEAD.padEnd(W)} ${'space (now / all days)'.padStart(SW)}  `;
-  s += '</span>';
-  for (let y = 0; y < yrs; y++) {
-    const yr = String(+V.first.slice(0, 4) + y), on = sel && sel.year === yr ? ' on' : '';
-    // the whole column (12 months and the gap) is the year's button
-    s += `<span class="yr${on}" data-y="${yr}" title="select ${yr} (click again to drop the year)">${yr.padEnd(13)}</span>`;
+  const ys = years(), list = $('glist'), keep = list.scrollTop;
+  const selYear = sel && sel.year ? +sel.year : 0;
+  let h = `<div class="ghead"><span style="width:232px;flex:none" title="articles on the server · the space the index takes now / with every day read">group · articles · space</span>` +
+    ys.map(y => `<span class="yh${sel && sel.g === null && selYear === y ? ' on' : ''}" data-y="${y}" title="${y} in all groups">${y}</span>`).join('') + '</div>';
+  // the largest first
+  const order = V.groups.map((g, gi) => gi).filter(gi => !gFilter || V.groups[gi].name.includes(gFilter))
+    .sort((a, b) => sum(V.groups[b].articles) - sum(V.groups[a].articles));
+  for (const gi of order) {
+    const g = V.groups[gi], on = sel && sel.g === gi && !sel.year && sel.month === null ? ' on' : '';
+    h += `<div class="grow"><span class="gname${on}" data-g="${gi}" title="${esc(g.name)}: the group's actions (click again to drop it)">` +
+      `<span class="n">${esc(g.name)}</span><span class="dim" title="${esc(spaceNote(g))}">~${num(sum(g.articles))} · ${size(sum(g.bytes))} / ~${size(g.need)}</span></span>` +
+      `<canvas class="gm" data-gi="${gi}" width="${ys.length * YW}" height="${ROWH}" style="width:${ys.length * YW}px;height:${ROWH}px"></canvas></div>`;
   }
-  s += '\n';
-  const rule = `<span class="rule">${'─'.repeat(W + SW + 3 + yrs * 13)}</span>\n`;
-  s += rule;
-  V.groups.forEach((g, gi) => {
-    // the whole box (name, articles, space) opens the group's actions
-    let a = `<span class="g${sel && sel.g === gi && sel.month === null ? ' on' : ''}" data-g="${gi}" title="${esc(g.name)}: group actions (click again to drop the group)">${esc(label(g).slice(0, W).padEnd(W))} ` +
-      `<span class="dim" title="${esc(spaceNote(g))}">${(size(sum(g.bytes)) + ' / ~' + size(g.need)).padStart(SW)}</span></span>  `;
-    for (let m = 0; m < V.months; m++) {
-      const on = sel && (sel.g === gi || sel.g === null) && sel.months.includes(m) ? ' on' : '';
-      const has = g.articles[m] > 0, f = share(g, m);
-      let ch = has ? (dayDated(g, m) ? '•' : '·') : ' ', c = g.rough[m] ? 'rough' : 'dot';
-      if (f === 1) { ch = '█'; c = 'full'; } else if (f > 0 || g.imported[m]) { ch = '▒'; c = 'half'; }
-      a += `<span class="cell ${c}${on}" data-g="${gi}" data-m="${m}">${ch}</span>`;
-      if (m % 12 === 11) a += ' ';
+  if (!order.length) h += `<div class="grow dim">${V.groups.length ? 'no group matches the filter' : 'no group yet: add one above'}</div>`;
+  list.innerHTML = h;
+  list.scrollTop = keep;
+  const today = todayISO(), dpr = window.devicePixelRatio || 1;
+  list.querySelectorAll('canvas.gm').forEach(cv => {
+    const gi = +cv.dataset.gi, g = V.groups[gi];
+    cv.width = ys.length * YW * dpr; cv.height = ROWH * dpr;
+    const cx = cv.getContext('2d');
+    cx.scale(dpr, dpr);
+    for (let m = 0; m < ys.length * 12; m++) {
+      const x = Math.floor(m / 12) * YW + 2 + (m % 12) * (SQ + 1);
+      [[1, 10], [11, 20], [21, 31]].forEach(([a, b], r) => {
+        const c = thirdColour(g, m, a, b, today);
+        if (!c) return;
+        cx.fillStyle = c;
+        cx.fillRect(x, 2 + r * (SQ + 1), SQ, SQ);
+      });
     }
-    s += a + '\n';
-    if (V.network) {
-      const nn = netNewIn(g, [...Array(V.months).keys()]);
-      let b = `<span class="g" data-g="${gi}" title="the network: what the other computers have">${''.padEnd(W)} <span class="dim">${(nn ? `network: ${nn} days new` : 'network').padStart(SW)}</span></span>  `;
-      for (let m = 0; m < V.months; m++) {
-        const on = sel && (sel.g === gi || sel.g === null) && sel.months.includes(m) ? ' on' : '';
-        const net = g.net ? g.net[m] : 0, nw = netNew(g, m);
-        // what the others have, whether taken already or not (the buttons say what is new)
-        let ch = ' ', c = 'net';
-        if (net) ch = bits(net) === daysIn(m) ? '█' : '▒';
-        b += `<span class="cell ${c}${on}" data-g="${gi}" data-m="${m}" title="${ym(m)}: ${bits(net)} days on the network${nw ? `, ${nw} not here` : ''}">${ch}</span>`;
-        if (m % 12 === 11) b += ' ';
-      }
-      s += b + '\n';
+    // the selected year: an orange frame
+    if (selYear && (sel.g === gi || sel.g === null)) {
+      const x = (selYear - ys[0]) * YW;
+      cx.strokeStyle = '#ff6a00'; cx.lineWidth = 1;
+      cx.strokeRect(x + 0.5, 0.5, 12 * (SQ + 1) + 2, ROWH - 1);
     }
-    s += rule;
   });
-  s += `<span class="full">█ names of all days read</span> <span class="half">▒ names of some days, or only from your searches</span> <span class="dot">·</span> <span class="dim">bright: no names read yet, article count known</span> <span class="dot">•</span> <span class="dim">and dates of every day known</span> <span class="rough">·</span> <span class="dim">dark: no names read yet, article count only guessed (map the months)   blank: no articles known
-space: what the index takes now / about what it would take with every day read</span>` +
-    (V.network ? `\n<span class="dim">second row, the network:</span> <span class="net">█ the others have every day of the month</span> <span class="net">▒ some days</span> <span class="dim">(taken here or not: the 🌐 buttons count only the days new here)</span>` : '');
-  const map = $('map');
-  map.innerHTML = s;
-  // group and year are two filters that combine: a click on a group name or a year sets
-  // that filter (keeping the other) or, clicked again, drops it; a month cell selects just
-  // that month of that group
+  $('legend').innerHTML = '<span>each month: three squares, days 1–10 · 11–20 · 21–end</span>' +
+    [[COL.g, 'read here, all'], [COL.gd, 'read here, some (or names from your searches)'], [COL.y, 'copied from the network, all'], [COL.yd, 'some copied'],
+      [COL.b, 'on the network, not here, all'], [COL.bd, 'some on the network'], [COL.k, 'articles known: could be read']]
+      .map(([c, t]) => `<span><i style="background:${c}"></i>${t}</span>`).join('') +
+    '<span><i style="border:1px solid #333"></i>nothing known</span><span>blue over yellow over green</span>';
   dmMark();
-  // the month under the mouse, at once (a title shows only after a while)
-  const tip = $('tip');
-  map.onmousemove = e => {
-    const c = e.target.closest('.cell[data-m]'), yr = e.target.closest('[data-y]');
-    if (!c && !yr) { tip.style.display = 'none'; return; }
-    if (yr) tip.textContent = `${yr.dataset.y}: click for the year in all groups`;
-    else {
-      const g = V.groups[+c.dataset.g], m = +c.dataset.m, dn = daysIn(m);
-      tip.textContent = `${ym(m)}  ${g.name}\n~${num(g.articles[m])} articles · ${bits(g.days[m])} of ${dn} days read` +
-        (V.network ? ` · network ${bits(g.net ? g.net[m] : 0)} days` : '');
-    }
-    tip.style.display = 'block';
-    tip.style.left = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8) + 'px';
-    tip.style.top = (e.clientY + 16) + 'px';
-  };
-  map.onmouseleave = () => { tip.style.display = 'none'; };
-  map.onclick = e => {
-    const yr = e.target.closest('[data-y]'), t = e.target.closest('[data-g]');
-    if (!yr && !t) return;
-    selDay = 0;
-    let g = sel ? sel.g : null, year = sel && sel.month === null ? sel.year || null : null;
-    if (yr) {
-      year = year === yr.dataset.y ? null : yr.dataset.y;
-    } else if (t.dataset.m !== undefined) {
-      sel = {g: +t.dataset.g, months: [+t.dataset.m], month: +t.dataset.m};
-      render();
-      return;
-    } else {
-      const gi = +t.dataset.g;
-      g = g === gi && sel.month === null ? null : gi;
-    }
-    if (g === null && !year) { unselect(); return; }
-    sel = {g, year, month: null, months: [...Array(V.months).keys()].filter(i => !year || ym(i).startsWith(year))};
-    render();
-  };
   detail();
 }
+// the month under the mouse in a group's row
+function rowMonth(cv, e) {
+  const r = cv.getBoundingClientRect(), x = e.clientX - r.left, yi = Math.floor(x / YW), mx = x - yi * YW - 2;
+  if (mx < 0 || mx >= 12 * (SQ + 1)) return {yi, m: -1};
+  return {yi, m: yi * 12 + Math.floor(mx / (SQ + 1))};
+}
+const tip = $('tip');
+function showTip(e, text) {
+  tip.textContent = text;
+  tip.style.display = 'block';
+  tip.style.left = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8) + 'px';
+  tip.style.top = (e.clientY + 16) + 'px';
+}
+$('glist').onmousemove = e => {
+  const cv = e.target.closest('canvas.gm'), yh = e.target.closest('[data-y]');
+  if (yh) { showTip(e, `${yh.dataset.y}: click for the year in all groups`); return; }
+  if (!cv) { tip.style.display = 'none'; return; }
+  const g = V.groups[+cv.dataset.gi], {yi, m} = rowMonth(cv, e), y = years()[yi];
+  if (m < 0 || m >= V.months) { showTip(e, `${g.name} ${y}: click for its days`); return; }
+  const today = todayISO(), c = {g: 0, y: 0, b: 0, h: 0, k: 0, n: 0};
+  for (let d = 1; d <= daysIn(m); d++) c[dayState(g, m, d, today)]++;
+  showTip(e, `${ym(m)}  ${g.name}  (click: the days of ${y})\n~${num(g.articles[m])} articles${g.rough[m] ? ' (guessed)' : ''} · ${c.g + c.y} days read` +
+    (c.y ? ` (${c.y} copied)` : '') + (V.network ? ` · ${c.b} more on the network` : '') + (c.h ? ` · names from searches on ${c.h}` : '') + ` · ${size(g.bytes[m])}`);
+};
+$('glist').onmouseleave = () => { tip.style.display = 'none'; };
+$('glist').onclick = e => {
+  const cv = e.target.closest('canvas.gm'), yh = e.target.closest('[data-y]'), gn = e.target.closest('.gname');
+  selDay = 0;
+  if (yh) {
+    const y = yh.dataset.y;
+    if (sel && sel.g === null && sel.year === y) { unselect(); return; }
+    sel = {g: null, year: y, month: null, months: [...Array(V.months).keys()].filter(i => ym(i).startsWith(y))};
+  } else if (cv) {
+    const gi = +cv.dataset.gi, y = String(years()[rowMonth(cv, e).yi]);
+    if (sel && sel.g === gi && sel.year === y && sel.month === null) { unselect(); return; }
+    sel = {g: gi, year: y, month: null, months: [...Array(V.months).keys()].filter(i => ym(i).startsWith(y))};
+  } else if (gn) {
+    const gi = +gn.dataset.g;
+    if (sel && sel.g === gi && !sel.year && sel.month === null) { unselect(); return; }
+    sel = {g: gi, year: null, month: null, months: [...Array(V.months).keys()]};
+  } else return;
+  render();
+};
+$('gf').oninput = e => { gFilter = e.target.value.trim().toLowerCase(); render(); };
+// yearBlocks: the twelve months of a group's year side by side, each its days in three rows
+function yearBlocks(g, y) {
+  const base = (+y - +V.first.slice(0, 4)) * 12, today = todayISO();
+  const live = j => ['queued', 'running', 'paused'].includes(j.state);
+  let h = `<div class="yd"><span class="yl">${y}</span>`;
+  for (let mi = 0; mi < 12; mi++) {
+    const m = base + mi, inRange = m >= 0 && m < V.months, dn = inRange ? daysIn(m) : new Date(Date.UTC(+y, mi + 1, 0)).getUTCDate();
+    const queued = inRange ? J.filter(j => j.kind === 'crawl' && j.group === g.name && j.month === ym(m) && live(j)) : [];
+    const on = sel && sel.month === m;
+    h += `<div class="mb"><span class="ml"${inRange ? ` data-mo="${m}" title="${ym(m)}: its buttons"` : ''} style="${on ? 'color:#ff8a3d' : ''}">${MON[mi]}</span>`;
+    for (const [a, b] of [[1, 10], [11, 20], [21, dn]]) {
+      h += '<div class="dr">';
+      for (let d = a; d <= b; d++) {
+        const st = inRange ? dayState(g, m, d, today) : 'n', c = {g: COL.g, y: COL.y, b: COL.b, h: COL.gd, k: COL.k, n: COL.n}[st];
+        const q = st !== 'g' && st !== 'y' && queued.some(j => !j.day || j.day === d);
+        const what = {g: 'read here', y: 'copied from the network', b: 'on the network, not here', h: 'names from your searches only', k: 'not read yet', n: 'nothing known'}[st];
+        h += `<span class="dq${on && selDay === d ? ' on' : ''}${q ? ' q' : ''}" style="background:${c}"${inRange ? ` data-dm="${m}" data-dd="${d}"` : ''} title="${y}-${String(mi + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}: ${what}${q ? ' (in the queue)' : ''}"></span>`;
+      }
+      h += '</div>';
+    }
+    h += '</div>';
+  }
+  return h + '</div>';
+}
+// forgetAct: a button that forgets a day or a month here (names and marks of reads and of
+// the network; names from searches stay)
+const forgetAct = (g, span, days) => `<button data-forget='${esc(JSON.stringify({group: g.name, span}))}' data-days="${days}" title="removes what reads and the network put in here for ${span}, as if never read (e.g. a day read by mistake); the names from your searches stay, the other computers keep theirs">✕ forget ${span}${days > 1 ? ` (${days} days)` : ''}</button>`;
 // every month with articles not read completely, oldest first
 function loadAll(g) {
   const months = [...Array(V.months).keys()].filter(i => g.articles[i] > 0 && share(g, i) < 1);
@@ -273,7 +359,9 @@ function detail() {
   multi = {};
   const allMonths = [...Array(V.months).keys()];
   let html = '', rndFn = null;
-  if (sel.year && sel.g === null) {
+  if (sel.month !== null) {
+    // (below)
+  } else if (sel.year && sel.g === null) {
     // a year in all groups: one button per action for all of them, then the groups
     const y = sel.year, ms = sel.months;
     const todo = V.groups.filter(g => cost(g, ms) > 0), total = todo.reduce((n, g) => n + cost(g, ms), 0), space = todo.reduce((n, g) => n + disk(g, cost(g, ms)), 0);
@@ -291,29 +379,31 @@ function detail() {
       '\n' + V.groups.map((g, gi) => `<span class="g" data-selg="${gi}">${esc(g.name.padEnd(34))}</span> ${('~' + num(ms.reduce((n, i) => n + g.articles[i], 0))).padStart(8)} articles · ${read(g)} of ${ms.reduce((n, i) => n + (g.articles[i] > 0 ? daysIn(i) : 0), 0)} days read · ${size(ms.reduce((n, i) => n + g.bytes[i], 0))}` +
         (V.network && netNewIn(g, ms) ? ` · <span class="net">${netNewIn(g, ms)} days on the network</span>` : '')).join('\n');
   } else if (sel.year) {
-    // a year of one group
+    // a year of one group: its months side by side
     const y = sel.year, ms = sel.months, g = V.groups[sel.g];
     const read = ms.reduce((n, i) => n + bits(g.days[i]), 0), days = ms.reduce((n, i) => n + (g.articles[i] > 0 ? daysIn(i) : 0), 0);
-    html = `<b>${esc(g.name)}</b>   ${y}   ~${num(ms.reduce((n, i) => n + g.articles[i], 0))} articles · ${read} of ${days} days read · ${size(ms.reduce((n, i) => n + g.bytes[i], 0))}   <span class="dim">click a month for its days; the year or the group name again to drop it</span>\n` +
+    html = `<b>${esc(g.name)}</b>   ${y}   ~${num(ms.reduce((n, i) => n + g.articles[i], 0))} articles · ${read} of ${days} days read · ${size(ms.reduce((n, i) => n + g.bytes[i], 0))}   <span class="dim">click a month or a day for its buttons; the year again to drop it</span>\n` +
+      yearBlocks(g, y) +
       drow('dates', '', dateAct(`map months of ${y}`, {kind: 'map', group: g.name, span: y}) + dateAct(`map days of ${y}`, {kind: 'days', group: g.name, span: y})) +
       drow('headers', '', act(`load ${y}`, {kind: 'crawl', group: g.name, span: y}, cost(g, ms)) + checkAct(`check ${y}`, {kind: 'check', group: g.name, span: y}, read)) +
       (V.network ? drow('network', '', fetchAct(`take ${y}`, {group: g.name, span: y}, netNewIn(g, ms), netIn(g, ms)) + netDatesActs(g)) : '');
-  } else if (sel.month === null) {
+  } else if (!sel.year) {
     // a whole group
     const g = V.groups[sel.g];
     html = `<b>${esc(g.name)}</b>   ~${num(sum(g.articles))} articles · ${sum(g.records)} names · ${size(sum(g.bytes))} / ~${size(g.need)} (${(g.names_per_article * 1000).toFixed(1)} names per 1,000 articles, ${g.names_per_article === 0.003 ? 'assumed' : 'measured'})   <span class="dim">click a month or a year; the group name again to drop it</span>\n` +
       drow('dates', '', dateAct('map its months', {kind: 'map', group: g.name}, 'article counts per month, a few minutes') + datesOf(g)) +
       drow('headers', '', loadAll(g) + checkAct('check', {kind: 'check', group: g.name}, g.days.reduce((n, x) => n + bits(x), 0))) +
       (V.network ? drow('network', '', fetchAct('take all of the group', {group: g.name, span: ''}, netNewIn(g, allMonths), netIn(g, allMonths)) + netDatesActs(g)) : '');
-  } else {
-    // a month: its days in three rows, each with its buttons
+  }
+  if (sel.month !== null) {
+    // a month: the year's blocks, then the month's rows
     const g = V.groups[sel.g], m = sel.month, mo = ym(m), y = mo.slice(0, 4);
     const yearMonths = allMonths.filter(i => ym(i).startsWith(y));
     const dn = daysIn(m), read = g.days[m], today = new Date().toISOString().slice(0, 10);
     if (selDay > dn) selDay = 0;
     const dated = g.dated[m], some = g.dated_some[m], net = g.net ? g.net[m] : 0;
     const dayName = dd => `${mo}-${String(dd).padStart(2, '0')}`;
-    let hstrip = '', dstrip = '', nstrip = '';
+    let hstrip = '', dstrip = '', nstrip = ''; // (only the dates strip is shown: the blocks above have the rest)
     for (let dd = 1; dd <= dn; dd++) {
       const b = 1 << (dd - 1), on = dd === selDay ? ' on' : '', r = read & b, nm = !r && (g.name_days[m] & b);
       const q = !r && J.some(j => j.kind === 'crawl' && j.group === g.name && j.month === mo && (!j.day || j.day === dd) && ['queued', 'running', 'paused'].includes(j.state));
@@ -332,17 +422,20 @@ function detail() {
       : read & (1 << (selDay - 1)) ? checkAct(`check ${dayStr}`, {kind: 'check', group: g.name, span: dayStr}, 1)
       : dayStr >= today ? `<span class="dim">${dayStr} is not over yet (UTC)</span>`
       : act(`load ${dayStr}`, {kind: 'crawl', group: g.name, span: dayStr}, g.articles[m] / dn);
-    html = `<b>${esc(g.name)}</b>   ${mo}   ~${num(g.articles[m])} articles${g.rough[m] ? ' (guessed: map the months for real counts)' : ''} · ${state} · ${g.records[m]} names · ${size(g.bytes[m])}   <span class="dim">click a day for just that day</span>\n` +
+    const forgets = (selDay && read & (1 << (selDay - 1)) ? forgetAct(g, dayStr, 1) : '') + (bits(read) ? forgetAct(g, mo, bits(read)) : '');
+    html = `<b>${esc(g.name)}</b>   ${mo}${selDay ? `-${String(selDay).padStart(2, '0')}` : ''}   ~${num(g.articles[m])} articles${g.rough[m] ? ' (guessed: map the months for real counts)' : ''} · ${state} · ${g.records[m]} names · ${size(g.bytes[m])}   <span class="dim">click a day for just that day; the month name for the whole month</span>\n` +
+      yearBlocks(g, y) +
       drow('dates', dstrip, dateAct(`map days of ${mo}`, {kind: 'days', group: g.name, span: mo}, `${dn - bits(dated)} not mapped`) + dateAct(`map month ${mo}`, {kind: 'map', group: g.name, span: mo}, 'its start and end') +
         dateAct(`map days of ${y}`, {kind: 'days', group: g.name, span: y}) + dateAct(`map months of ${y}`, {kind: 'map', group: g.name, span: y}) + datesOf(g)) +
-      drow('headers', hstrip, dayBtn + `<button id="rnd"${V.crawl && open.length ? '' : ' disabled'}>random day (${open.length} open)</button>` +
+      drow('headers', '', dayBtn + `<button id="rnd"${V.crawl && open.length ? '' : ' disabled'}>random day (${open.length} open)</button>` +
         act(`load ${mo}`, {kind: 'crawl', group: g.name, span: mo}, cost(g, [m])) + act(`load ${y}`, {kind: 'crawl', group: g.name, span: y}, cost(g, yearMonths)) + loadAll(g) +
         checkAct(`check ${mo}`, {kind: 'check', group: g.name, span: mo}, bits(read))) +
-      (V.network ? drow('network', nstrip, (selDay ? fetchAct(`take ${dayStr}`, {group: g.name, span: dayStr}, net & ~read & (1 << (selDay - 1)) ? 1 : 0, net & (1 << (selDay - 1))) : '') +
+      (forgets ? drow('here', '', forgets) : '') +
+      (V.network ? drow('network', '', (selDay ? fetchAct(`take ${dayStr}`, {group: g.name, span: dayStr}, net & ~read & (1 << (selDay - 1)) ? 1 : 0, net & (1 << (selDay - 1))) : '') +
         fetchAct(`take ${mo}`, {group: g.name, span: mo}, netNew(g, m), bits(net)) + fetchAct(`take ${y}`, {group: g.name, span: y}, netNewIn(g, yearMonths), netIn(g, yearMonths)) +
         fetchAct('take all of the group', {group: g.name, span: ''}, netNewIn(g, allMonths), netIn(g, allMonths))) : '') +
-      `<span class="dim">dates <span class="net">•</span> mapped (a point every 3 hours) <span class="dot">∙</span> partly   headers <span class="full">█</span> read <span class="half">▒</span> some names (your searches) <span class="part">░</span> in the queue` +
-      (V.network ? `   network <span class="net">█</span> the others have it (${netNew(g, m)} days not here; ${g.net_peers ? g.net_peers[m] : 0} computer(s))` : '') + '</span>';
+      `<span class="dim">dates <span class="net">•</span> mapped (a point every 3 hours) <span class="dot">∙</span> partly` +
+      (V.network ? `   network: ${netNew(g, m)} days not here, on ${g.net_peers ? g.net_peers[m] : 0} computer(s)` : '') + '   a yellow frame: in the queue</span>';
     rndFn = () => {
       if (!open.length) return;
       const pick = open[Math.floor(Math.random() * open.length)];
@@ -352,6 +445,22 @@ function detail() {
   d.innerHTML = html;
   if (rndFn) d.querySelector('#rnd').onclick = rndFn;
   d.querySelectorAll('[data-day]').forEach(e => e.onclick = () => { selDay = +e.dataset.day; detail(); dmMark(); });
+  d.querySelectorAll('[data-dm]').forEach(e => e.onclick = () => {
+    const m = +e.dataset.dm, dd = +e.dataset.dd;
+    if (sel.month === m && selDay === dd) selDay = 0; else { sel = {g: sel.g, year: ym(m).slice(0, 4), months: [m], month: m}; selDay = dd; }
+    detail(); dmMark();
+  });
+  d.querySelectorAll('[data-mo]').forEach(e => e.onclick = () => {
+    const m = +e.dataset.mo;
+    selDay = 0;
+    sel = sel.month === m ? {g: sel.g, year: sel.year, month: null, months: [...Array(V.months).keys()].filter(i => ym(i).startsWith(sel.year))} : {g: sel.g, year: ym(m).slice(0, 4), months: [m], month: m};
+    detail(); dmMark();
+  });
+  d.querySelectorAll('button[data-forget]').forEach(b => b.onclick = async () => {
+    const f = JSON.parse(b.dataset.forget);
+    if (!confirm(`Forget ${f.span} of ${f.group} here? What reads${V.network ? ' and the network' : ''} put in for ${+b.dataset.days > 1 ? `its ${b.dataset.days} days` : 'it'} goes, as if never read; the names from your searches stay. It can be read again any time.`)) return;
+    if (await post('api/forget', f)) load();
+  });
   d.querySelectorAll('[data-selg]').forEach(e => e.onclick = () => {
     const gi = +e.dataset.selg;
     sel = {g: gi, year: sel.year, month: null, months: sel.months};
@@ -365,47 +474,137 @@ function detail() {
   });
 }
 function bar(f, w = 24) { const n = Math.round(Math.max(0, Math.min(1, f)) * w); return '▕' + '█'.repeat(n) + '░'.repeat(w - n) + '▏'; }
+// ---- the jobs tab
+const live = j => ['running', 'queued', 'paused'].includes(j.state);
+const jobWhat = j => {
+  const when = j.day ? `${j.month}-${String(j.day).padStart(2, '0')}` : j.month || '';
+  const what = j.kind === 'map' ? `📅 map months ${when}` : j.kind === 'days' ? `📅 map days ${when}`
+    : j.kind === 'check' ? `🔎 check ${when}` : j.kind === 'fetch' ? `🌐 take ${when}` : j.kind === 'netdates' ? `📅🌐 take dates ${j.server || '(all servers)'}` : `📥 read ${j.again ? 'again ' : ''}${when}`;
+  const on = V && V.servers && V.servers.length > 1 && j.server && j.kind !== 'netdates' ? ` @${j.server}` : '';
+  return `${esc(what)}  <span class="dim">${esc(j.group)}${esc(on)}</span>`;
+};
+// again: the spec that queues a job that is over once more
+const again = j => j.kind === 'netdates' ? {kind: 'netdates', group: j.group, server: j.server}
+  : {kind: j.kind, group: j.group, span: j.day ? `${j.month}-${String(j.day).padStart(2, '0')}` : j.month || '', ...(j.kind === 'map' || j.kind === 'days') && j.server ? {server: j.server} : {}};
+function jobProgress(j) {
+  const f = j.read / Math.max(1, j.total), pb = `<span class="pbar"><span style="width:${(100 * Math.min(1, f)).toFixed(1)}%"></span></span>`;
+  if (j.kind === 'map') return `${pb}${j.read}/${j.total} months placed`;
+  if (j.kind === 'fetch') return `${pb}${j.read}/${j.total} days taken · ${j.names} names`;
+  if (j.kind === 'netdates') return `${pb}${j.read}/${j.total} servers · ${j.names} new points`;
+  if (!j.total) return '<span class="dim">looking up where the month starts …</span>';
+  const secs = (Date.now() - Date.parse(j.started)) / 1000, rate = j.read / Math.max(1, secs);
+  return `${pb}${(100 * f).toFixed(0).padStart(3)} %  ${num(j.read)}/${num(j.total)} · ${num(rate)}/s · ${j.names} names · ~${dur((j.total - j.read) / Math.max(1, rate))} left`;
+}
 function renderJobs() {
   mapAllBtn();
+  const running = J.filter(j => j.state === 'running'), waiting = J.filter(j => j.state === 'queued' || j.state === 'paused'), over = J.filter(j => !live(j));
+  const paused = waiting.filter(j => j.state === 'paused').length;
+  $('tab-jobs').innerHTML = `Jobs ${running.length ? `<span class="full">${running.length} running</span>` : '<span class="dim">none running</span>'}` +
+    (waiting.length - paused ? ` · ${waiting.length - paused} waiting` : '') + (paused ? ` · <span class="part">${paused} paused</span>` : '');
+  if ($('pane-jobs').style.display === 'none') return;
+  const btn = (attr, label, title = '') => `<button ${attr}${title ? ` title="${esc(title)}"` : ''}>${label}</button>`;
+  let h = '<div class="jh">' +
+    btn(`data-q="${held ? 'release' : 'hold'}"`, held ? '▶ resume all jobs' : '❚❚ pause all jobs', 'pauses every job (the days done are kept) and starts none until resumed; it stays so after a restart') + ' ' +
+    btn('data-q="clear"', `clear finished (${over.length})`) + ' ' + btn('data-q="cancel-waiting"', `cancel waiting (${waiting.length})`) + ' ' +
+    btn('data-cancel="0"', 'cancel all') + '  <span class="dim">each day is written to the index when it is done: a pause or cancel keeps the days done</span></div>';
+  const table = (title, jobs, cells) => jobs.length ? `<table class="jt"><thead><tr><th>${title} (${jobs.length})</th><th></th><th></th></tr></thead><tbody>` +
+    jobs.map(j => `<tr><td>${jobWhat(j)}</td><td>${cells(j)[0]}</td><td>${cells(j)[1]}</td></tr>`).join('') + '</tbody></table>' : '';
+  h += table('running', running, j => [jobProgress(j) + (j.limited ? `  <span class="part" title="The server refused more connections; the job goes on with fewer and tries again.">server allows only ${j.limited} now</span>` : ''),
+    btn(`data-act="pause" data-id="${j.id}"`, 'pause') + ' ' + btn(`data-cancel="${j.id}"`, 'cancel')]);
+  const MAXW = 300;
+  h += table('waiting', waiting.slice(0, MAXW), j => [j.state === 'paused' ? `<span class="part">paused</span> <span class="dim">${esc(j.note || '')}</span>` : '<span class="dim">queued</span>',
+    btn(`data-up="${j.id}"`, '↑', 'one place up') + ' ' + btn(`data-act="force" data-id="${j.id}"`, '▶ now', 'run this one now (a running job pauses; its days done are kept)') + ' ' +
+    (j.state === 'paused' ? btn(`data-act="resume" data-id="${j.id}"`, 'resume') : btn(`data-act="pause" data-id="${j.id}"`, 'pause')) + ' ' + btn(`data-cancel="${j.id}"`, 'cancel')]);
+  if (waiting.length > MAXW) h += `<div class="dim">… and ${waiting.length - MAXW} more waiting</div>`;
+  h += table('finished', over.slice(-40).reverse(), j => [`<span class="${j.state === 'done' ? 'full' : j.state === 'failed' ? 'bad' : 'dim'}">${j.state}</span>  <span class="dim">${esc(j.note || j.error || '')}</span>`,
+    btn(`data-again='${esc(JSON.stringify(again(j)))}'`, 'again')]);
+  if (!J.length) h += '<div class="dim" style="margin-top:8px">Nothing queued. Jobs run one after another; closing the index window ends them (days done are kept).</div>';
   const el = $('jobs');
-  if (!J.length) { el.innerHTML = '<span class="dim">Pipeline: nothing queued. Jobs run one after another; closing the index window ends them (days done are kept).</span>'; return; }
-  const active = J.filter(j => j.state === 'queued' || j.state === 'running').length, paused = J.filter(j => j.state === 'paused').length;
-  let s = `<b>Pipeline</b>  ${active} waiting or running${paused ? `, ${paused} paused` : ''}  ${active + paused ? '<button data-cancel="0">cancel all</button>' : ''}  <span class="dim">each day is written to the index when it is done: a pause or cancel keeps the days done</span>\n`;
-  const running = J.some(j => j.state === 'running');
-  const force = j => `<button data-act="force" data-id="${j.id}" title="${running ? 'pause the running job (resume it later; its days done are kept) and ' : ''}run this one now">▶ now</button> `;
-  // all jobs still to do (running first, then in queue order), then the last ones done
-  const live = j => ['running', 'queued', 'paused'].includes(j.state);
-  const todo = [...J.filter(j => j.state === 'running'), ...J.filter(j => j.state !== 'running' && live(j))];
-  const MAXTODO = 200, ended = J.filter(j => !live(j)).slice(-Math.max(5, 30 - todo.length)).reverse();
-  const list = [...todo.slice(0, MAXTODO), ...ended];
-  for (const j of list) {
-    if (j === ended[0] && todo.length > MAXTODO) s += `<span class="dim">… and ${todo.length - MAXTODO} more queued</span>\n`;
-    const when = j.day ? `${j.month}-${String(j.day).padStart(2, "0")}` : j.month;
-    const what = j.kind === 'map' ? `📅 map months ${j.month || ''}  ${j.group}` : j.kind === 'days' ? `📅 map days ${j.month}  ${j.group}`
-      : j.kind === 'check' ? `🔎 check ${when}  ${j.group}` : j.kind === 'fetch' ? `🌐 take ${when}  ${j.group}` : j.kind === 'netdates' ? `📅🌐 take dates ${j.server || '(all servers)'}  ${j.group}` : `📥 read ${j.again ? 'again ' : ''}${when}  ${j.group}`;
-    const on = V && V.servers && V.servers.length > 1 && j.server && j.kind !== 'netdates' ? ` @${j.server}` : '';
-    let line = esc((what + on).padEnd(48 + (on ? 24 : 0)));
-    if (j.state === 'running') {
-      const secs = (Date.now() - Date.parse(j.started)) / 1000, rate = j.read / Math.max(1, secs);
-      if (j.kind === 'map') line += `${bar(j.read / Math.max(1, j.total))} ${j.read}/${j.total} months placed`;
-      else if (j.kind === 'fetch') line += `${bar(j.read / Math.max(1, j.total))} ${j.read}/${j.total} days taken  ${j.names} names`;
-      else if (j.kind === 'netdates') line += `${bar(j.read / Math.max(1, j.total))} ${j.read}/${j.total} servers  ${j.names} new points`;
-      else line += j.total ? `${bar(j.read / j.total)} ${(100 * j.read / j.total).toFixed(0).padStart(3)} %  ${num(j.read)}/${num(j.total)}  ${num(rate)}/s  ${j.names} names  ~${dur((j.total - j.read) / Math.max(1, rate))} left` : 'looking up where the month starts …';
-      line += `  <button data-act="pause" data-id="${j.id}">pause</button> <button data-cancel="${j.id}">cancel</button>`;
-      if (j.limited) line += `  <span class="part" title="The server refused more connections. It may still count those of an index that ended a moment ago, or another program uses them. The job goes on with fewer and tries again.">server allows only ${j.limited} connection${j.limited > 1 ? 's' : ''} now: waiting for more</span>`;
-    } else if (j.state === 'queued') {
-      line += `<span class="dim">queued</span>  ${force(j)}<button data-act="pause" data-id="${j.id}">pause</button> <button data-cancel="${j.id}">cancel</button>`;
-    } else if (j.state === 'paused') {
-      line += `<span class="part">paused</span>  ${force(j)}<button data-act="resume" data-id="${j.id}">resume</button> <button data-cancel="${j.id}">cancel</button>  <span class="dim">${esc(j.note || '')}</span>`;
-    } else {
-      const c = j.state === 'done' ? 'full' : j.state === 'failed' ? 'bad' : 'dim';
-      line += `<span class="${c}">${j.state}</span>  ${esc(j.note || j.error || '')}`;
-    }
-    s += line + '\n';
-  }
-  el.innerHTML = s;
+  el.innerHTML = h;
   el.querySelectorAll('button[data-act]').forEach(b => b.onclick = async () => { await post(`api/jobs/${b.dataset.id}/${b.dataset.act}`, {}); pollJobs(); });
   el.querySelectorAll('button[data-cancel]').forEach(b => b.onclick = async () => { await post(`api/jobs/${b.dataset.cancel}/cancel`, {}); pollJobs(); });
+  el.querySelectorAll('button[data-up]').forEach(b => b.onclick = async () => { await post(`api/jobs/${b.dataset.up}/up`, {}); pollJobs(); });
+  el.querySelectorAll('button[data-q]').forEach(b => b.onclick = async () => { await post(`api/queue/${b.dataset.q}`, {}); pollStats(); pollJobs(); });
+  el.querySelectorAll('button[data-again]').forEach(b => b.onclick = async () => { if (await post('api/jobs', JSON.parse(b.dataset.again))) pollJobs(); });
+}
+// ---- throughput: the counters every 2 s; the bar shows the last 10 s, the jobs tab the
+// last 10 minutes
+let ST = [], lastStat = null, held = false;
+const PAUSEICON = '<svg width="8" height="9" viewBox="0 0 8 9" aria-hidden="true"><rect x="0" y="0" width="3" height="9" fill="currentColor"/><rect x="5" y="0" width="3" height="9" fill="currentColor"/></svg>';
+const rateNum = a => a >= 1e6 ? `${(a / 1e6).toFixed(2)} M` : a >= 1e3 ? `${(a / 1e3).toFixed(0)} k` : `${Math.round(a)}`;
+async function pollStats() {
+  let s;
+  try { s = await (await fetch('api/stats')).json(); } catch { return; }
+  if (lastStat && s.at > lastStat.at) {
+    const dt = (s.at - lastStat.at) / 1000;
+    ST.push({t: s.at, l: Math.max(0, (s.lines - lastStat.lines) / dt), b: Math.max(0, (s.bytes - lastStat.bytes) / dt),
+      c: s.cpu && lastStat.cpu ? 100 * (s.cpu - lastStat.cpu) / dt / Math.max(1, s.cores) : null});
+    if (ST.length > 300) ST.shift();
+  }
+  lastStat = s;
+  held = s.held;
+  const last = ST.slice(-5), avg = k => last.length ? last.reduce((n, x) => n + (x[k] || 0), 0) / last.length : 0;
+  const c = last.length && last[last.length - 1].c !== null ? avg('c') : null;
+  const sp = ST.slice(-60), mx = Math.max(1, ...sp.map(x => x.l));
+  const spark = sp.length > 1 ? `<svg width="120" height="18" viewBox="0 0 120 18" role="img" aria-label="headers per second, last 2 minutes"><polyline fill="none" stroke="${COL.g}" stroke-width="1.5" points="` +
+    sp.map((x, i) => `${(120 * (i + 60 - sp.length) / 59).toFixed(1)},${(16 - 14 * x.l / mx).toFixed(1)}`).join(' ') + '"/></svg>' : '';
+  $('stats').innerHTML = V && !V.crawl ? '<span class="dim">no news server: no jobs</span>' :
+    `<span title="headers read per second, last 10 s"><b>${rateNum(avg('l'))}</b> <span class="dim">headers/s</span></span>` +
+    `<span><b>${(avg('b') / 1048576).toFixed(1)}</b> <span class="dim">MiB/s in</span></span>` +
+    `<span title="connections open now / the jobs may use"><b>${s.open}</b><span class="dim">/${s.allowed} connections</span></span>` +
+    (c !== null ? `<span title="CPU of the program, of all ${s.cores} cores"><b>${c.toFixed(0)} %</b> <span class="dim">CPU</span></span>` : '') + spark +
+    `<button id="hold" class="${held ? 'held' : ''}" title="${held ? 'starts the jobs again' : 'pauses every job (the days done are kept) and starts none until resumed; it stays so after a restart'}">${held ? '▶ resume all jobs' : PAUSEICON + ' pause all jobs'}</button>`;
+  if ($('hold')) $('hold').onclick = async () => { await post(`api/queue/${held ? 'release' : 'hold'}`, {}); await pollStats(); pollJobs(); };
+  renderTput();
+}
+// niceTop: a round number at or above v for the axis
+const niceTop = v => { const p = 10 ** Math.floor(Math.log10(v)), f = v / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p; };
+function renderTput() {
+  const el = $('tput');
+  if ($('pane-jobs').style.display === 'none') return;
+  const W = Math.max(320, el.clientWidth - 18), H = 130, L = 46, T = 8, B = 18, now = Date.now(), SPAN = 600000;
+  const top = niceTop(Math.max(10, ...ST.map(x => x.l)));
+  const x = t => L + (W - L) * (1 - (now - t) / SPAN), y = v => T + (H - T - B) * (1 - v / top);
+  const pts = ST.filter(p => now - p.t <= SPAN).map(p => `${x(p.t).toFixed(1)},${y(p.l).toFixed(1)}`).join(' ');
+  const last = ST.slice(-5), avg = k => last.length ? last.reduce((n, p) => n + (p[k] || 0), 0) / last.length : 0, peak = Math.max(0, ...ST.map(p => p.l));
+  let g = '';
+  for (const v of [0, top / 2, top]) g += `<line x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="#262626"/><text x="${L - 6}" y="${y(v) + 3}" fill="#777" font-size="10" text-anchor="end">${rateNum(v)}</text>`;
+  for (const [t, l] of [[now - SPAN, '10 min ago'], [now - SPAN / 2, '5 min'], [now, 'now']]) g += `<text x="${x(t)}" y="${H - 4}" fill="#777" font-size="10" text-anchor="${t === now ? 'end' : t === now - SPAN ? 'start' : 'middle'}">${l}</text>`;
+  el.innerHTML = `<b>throughput</b>  <span class="dim">headers read per second, the last 10 minutes</span>   now <b>${rateNum(avg('l'))}</b>/s · ${(avg('b') / 1048576).toFixed(1)} MiB/s · peak ${rateNum(peak)}/s` +
+    `<svg id="tsvg" width="${W}" height="${H}" style="display:block;margin-top:6px" role="img" aria-label="headers per second, the last 10 minutes">${g}` +
+    (pts ? `<polyline fill="none" stroke="${COL.g}" stroke-width="2" stroke-linejoin="round" points="${pts}"/>` : '') +
+    `<line id="tx" y1="${T}" y2="${H - B}" stroke="#666" style="display:none"/><rect x="${L}" y="0" width="${W - L}" height="${H}" fill="transparent"/></svg>`;
+  const svg = $('tsvg'), cross = $('tx');
+  svg.onmousemove = e => {
+    const r = svg.getBoundingClientRect(), t = now - SPAN * (1 - (e.clientX - r.left - L) / (W - L));
+    let best = null;
+    for (const p of ST) if (!best || Math.abs(p.t - t) < Math.abs(best.t - t)) best = p;
+    if (!best) return;
+    cross.setAttribute('x1', x(best.t)); cross.setAttribute('x2', x(best.t)); cross.style.display = '';
+    showTip(e, `${new Date(best.t).toLocaleTimeString()}  ${rateNum(best.l)} headers/s · ${(best.b / 1048576).toFixed(1)} MiB/s` + (best.c !== null ? ` · CPU ${best.c.toFixed(0)} %` : ''));
+  };
+  svg.onmouseleave = () => { cross.style.display = 'none'; tip.style.display = 'none'; };
+}
+// ---- the tabs
+function showTab(t) {
+  localStorage.setItem('nzblnk-tab', t);
+  $('pane-groups').style.display = t === 'groups' ? '' : 'none';
+  $('pane-jobs').style.display = t === 'jobs' ? '' : 'none';
+  $('tab-groups').classList.toggle('on', t === 'groups');
+  $('tab-jobs').classList.toggle('on', t === 'jobs');
+  tip.style.display = 'none';
+  if (t === 'jobs') { renderJobs(); renderTput(); }
+}
+$('tab-groups').onclick = () => showTab('groups');
+$('tab-jobs').onclick = () => showTab('jobs');
+// ---- the largest groups of the server, for adding one
+async function loadTop() {
+  let l;
+  try { l = await (await fetch('api/groups')).json(); } catch { return; }
+  const here = new Set(V ? V.groups.map(g => g.name) : []);
+  $('topg').innerHTML = (l.groups || []).map((g, i) => `<option value="${esc(g.name)}" label="${i + 1}. ~${num(g.articles)} articles${here.has(g.name) ? ' · in your index' : ''}"></option>`).join('');
+  $('topinfo').textContent = l.groups && l.groups.length ? `the ${l.groups.length} largest of ${l.server}, by articles held: click the field (or type any name)` + (l.error ? ` (an older list: ${l.error})` : '')
+    : l.error ? `the server's groups: ${l.error}` : 'any group name';
 }
 let timer = null;
 async function pollJobs() {
@@ -428,9 +627,9 @@ async function load() {
     const h = new URLSearchParams(location.hash.slice(1)), all = [...Array(V.months).keys()];
     const gi = V.groups.findIndex(g => g.name === h.get('g')), y = h.get('y');
     const m = all.find(i => ym(i) === h.get('m'));
-    if (gi >= 0 && m !== undefined) { sel = {g: gi, months: [m], month: m}; selDay = +h.get('d') || 0; }
+    if (gi >= 0 && m !== undefined) { sel = {g: gi, year: ym(m).slice(0, 4), months: [m], month: m}; selDay = +h.get('d') || 0; }
     else if (y) sel = {g: gi >= 0 ? gi : null, year: y, month: null, months: all.filter(i => ym(i).startsWith(y))};
-    else if (gi >= 0) sel = {g: gi, months: all, month: null};
+    else if (gi >= 0) sel = {g: gi, year: null, months: all, month: null};
   }
   render();
   dayMap();
@@ -489,7 +688,7 @@ function dayMap() {
       base.onclick = e => {
         const c = dmCell(+el.dataset.dg, e, yf);
         if (!c) return;
-        sel = {g: c.gi, months: [c.m], month: c.m}; selDay = c.d;
+        sel = {g: c.gi, year: ym(c.m).slice(0, 4), months: [c.m], month: c.m}; selDay = c.d;
         render();
         $('detail').scrollIntoView({block: 'nearest'});
       };
@@ -606,12 +805,16 @@ setInterval(() => { if (V && V.network && Date.now() - lastLoad > 15000) load();
 function unselect() {
   if (!sel) return;
   sel = null; selDay = 0;
-  $('detail').innerHTML = 'Click a month, a group name or a year (group and year combine).';
+  $('detail').innerHTML = "Click a year in a group's row for its days, a group name for the group, a year above the rows for that year in all groups.";
   render();
 }
 document.addEventListener('click', e => {
-  if (!e.target.closest('[data-g], [data-y], #detail, button, input, a')) unselect();
+  if (!e.target.isConnected) return; // (a click that re-rendered its own part)
+  if (!e.target.closest('[data-g], [data-y], #detail, #glist, #pane-jobs, .tabs, button, input, select, a')) unselect();
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') unselect(); });
-load().then(pollJobs);
+showTab(localStorage.getItem('nzblnk-tab') === 'jobs' ? 'jobs' : 'groups');
+setInterval(pollStats, 2000);
+pollStats();
+load().then(() => { pollJobs(); loadTop(); });
 </script></body></html>

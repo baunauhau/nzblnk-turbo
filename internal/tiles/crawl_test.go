@@ -718,6 +718,40 @@ func TestDropDays(t *testing.T) {
 	}
 }
 
+// TestForget: reads and takes from the network of the days go, names from searches stay;
+// a running read of the month refuses it.
+func TestForget(t *testing.T) {
+	st := NewStore(t.TempDir())
+	g := "alt.binaries.test"
+	st.Put(Shard{Header: Header{Group: g, Month: "2016-08", HashBits: 64, Days: 1<<1 | 1<<2, Articles: 1000, Source: CrawlSource},
+		Records: []Record{{Hash: 1, Minute: 1*1440 + 5}, {Hash: 2, Minute: 2*1440 + 5}}})
+	st.Put(Shard{Header: Header{Group: g, Month: "2016-08", HashBits: 64, Days: 1 << 2, Articles: 300, Source: PeerSource},
+		Records: []Record{{Hash: 3, Minute: 2*1440 + 9}}})
+	st.Put(Shard{Header: Header{Group: g, Month: "2016-08", HashBits: 64, Source: SearchSource},
+		Records: []Record{{Hash: 4, Minute: 2*1440 + 7}}})
+	month, days, ok := forgetSpan("2016-08-03")
+	if !ok || month != "2016-08" || days != 1<<2 {
+		t.Fatalf("span: %s %b %v", month, days, ok)
+	}
+	if err := st.Forget(g, month, days); err != nil {
+		t.Fatal(err)
+	}
+	h, _ := st.Hashes(g, "2016-08")
+	if DaysRead(st, g, "2016-08") != 1<<1 || len(h) != 2 || !h[1] || !h[4] {
+		t.Fatalf("days %b, hashes %v", DaysRead(st, g, "2016-08"), h)
+	}
+	if m, d, ok := forgetSpan("2016-08"); !ok || m != "2016-08" || d&(1<<30) == 0 {
+		t.Fatal("a month is all its days")
+	}
+	if _, _, ok := forgetSpan("2016-8-3"); ok {
+		t.Fatal("not a day")
+	}
+	c := &Crawler{jobs: []*Job{{Kind: KindCrawl, Group: g, Month: "2016-08", State: StateRunning}}}
+	if !c.Writing("ALT.binaries.test", "2016-08") || c.Writing(g, "2016-09") {
+		t.Fatal("Writing")
+	}
+}
+
 // TestCrawlPreferred: a server with From reads the months from then on, the first server
 // the earlier ones; once its budget is used up, the first one reads them as well.
 func TestCrawlPreferred(t *testing.T) {

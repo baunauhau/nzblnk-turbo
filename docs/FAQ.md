@@ -684,19 +684,29 @@ im Cache-Ordner (`--paths` zeigt ihn) und dürfen jederzeit gelöscht werden.
 ### Der lokale Index im Browser
 
 Der Menüeintrag **nzblnk-turbo index** (oder `nzblnk-turbo --index`) zeigt den lokalen Index
-auf einer Seite im Browser: eine Zeile je Gruppe, ein Punkt je Monat, grün, wo Tage gelesen
-sind, und der Platz, den er jetzt braucht und mit allen Tagen etwa bräuchte. Ein Klick auf
-eine Gruppe, ein Jahr oder einen Monat liest mehr davon vom Newsserver (einen Tag, einen
-Monat, ein Jahr oder alles); die Aufträge laufen nacheinander, lassen sich anhalten, und
-Erledigtes bleibt. Die Warteschlange übersteht einen Neustart des Index: Wartende und
+auf einer Seite im Browser: eine Zeile je Gruppe, die größten zuerst, mit ihren Artikeln
+und dem Platz, den er jetzt braucht und mit allen Tagen etwa bräuchte. Jeder Monat ist
+eine Spalte aus drei kleinen Quadraten (Tage 1–10, 11–20, 21–Ende): grün, wo die Tage hier
+gelesen sind, gelb, wo sie von einem anderen Rechner des Netzes kopiert wurden, blau, wo
+das Netz Tage hat, die hier fehlen (gedämpft: nur einige der Tage); Blau geht vor Gelb,
+Gelb vor Grün. Grau heißt: Artikel auf dem Server bekannt (da könnten Daten sein), schwarz:
+nichts bekannt. Ein Klick auf ein Jahr in einer Zeile zeigt darunter seine zwölf Monate
+nebeneinander, jeden Tag als Quadrat, mit den Knöpfen, die mehr vom Newsserver lesen
+(einen Tag, einen Monat, ein Jahr oder alles). Der Reiter **Jobs** listet die Aufträge:
+sie laufen nacheinander, lassen sich nach vorn schieben und anhalten (auch alle auf
+einmal: **pause all jobs**, das bleibt auch nach einem Neustart so), und Erledigtes
+bleibt; darüber die gelesenen Header pro Sekunde der letzten 10 Minuten. **✕ forget**
+nimmt einen Tag oder einen Monat wieder aus dem Index, als wäre er nie gelesen worden
+(etwa einen versehentlich gelesenen Tag); die Namen aus deinen Suchen bleiben. „add a
+group“ bietet die 50 größten Gruppen deines Servers an. Die Warteschlange übersteht einen Neustart des Index: Wartende und
 angehaltene Aufträge kommen so zurück, ein laufender wartet wieder und liest die übrigen
 Tage. Während ein Link gesucht wird, lässt der Index der Suche alle
 Verbindungen bis auf 2. Die Seite gibt es nur auf diesem Rechner. Schließt man das Fenster
 des Index, endet er; startet man ihn aus dem Menü, während er läuft, öffnet sich nur die
 Seite.
 
-Gruppe und Jahr lassen sich kombinieren: ein Klick setzt die Auswahl, ein zweiter nimmt sie
-wieder weg. Knöpfe mit 📥 lesen Postnamen, Knöpfe mit 📅 nur Datumspunkte: „map months“
+Ein Klick setzt die Auswahl, ein zweiter nimmt sie wieder weg; ein Jahr über den Zeilen
+wählt es in allen Gruppen. Knöpfe mit 📥 lesen Postnamen, Knöpfe mit 📅 nur Datumspunkte: „map months“
 sucht, wo die Monate beginnen (Artikelzahlen), „map days“ legt für jeden Tag alle 3 Stunden
 einen Punkt an. Damit findet die Direktsuche ihr Zeitfenster schneller (im Mittel etwa 2
 statt 4 Sekunden je Gruppe); ein Monat kostet nur einige Sekunden.
@@ -772,8 +782,8 @@ name = server                           ; wie er sich den anderen nennt
 Die Verbindung ist nicht verschlüsselt: über das Internet durch einen SSH-Tunnel
 (`ssh -L 8091:127.0.0.1:8091 rechner`). Weitergegeben werden nur Tage, die ein Index
 selbst gelesen oder bekommen hat, nie die Namen und Zeiten eurer Suchen. Auf der
-Index-Seite zeigt die zweite Zeile je Gruppe, was die anderen haben (░ Tage, die hier
-fehlen); die 🌐-Knöpfe holen Tag, Monat, Jahr oder die ganze Gruppe als Job,
+Index-Seite zeigt Blau, was die anderen haben und hier fehlt, Gelb, was von ihnen kopiert
+wurde; die 🌐-Knöpfe holen Tag, Monat, Jahr oder die ganze Gruppe als Job,
 in beide Richtungen. 📅🌐 übernimmt die Datumspunkte einer Gruppe (je Server): sie füllen
 nur leere 3-Stunden-Abschnitte, eigene bleiben. Datumspunkte entstehen auch bei euren
 Suchen (sie verraten, wo gesucht wurde): nur zwischen eigenen Rechnern teilen.

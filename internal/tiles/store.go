@@ -249,6 +249,7 @@ type TileInfo struct {
 	Records      int
 	Bytes        int64
 	Days         uint64 // days read by any shard
+	PeerDays     uint64 // of them, days taken from another computer (PeerSource)
 	NameDays     uint64 // days with names from shards of unknown extent (searches, imports)
 	Imported     bool   // has shards of unknown extent
 	SlackHours   float64
@@ -313,6 +314,9 @@ func (s *Store) Tiles() ([]TileInfo, error) {
 		t.Records += sf.n
 		t.Bytes += sf.size
 		t.Days |= sf.header.Days
+		if sf.header.Source == PeerSource {
+			t.PeerDays |= sf.header.Days
+		}
 		t.Imported = t.Imported || sf.header.Days == 0
 		if sf.header.Days == 0 {
 			t.NameDays |= nameDays(sf)
@@ -464,12 +468,23 @@ func (s *Store) Hashes(group string, months ...string) (map[uint64]bool, error) 
 // only goes whole; one that keeps other days loses their records, and its articles shrink
 // by the share of the days removed.
 func (s *Store) DropDays(group, month string, days uint64) error {
+	return s.dropDays(group, month, days, CrawlSource)
+}
+
+// Forget removes what reads and the network put in for the days of the month (bit d-1 =
+// day d), as DropDays: the days are as if never read. The names from searches stay (they
+// mark no days).
+func (s *Store) Forget(group, month string, days uint64) error {
+	return s.dropDays(group, month, days, CrawlSource, PeerSource)
+}
+
+func (s *Store) dropDays(group, month string, days uint64, sources ...string) error {
 	sfs, err := s.shards(strings.ToLower(group))
 	if err != nil {
 		return err
 	}
 	for _, sf := range sfs {
-		if sf.header.Month != month || sf.header.Source != CrawlSource || sf.header.Days&days == 0 {
+		if sf.header.Month != month || !slices.Contains(sources, sf.header.Source) || sf.header.Days&days == 0 {
 			continue
 		}
 		data, err := os.ReadFile(sf.path)
