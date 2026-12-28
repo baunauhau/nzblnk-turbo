@@ -137,9 +137,10 @@ const spaceNote = g => `space now ${size(sum(g.bytes))}; with every day read abo
   `${(g.names_per_article * 1000).toFixed(2)} names kept per 1,000 articles (${g.names_per_article === 0.003 ? 'assumed: nothing read yet' : 'measured on the days read'}) × 10 bytes a name. ` +
   `Reading it all downloads about ${size(sum(g.articles) * BYTES_PER_LINE)} of overview lines.`;
 // ---- the colours of the days: read here, copied from another index, names from searches
-// only, articles known (could be data), nothing known (and those of X.states)
-const COL = {g: '#6c6', gd: '#3d6b3d', y: '#e0b84a', yd: '#7a6428', k: '#2c2c2c', n: '#181818'};
-const stateColour = st => ({g: COL.g, y: COL.y, h: COL.gd, k: COL.k, n: COL.n, e: COL.n})[st] || (X.states[st] || {}).full || COL.n;
+// only, articles known (could be data), nothing known yet (a dark grey: no information),
+// read with nothing there (nearly the background), and those of X.states
+const COL = {g: '#6c6', gd: '#3d6b3d', y: '#e0b84a', yd: '#7a6428', k: '#3a3a3a', n: '#242424', e: '#161616'};
+const stateColour = st => ({g: COL.g, y: COL.y, h: COL.gd, k: COL.k, n: COL.n, e: COL.e})[st] || (X.states[st] || {}).full || COL.n;
 const STATEWHAT = {g: 'read here', y: 'copied from another index', e: 'read: the server has nothing on this day', h: 'names from your searches only', k: 'not read yet', n: 'nothing known'};
 const stateWhat = st => STATEWHAT[st] || (X.states[st] || {}).what || '';
 // done: a state of a day with its names here
@@ -180,7 +181,7 @@ function thirdColour(g, m, a, b, today) {
   if (c.y) return c.y === n ? COL.y : COL.yd;
   if (c.g) return c.g === n ? COL.g : COL.gd;
   if (c.h) return COL.gd;
-  return c.k ? COL.k : null;
+  return c.k ? COL.k : COL.n; // (nothing known yet)
 }
 // the overview's order of the groups: by name or by size (articles), kept in the browser
 let gSort = localStorage.getItem('nzblnk-gsort') === 'size' ? 'size' : 'name';
@@ -284,7 +285,7 @@ ${V.groups.length} groups · ~${num(all)} articles · ${size(bytes)} / ~${size(n
   $('legend').innerHTML = '<span>squares: days 1–10 · 11–20 · 21–end</span>' +
     box(COL.g, 'read') + box(COL.gd, 'partly') +
     (V.groups.some(g => g.copied && g.copied.some(Boolean)) ? box(COL.y, 'copied') + box(COL.yd, 'partly') : '') + X.legendFills(box) +
-    box(COL.k, 'could be read') + frame('#333', 'nothing') +
+    box(COL.k, 'could be read') + box(COL.n, 'nothing known yet') + frame('#333', 'read: nothing there') +
     '<span class="dim">frames:</span>' + frame('#6c6', 'to read') + X.legendFrames(frame);
   detail();
 }
