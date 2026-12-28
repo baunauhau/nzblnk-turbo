@@ -188,6 +188,42 @@ type dateSearch struct {
 	results          chan dateResult
 	finished         chan struct{}
 	fetch            FetchFunc
+	// the known and dateless articles sorted, with the latest date up to each known one
+	// (rebuilt when they change, not for every target and probe: with thousands of
+	// cached points that took the CPU, while the connections waited)
+	keys   []int
+	latest []time.Time
+	noKeys []int
+	stale  bool
+}
+
+// sorted rebuilds keys, latest and noKeys if the known or dateless articles changed.
+func (d *dateSearch) sorted() {
+	if !d.stale && d.keys != nil {
+		return
+	}
+	d.keys = d.keys[:0]
+	for n := range d.known {
+		d.keys = append(d.keys, n)
+	}
+	sort.Ints(d.keys)
+	d.latest = d.latest[:0]
+	var m time.Time
+	for _, n := range d.keys {
+		if t := d.known[n]; t.After(m) {
+			m = t
+		}
+		d.latest = append(d.latest, m)
+	}
+	d.noKeys = d.noKeys[:0]
+	for n := range d.noDate {
+		d.noKeys = append(d.noKeys, n)
+	}
+	sort.Ints(d.noKeys)
+	if d.keys == nil {
+		d.keys = []int{}
+	}
+	d.stale = false
 }
 
 type flying struct {
@@ -212,6 +248,7 @@ func (d *dateSearch) run(ctx context.Context) ([]Bracket, error) {
 		for _, pt := range pts {
 			if pt.Article > d.first && pt.Article < d.last && !pt.Date.IsZero() {
 				d.known[pt.Article] = pt.Date
+				d.stale = true
 			}
 		}
 		lo, hi := cachedNeighbours(pts, d.first, d.last, d.targets)
@@ -381,6 +418,7 @@ func (d *dateSearch) apply(r dateResult) {
 				d.checked[r.n] = true // cannot check it: keep what we have
 			} else {
 				d.noDate[r.n] = true
+				d.stale = true
 			}
 		}
 		return
@@ -391,9 +429,11 @@ func (d *dateSearch) apply(r dateResult) {
 		}
 		delete(d.known, r.n) // a cached point that expired
 		d.noDate[r.n] = true
+		d.stale = true
 		return
 	}
 	d.known[r.n] = median(r.dates)
+	d.stale = true
 	d.probed[r.n] = true
 	if check {
 		d.checked[r.n] = true
@@ -402,18 +442,16 @@ func (d *dateSearch) apply(r dateResult) {
 
 // bracket: lo is the last known point before t, hi the first at or after it.
 func (d *dateSearch) bracket(t time.Time) (int, int) {
-	keys := make([]int, 0, len(d.known))
-	for n := range d.known {
-		keys = append(keys, n)
-	}
-	sort.Ints(keys)
+	d.sorted()
+	// the first known article (by number) dated at or after t: the first whose latest
+	// date so far is (dates need not rise with the numbers)
+	i := sort.Search(len(d.keys), func(i int) bool { return !d.latest[i].Before(t) })
 	lo, hi := d.first, d.last
-	for _, n := range keys {
-		if !d.known[n].Before(t) {
-			hi = n
-			break
-		}
-		lo = n
+	if i > 0 {
+		lo = d.keys[i-1]
+	}
+	if i < len(d.keys) {
+		hi = d.keys[i]
 	}
 	return lo, hi
 }
@@ -503,17 +541,10 @@ func (d *dateSearch) inside(lo, hi int, freshOnly bool) int {
 // interpolated position of t first, then the middles of the widest gaps between known
 // points, articles without a date and fresh probes in flight.
 func (d *dateSearch) candidate(t time.Time, lo, hi int) int {
+	d.sorted()
 	cuts := []int{lo, hi}
-	for n := range d.known {
-		if n > lo && n < hi {
-			cuts = append(cuts, n)
-		}
-	}
-	for n := range d.noDate {
-		if n > lo && n < hi {
-			cuts = append(cuts, n)
-		}
-	}
+	cuts = append(cuts, d.keys[sort.SearchInts(d.keys, lo+1):sort.SearchInts(d.keys, hi)]...)
+	cuts = append(cuts, d.noKeys[sort.SearchInts(d.noKeys, lo+1):sort.SearchInts(d.noKeys, hi)]...)
 	for _, f := range d.flight {
 		if f.n > lo && f.n < hi && d.fresh(f) {
 			cuts = append(cuts, f.n)

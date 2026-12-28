@@ -725,7 +725,8 @@ Namen mit dem Index. Fehlen bei einem Tag mehr als 1 % (mindestens 3), wird er n
 und ersetzt. So kommen Tage auf den neuen Stand, die eine ältere Version gelesen hat (bis
 1.11.5 fehlten Dateien aus einem einzigen Artikel, etwa E-Books), oder deren Lesen schiefging.
 
-Datums-Jobs laufen neben dem Lesen auf einem Sechstel der Verbindungen (2 bis 8); die
+Datums-Jobs laufen neben dem Lesen auf einem Sechstel der Verbindungen (2 bis 8), ohne
+Lesen auf demselben Server auf allen; die
 Knöpfe nennen Dauer, Download und Platz auf der Platte. Die Direktsuche liest Stunden, die
 der Index ganz gelesen hat und in denen er den Namen nicht kennt, erst zuletzt.
 

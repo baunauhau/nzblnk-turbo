@@ -944,3 +944,41 @@ func TestCrawlConnectionsSayGoodbye(t *testing.T) {
 	<-done
 	gone("index ended")
 }
+
+// TestCrawlDatesAlone: a date job with no read beside it uses all the connections (it
+// used a sixth, at most 8); with a read beside it both together stay within the limit.
+func TestCrawlDatesAlone(t *testing.T) {
+	cr, _, s := crawlServerTuned(t, func(o *testkit.Options) { o.MaxConns = 0 }, testkit.Faults{
+		DelayFor: func(_, cmd string, first, last int) time.Duration {
+			if cmd == "XOVER" {
+				return 100 * time.Millisecond
+			}
+			return 30 * time.Millisecond
+		}})
+	cr.MaxConns = 40
+	cr.SetConnections(40)
+	most := func(d time.Duration) int {
+		n := 0
+		for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+			n = max(n, s.Active())
+		}
+		return n
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go cr.Run(ctx)
+	if _, err := cr.Add(JobSpec{Kind: KindDays, Group: "alt.binaries.test", Span: "2016-08"}); err != nil {
+		t.Fatal(err)
+	}
+	if n := most(1500 * time.Millisecond); n <= dateConns(40) || n > datesAlone(40)+1 {
+		t.Fatalf("a date job alone used %d connections (a sixth: %d, all: %d)", n, dateConns(40), datesAlone(40))
+	}
+	waitJobs(t, cr)
+	// both at once, on new date points: never more than the server's 40
+	cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016-08"})
+	cr.Add(JobSpec{Kind: KindDays, Group: "alt.binaries.test", Span: "2016-07"})
+	if n := most(2 * time.Second); n > 41 { // (one more for a beat at most: a lane takes at least one)
+		t.Fatalf("read and dates together: %d connections", n)
+	}
+	waitJobs(t, cr)
+}

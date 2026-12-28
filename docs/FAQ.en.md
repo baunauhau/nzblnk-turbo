@@ -710,7 +710,8 @@ index. A day missing more than 1 % of them (at least 3) is read again and replac
 brings days read by an older version up to date (up to 1.11.5, files of a single article,
 such as e-books, were left out) and repairs reads that went wrong.
 
-Date jobs run beside the reads on a sixth of the connections (2 to 8); the buttons give
+Date jobs run beside the reads on a sixth of the connections (2 to 8), with no read on
+their server on all of them; the buttons give
 time, download and space on disk. The direct search reads the hours the index has read
 whole without the name last.
 

@@ -127,6 +127,7 @@ type Backend struct {
 	// the connections each lane uses now (reads, dates), and whether a date job runs
 	readLim, dateLim atomic.Int32
 	datesBusy        atomic.Bool
+	readBusy         atomic.Bool // a read job runs on this server
 	read             atomic.Int64 // bytes received (compressed, as on the line)
 	wake             chan struct{}
 }
@@ -583,6 +584,11 @@ func laneOf(j *Job) int {
 // dateConns: the connections of the date lane (of conns in all).
 func dateConns(conns int) int { return max(2, min(8, conns/6)) }
 
+// datesAlone: the connections of a date job while no read runs on its server: all of them
+// (a date job asks many small questions, the more at once the sooner it is done); a read
+// that starts takes them back within a beat (the date job then has dateConns).
+func datesAlone(conns int) int { return max(dateConns(conns), conns) }
+
 // canRun: a read runs on any server whose budget is not used up; a map only on its own.
 func (b *Backend) canRun(j *Job) bool {
 	if j == nil || b.over() {
@@ -614,7 +620,7 @@ func (c *Crawler) Run(ctx context.Context) {
 func (c *Crawler) runOn(ctx context.Context, b *Backend, lane int) {
 	most := b.MaxConns
 	if lane == laneDates {
-		most = dateConns(b.MaxConns)
+		most = datesAlone(b.MaxConns)
 	}
 	// connections are kept between the requests and jobs (each new one is a login, which
 	// some servers count against an account when many come); they are given up when no job
@@ -642,6 +648,8 @@ func (c *Crawler) runOn(ctx context.Context, b *Backend, lane int) {
 		c.mu.Unlock()
 		if lane == laneDates {
 			b.datesBusy.Store(true)
+		} else {
+			b.readBusy.Store(true)
 		}
 		c.log().Info("job start", "id", j.ID, "kind", j.Kind, "group", j.Group, "month", j.Month, "day", j.Day,
 			"again", j.Again, "server", b.Host, "lane", laneName(lane))
@@ -649,6 +657,8 @@ func (c *Crawler) runOn(ctx context.Context, b *Backend, lane int) {
 		note, err := c.run(jctx, b, j, p, pl, lane)
 		if lane == laneDates {
 			b.datesBusy.Store(false)
+		} else {
+			b.readBusy.Store(false)
 		}
 		if err != nil && jctx.Err() != nil {
 			err = context.Canceled // a cancel cuts connections: their errors mean the cancel
@@ -743,7 +753,7 @@ func (c *Crawler) run(ctx context.Context, b *Backend, j *Job, p *progress, pl *
 	all := int(b.conns.Load())
 	conns := all
 	if lane == laneDates {
-		conns = dateConns(all)
+		conns = datesAlone(all) // (fewer while a read runs: dateConns)
 	}
 	// the connections in use: fewer while a search from a link runs on the same server,
 	// and the reads leave the date lane its share while a date job runs
@@ -753,9 +763,18 @@ func (c *Crawler) run(ctx context.Context, b *Backend, j *Job, p *progress, pl *
 		mine = &b.dateLim
 	}
 	update := func() {
-		lim := conns
+		// base: this lane's share now (the date lane takes its small share while a read
+		// runs; the read leaves the date lane what it uses, at least that share)
+		base := conns
+		if lane == laneDates && b.readBusy.Load() {
+			base = dateConns(all)
+		}
 		if lane == laneRead && b.datesBusy.Load() {
-			lim = max(1, all-dateConns(all))
+			base = max(1, all-max(dateConns(all), int(b.dateLim.Load())))
+		}
+		lim := base
+		if lane == laneDates { // no more than the read lane leaves free now (it gives way within a beat)
+			lim = min(lim, max(1, all-int(b.readLim.Load())))
 		}
 		if c.Share != "" && share.Searching(c.Share, b.Host) {
 			few := c.YieldConns
@@ -792,7 +811,7 @@ func (c *Crawler) run(ctx context.Context, b *Backend, j *Job, p *progress, pl *
 		}
 		limit.Store(int32(lim))
 		pl.SetMax(lim) // hedged copies and date probes too
-		p.yielding.Store(lim < conns && !(lane == laneRead && b.datesBusy.Load() && lim == all-dateConns(all)))
+		p.yielding.Store(lim < base)
 		mine.Store(int32(lim))
 		if c.Share != "" {
 			share.Reading(c.Share, b.Host, int(b.readLim.Load()+b.dateLim.Load()))
