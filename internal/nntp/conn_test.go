@@ -372,3 +372,56 @@ func TestNoCommandInjection(t *testing.T) {
 		t.Fatalf("the connection is not usable afterwards: %v", err)
 	}
 }
+
+// TestPipelinedEmptyCutSplitsAtOnce: a range of the pipeline cut before its first line is
+// not asked for again unchanged (the same size gives the same cut), but in halves at once.
+func TestPipelinedEmptyCutSplitsAtOnce(t *testing.T) {
+	g := kitGroup()
+	s := start(t, testkit.Faults{Compress4K: true})
+	// a range whose answer (with the terminator) is exactly 4,096 bytes: nothing of it
+	// decompresses before the cut
+	a, b := 0, 0
+	for first := 2000; first < 2900 && b == 0; first++ {
+		n := 3
+		for last := first; last < first+200; last++ {
+			if n += len(g.Line("XHDR", last)) + 2; n == 4096 {
+				a, b = first, last
+				break
+			} else if n > 4096 {
+				break
+			}
+		}
+	}
+	if b == 0 {
+		t.Fatal("no range of exactly 4,096 bytes")
+	}
+	ranges := []Range{{1000, 1199}, {a, b}, {3000, 3199}}
+	c := dial(t, s, true)
+	next := make([]int, len(ranges))
+	for i, r := range ranges {
+		next[i] = r.First
+	}
+	before := s.Count("XHDR")
+	err := c.HeadersPipelined(context.Background(), ranges, func(i, n int, _ []byte) error {
+		if n != next[i] {
+			return fmt.Errorf("range %d: got %d, want %d", i, n, next[i])
+		}
+		next[i]++
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, r := range ranges {
+		if next[i] != r.Last+1 {
+			t.Fatalf("range %d: stopped at %d, want %d", i, next[i], r.Last+1)
+		}
+	}
+	// the pipeline (3), then the two halves of the cut range: 5, not 6
+	if n := s.Count("XHDR") - before; n != 5 {
+		t.Fatalf("%d XHDR requests, want 5", n)
+	}
+	if !c.Usable() {
+		t.Fatal("connection unusable")
+	}
+}
