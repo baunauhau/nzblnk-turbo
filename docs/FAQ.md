@@ -891,6 +891,7 @@ Standardwert. Texte in Anführungszeichen, Zahlen und `true`/`false` ohne.
 | `index` | `false` | nur `[directsearch.<name>]`: dieser Server liest auch für den lokalen Index (der erste Server immer) |
 | `index_budget_mb` | `0` | höchstens so viele MB liest dieser Server pro Lauf des Index (`0` = ohne Grenze) |
 | `index_from` | – | Monat `JJJJ-MM`: der Index liest die Monate ab diesem auf diesem Server, frühere nie |
+| `dates_as` | – | Host, dessen Datumspunkte dieser Server nutzt (zwei Hostnamen eines Anbieters mit denselben Artikelnummern). Meist unnötig: der Index erkennt das selbst, an den Artikelbereichen beider Server und an den Datumspunkten (`dates/same-numbering.txt`) |
 
 Ein weiterer Server übernimmt alles außer `host`, `username` und `password` aus
 `[directsearch]`, siehe [Mehrere Server](#mehrere-server).

@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -109,10 +108,16 @@ func BuildView(st *Store, cacheDir string, connections int, now time.Time, live 
 	}
 	// volumes: the date points of the preferred server, else of the one with the most
 	best, from := map[string]datePoints{}, map[string]string{}
-	pref := ""
-	if len(prefer) > 0 {
-		pref = dateFolder(prefer[0])
+	// rank: the preferred server first, then those with the same numbering, then the rest
+	rank := map[string]int{}
+	if len(prefer) > 0 && prefer[0] != "" {
+		pref := index.Folder(prefer[0])
+		rank[pref] = 2
+		for _, t := range index.Same(filepath.Join(cacheDir, "dates"))[pref] {
+			rank[t] = 1
+		}
 	}
+	picked := map[string]int{} // group -> rank of the server picked
 	servers, _ := os.ReadDir(filepath.Join(cacheDir, "dates"))
 	for _, sv := range servers {
 		files, _ := filepath.Glob(filepath.Join(cacheDir, "dates", sv.Name(), "*.txt"))
@@ -120,13 +125,12 @@ func BuildView(st *Store, cacheDir string, connections int, now time.Time, live 
 		for _, f := range files {
 			name := strings.ToLower(strings.TrimSuffix(filepath.Base(f), ".txt"))
 			pts := datePoints(dc.Points(name))
-			if len(pts) == 0 || from[name] == pref && pref != "" {
+			r, prev := rank[sv.Name()], picked[name]
+			if len(pts) == 0 || (from[name] != "" && (r < prev || r == prev && len(pts) <= len(best[name]))) {
 				continue
 			}
-			if sv.Name() == pref || len(pts) > len(best[name]) {
-				sort.Slice(pts, func(i, j int) bool { return pts[i].Date.Before(pts[j].Date) })
-				best[name], from[name] = pts, sv.Name()
-			}
+			sort.Slice(pts, func(i, j int) bool { return pts[i].Date.Before(pts[j].Date) })
+			best[name], from[name], picked[name] = pts, sv.Name(), r
 		}
 	}
 	for name, extra := range live {
@@ -272,11 +276,6 @@ func (v *View) AddNetworkAll(have map[TileKey]NetDays, dates map[string][]NetDat
 		}
 	}
 	sort.Slice(v.Groups, func(i, j int) bool { return v.Groups[i].Name < v.Groups[j].Name })
-}
-
-// dateFolder is the folder name of a server's date points (as index.NewDateCache names it).
-func dateFolder(host string) string {
-	return regexp.MustCompile(`[^A-Za-z0-9._-]`).ReplaceAllString(strings.ToLower(host), "_")
 }
 
 // atTime is the article number at time t, interpolated; slack as in at.

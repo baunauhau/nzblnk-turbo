@@ -485,7 +485,7 @@ func Main(ctx context.Context, env Env, args []string) int {
 			// caches per host: two accounts on one server share them
 			cache := filepath.Join(env.Dirs.Cache)
 			if d.DateCache {
-				dc := index.NewDateCache(filepath.Join(cache, "dates"), d.Host)
+				dc := index.OpenDates(filepath.Join(cache, "dates"), d.Host, d.DatesAs) // (with the points of hosts that count alike)
 				dc.Err = func(err error) { log.Warn("date cache", "err", err) }
 				de.Dates = dc
 				if d.HeaderIndex {
@@ -1080,10 +1080,18 @@ func (env Env) indexView(ctx context.Context, cfgPath string, port int, debug bo
 	var cr *tiles.Crawler
 	if cfg, err := config.Load(cfgPath); err == nil && cfg.DirectSearch.Host != "" {
 		d := cfg.DirectSearch
+		datesDir := filepath.Join(env.Dirs.Cache, "dates")
+		datesAs := map[string]string{} // host -> the host whose date points it uses
+		for _, s := range cfg.Servers() {
+			if s.DatesAs != "" && s.Host != "" {
+				datesAs[s.Host] = s.DatesAs
+				index.AddSame(datesDir, s.Host, s.DatesAs, "configuration (dates_as)")
+			}
+		}
 		cr = tiles.NewCrawler(st, nntp.Config{Addr: net.JoinHostPort(d.Host, strconv.Itoa(d.Port)), TLS: d.SSL,
 			User: d.Username, Pass: d.Password, Compress: true, DialTimeout: 20 * time.Second}, d.Host, d.Connections,
 			func(server string) search.DateCache {
-				return index.NewDateCache(filepath.Join(env.Dirs.Cache, "dates"), server)
+				return index.OpenDates(datesDir, server, datesAs[server])
 			})
 		cr.Share = env.Dirs.Cache
 		// the index's own log (debug = true or --debug), no secrets in it
@@ -1143,6 +1151,27 @@ func (env Env) indexView(ctx context.Context, cfgPath string, port int, debug bo
 			}
 			u.Info("Network: %s (as %q)", strings.Join(what, ", "), name)
 		}
+		// hosts that count alike share their date points: the article ranges of servers the
+		// index reads from both are compared once (before the jobs take the connections),
+		// and the points of all servers every 10 minutes (points come from the network too)
+		ilog := cr.Log
+		if ilog == nil {
+			ilog = slog.New(slog.DiscardHandler)
+		}
+		sameNumbering(ctx, u, ilog, cr, st, datesDir)
+		go func() {
+			for {
+				for _, p := range index.DetectSame(datesDir) {
+					u.Info("Date points: %s and %s count alike (from their points): each uses the other's", p[0], p[1])
+					ilog.Info("same numbering", "a", p[0], "b", p[1], "from", "points")
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(10 * time.Minute):
+				}
+			}
+		}()
 		// the queue of the last run (waiting, paused, running) is taken up again
 		cr.QueueFile = filepath.Join(env.Dirs.Cache, "index-queue.json")
 		if n := cr.LoadQueue(); n > 0 {
@@ -1251,4 +1280,86 @@ func convertHeaderIndex(cache string, st *tiles.Store, log *slog.Logger) (tiles.
 	os.WriteFile(marker, []byte("The names of this header index are in ../tiles (imported once); it is no longer written.\n"), 0o644)
 	log.Info("header index converted to tiles", "names", rep.Names, "undated", rep.Undated, "shards", rep.Shards)
 	return rep, true
+}
+
+// sameNumbering compares the article ranges (GROUP) of the servers the index reads from,
+// two at a time, for up to two groups of the index: the same lowest and highest numbers
+// (give or take a few new posts) mean one spool, whose date points both may use.
+func sameNumbering(ctx context.Context, u UI, lg *slog.Logger, cr *tiles.Crawler, st *tiles.Store, dir string) {
+	servers := cr.Servers()
+	if len(servers) < 2 {
+		return
+	}
+	var groups []string
+	if ts, err := st.Tiles(); err == nil {
+		seen := map[string]bool{}
+		for _, t := range ts {
+			if !seen[t.Group] && len(groups) < 2 {
+				seen[t.Group] = true
+				groups = append(groups, t.Group)
+			}
+		}
+	}
+	if len(groups) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	ranges := func(b *tiles.Backend) ([]nntp.GroupInfo, error) {
+		c, err := nntp.Dial(ctx, b.NNTP)
+		if err != nil {
+			return nil, err
+		}
+		defer c.Close()
+		var out []nntp.GroupInfo
+		for _, g := range groups {
+			gi, err := c.Group(g)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, gi)
+		}
+		return out, nil
+	}
+	known := index.Same(dir)
+	got := map[string][]nntp.GroupInfo{}
+	for i, a := range servers {
+		for _, b := range servers[i+1:] {
+			fa, fb := index.Folder(a.Host), index.Folder(b.Host)
+			if fa == fb || slices.Contains(known[fa], fb) {
+				continue
+			}
+			for _, x := range []*tiles.Backend{a, b} {
+				if got[x.Host] == nil {
+					r, err := ranges(x)
+					if err != nil {
+						lg.Info("same numbering: no article ranges", "server", x.Host, "err", err)
+						return
+					}
+					got[x.Host] = r
+				}
+			}
+			same := true
+			for k := range groups {
+				ra, rb := got[a.Host][k], got[b.Host][k]
+				if abs(ra.First-rb.First) > 1000 || abs(ra.Last-rb.Last) > 1000 {
+					same = false
+				}
+			}
+			lg.Info("same numbering", "a", a.Host, "b", b.Host, "same", same, "groups", strings.Join(groups, ","),
+				"a_ranges", fmt.Sprint(got[a.Host]), "b_ranges", fmt.Sprint(got[b.Host]))
+			if same {
+				if ok, _ := index.AddSame(dir, a.Host, b.Host, "article ranges of "+strings.Join(groups, ", ")); ok {
+					u.Info("Date points: %s and %s have the same article numbers: each uses the other's", a.Host, b.Host)
+				}
+			}
+		}
+	}
+}
+
+func abs(x int) int {
+	if x < 0 {
+		return -x
+	}
+	return x
 }

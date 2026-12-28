@@ -874,6 +874,7 @@ numbers and `true`/`false` without.
 | `index` | `false` | only `[directsearch.<name>]`: this server reads for the local index too (the first server always does) |
 | `index_budget_mb` | `0` | the most MB this server reads for the index in one run of it (`0` = no limit) |
 | `index_from` | – | month `YYYY-MM`: the index reads the months from this one on on this server, earlier ones never |
+| `dates_as` | – | host whose date points this server uses (two host names of one provider with the same article numbers). Mostly not needed: the index finds out by itself, from the article ranges of both servers and from the date points (`dates/same-numbering.txt`) |
 
 A further server takes everything but `host`, `username` and `password` from
 `[directsearch]`, see [Several servers](#several-servers).

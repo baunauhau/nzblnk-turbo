@@ -478,3 +478,11 @@ func TestNetwork(t *testing.T) {
 		t.Fatalf("%+v %v", c.Network, err)
 	}
 }
+
+func TestDatesAs(t *testing.T) {
+	c, err := Load(write(t, "[sources]\norder = directsearch, directsearch.us\n[directsearch]\nhost = news-eu.example.com\n"+
+		"[directsearch.us]\nhost = news-us.example.com\ndates_as = news-eu.example.com\n"))
+	if err != nil || c.DirectSearch.DatesAs != "" || len(c.MoreServers) != 1 || c.MoreServers[0].DatesAs != "news-eu.example.com" {
+		t.Fatalf("%+v %v", c.MoreServers, err)
+	}
+}

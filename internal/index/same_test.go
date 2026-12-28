@@ -1,0 +1,93 @@
+package index
+
+import (
+	"math/rand"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/baunauhau/nzblnk-turbo/internal/search"
+)
+
+// spool makes the points of a group on a server: the article posted at a time comes from a
+// rate that varies over the day, numbered from base (so two hosts of one spool give the
+// same number for the same time); jitter: minutes of noise in the dates of the points.
+func spool(rng *rand.Rand, base int, jitter float64, every time.Duration) []search.DatePoint {
+	start := time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC)
+	rate := func(h int) float64 { return 5_000 + 10_000*float64(h%12) } // articles an hour, busier later
+	at := func(t time.Time) int {
+		n := float64(base)
+		for u := start; u.Before(t); u = u.Add(time.Hour) {
+			step := min(time.Hour, t.Sub(u))
+			n += rate(u.Hour()) * step.Hours()
+		}
+		return int(n)
+	}
+	var out []search.DatePoint
+	for t := start.Add(every); t.Before(start.AddDate(0, 0, 20)); t = t.Add(every) {
+		d := t.Add(time.Duration(rng.NormFloat64()*jitter) * time.Minute)
+		out = append(out, search.DatePoint{Article: at(t), Date: d})
+	}
+	return out
+}
+
+func TestCompareAndDetect(t *testing.T) {
+	dir := t.TempDir()
+	rng := rand.New(rand.NewSource(1))
+	for _, g := range []string{"alt.binaries.a", "alt.binaries.b"} {
+		NewDateCache(dir, "news-eu.example.com").Add(g, spool(rng, 1_000_000, 10, 3*time.Hour))
+		// the same spool seen from another host: same numbers, its points at other times
+		NewDateCache(dir, "news-us.example.com").Add(g, spool(rng, 1_000_000, 10, 3*time.Hour+7*time.Minute)[1:])
+		// another provider: its own numbering
+		NewDateCache(dir, "news.other.example").Add(g, spool(rng, 3_700_000, 10, 3*time.Hour))
+	}
+	if v, n := Compare(dir, "news-eu.example.com", "news-us.example.com"); v != SameNumbering {
+		t.Fatalf("same spool: %v (%d)", v, n)
+	}
+	if v, n := Compare(dir, "news-eu.example.com", "news.other.example"); v != Different {
+		t.Fatalf("other provider: %v (%d)", v, n)
+	}
+	if v, _ := Compare(dir, "news-eu.example.com", "news.none.example"); v != Undecided {
+		t.Fatalf("no points: %v", v)
+	}
+	found := DetectSame(dir)
+	if len(found) != 1 || found[0] != [2]string{"news-eu.example.com", "news-us.example.com"} {
+		t.Fatalf("%v", found)
+	}
+	if again := DetectSame(dir); len(again) != 0 {
+		t.Fatalf("found again: %v", again)
+	}
+	b, _ := os.ReadFile(filepath.Join(dir, SameFile))
+	if !strings.Contains(string(b), "points (") {
+		t.Fatalf("%s", b)
+	}
+	// the cache of one host reads the other's points where it has none
+	us := len(NewDateCache(dir, "news-us.example.com").Points("alt.binaries.a"))
+	both := len(OpenDates(dir, "news-us.example.com", "").Points("alt.binaries.a"))
+	if both <= us {
+		t.Fatalf("%d points with the twin, %d alone", both, us)
+	}
+	if n := len(OpenDates(dir, "news.other.example", "").Points("alt.binaries.a")); n != len(NewDateCache(dir, "news.other.example").Points("alt.binaries.a")) {
+		t.Fatal("another provider got the twins' points")
+	}
+}
+
+func TestSameTransitiveAndAs(t *testing.T) {
+	dir := t.TempDir()
+	AddSame(dir, "A.example", "b.example", "test")
+	AddSame(dir, "b.example", "c.example", "test")
+	if ok, _ := AddSame(dir, "c.example", "a.example", "test"); ok {
+		t.Fatal("a pair known through another was added")
+	}
+	if s := Same(dir)["a.example"]; len(s) != 2 || s[0] != "b.example" || s[1] != "c.example" {
+		t.Fatalf("%v", s)
+	}
+	// dates_as: the folder of the other host, written there
+	at := time.Date(2024, 6, 1, 1, 0, 0, 0, time.UTC)
+	OpenDates(dir, "news-us.example.com", "news-eu.example.com").Add("alt.binaries.a", []search.DatePoint{{Article: 5, Date: at}})
+	if p := NewDateCache(dir, "news-eu.example.com").Points("alt.binaries.a"); len(p) != 1 {
+		t.Fatalf("%v", p)
+	}
+}

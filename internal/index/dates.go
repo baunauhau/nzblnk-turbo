@@ -33,6 +33,23 @@ type DateCache struct {
 	groups map[string]map[int64]search.DatePoint // group -> slot -> point
 	// Err, if set, gets errors writing the cache (the search goes on without it).
 	Err func(error)
+	// twins: the caches of servers with the same numbering, read where this one has no
+	// point (written only by their own)
+	twins []*DateCache
+}
+
+// OpenDates returns the cache of a server, reading the points of the servers with the
+// same numbering as well (Same); as, if set, is the server whose folder it uses instead
+// (dates_as in the configuration: two host names of one spool).
+func OpenDates(dir, server, as string) *DateCache {
+	if as != "" {
+		server = as
+	}
+	c := NewDateCache(dir, server)
+	for _, t := range Same(dir)[Folder(server)] {
+		c.twins = append(c.twins, NewDateCache(dir, t))
+	}
+	return c
 }
 
 var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]`)
@@ -87,14 +104,30 @@ func (c *DateCache) load(group string) map[int64]search.DatePoint {
 	return days
 }
 
-// Points returns the cached points of a group.
+// Points returns the cached points of a group (with those of the twins in slots this one
+// has none in).
 func (c *DateCache) Points(group string) []search.DatePoint {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	days := c.load(group)
 	out := make([]search.DatePoint, 0, len(days))
 	for _, p := range days {
 		out = append(out, p)
+	}
+	var have map[int64]bool
+	if len(c.twins) > 0 {
+		have = make(map[int64]bool, len(days))
+		for d := range days {
+			have[d] = true
+		}
+	}
+	c.mu.Unlock()
+	for _, t := range c.twins {
+		for _, p := range t.Points(group) {
+			if d := slotOf(p); !have[d] {
+				have[d] = true
+				out = append(out, p)
+			}
+		}
 	}
 	return out
 }
