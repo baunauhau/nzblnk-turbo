@@ -104,7 +104,14 @@ func (c *Conn) pipelined(ctx context.Context, cmd string, ranges []Range, fn fun
 		})
 		switch {
 		case errors.Is(err, errTruncated):
-			if seen < r.Last {
+			switch {
+			case seen >= r.Last:
+			case seen < r.First && r.First < r.Last:
+				// nothing came: the same range would be cut again (the fault goes by the
+				// answer's size), so its halves are asked for at once
+				mid := r.First + (r.Last-r.First)/2
+				cut = append(cut, rest{i, r.First, mid}, rest{i, mid + 1, r.Last})
+			default:
 				cut = append(cut, rest{i, seen + 1, r.Last})
 			}
 		case err != nil:
