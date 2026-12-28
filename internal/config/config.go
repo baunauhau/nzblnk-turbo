@@ -163,6 +163,9 @@ type DirectSearch struct {
 	// IndexFrom (YYYY-MM, "" = none): the index reads the months from this one on only on
 	// this server, the earlier ones never (its overview reaches back only so far)
 	IndexFrom string
+	// IndexChunk: the articles one request of the index asks for on this server (0 = the
+	// default, 20,000); some servers answer old months faster in smaller requests
+	IndexChunk int
 	// DatesAs: the host whose date points this server uses (two host names of one
 	// provider with the same article numbers); "" = its own
 	DatesAs string
@@ -309,7 +312,7 @@ func Load(path string) (Config, error) {
 		}
 		s := c.DirectSearch
 		s.Source, s.Host, s.Username, s.Password = sec, "", "", ""
-		s.Index, s.IndexBudgetMB, s.IndexFrom, s.DatesAs = false, 0, "", "" // the server's own choice
+		s.Index, s.IndexBudgetMB, s.IndexFrom, s.IndexChunk, s.DatesAs = false, 0, "", 0, "" // the server's own choice
 		r.server(sec, &s)
 		c.MoreServers = append(c.MoreServers, s)
 	}

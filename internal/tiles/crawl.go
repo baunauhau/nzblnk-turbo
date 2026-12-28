@@ -133,6 +133,9 @@ type Backend struct {
 	// From (YYYY-MM, "" = none): reads of the months from this one on run on this server
 	// (while its budget lasts), earlier ones never: its overview reaches back only so far
 	From string
+	// Chunk: the articles one request of a read asks for (0 = 20,000); some servers answer
+	// smaller requests much faster when they fetch old months from slow storage
+	Chunk int
 
 	primary bool
 	conns   *atomic.Int32
@@ -150,6 +153,17 @@ func (b *Backend) Read() int64 { return b.read.Load() }
 // over: its budget is used up.
 func (b *Backend) over() bool { return b.Budget > 0 && b.read.Load() >= b.Budget }
 
+// DefaultChunk is the articles a request of a read asks for when the server sets none.
+const DefaultChunk = 20_000
+
+// chunk is the articles one request of a read asks for on this server.
+func (b *Backend) chunk() int {
+	if b.Chunk <= 0 {
+		return DefaultChunk
+	}
+	return max(b.Chunk, 100)
+}
+
 // Crawler runs jobs one after another against one news server.
 type Crawler struct {
 	Store *Store
@@ -159,6 +173,7 @@ type Crawler struct {
 	Host  string
 	// MaxConns: the most connections a job may use (the plan's limit for this program)
 	MaxConns int
+	Chunk    int // as Backend.Chunk, for the first server
 	Now      func() time.Time
 	// Share, if set, is the cache folder where searches from links mark themselves (package
 	// share): while one runs on Host, jobs use only YieldConns connections
@@ -757,7 +772,7 @@ func (c *Crawler) backends() []*Backend {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.all == nil {
-		first := &Backend{NNTP: c.NNTP, Host: c.Host, MaxConns: c.MaxConns, Others: c.Others, primary: true, conns: &c.conns, wake: c.wake}
+		first := &Backend{NNTP: c.NNTP, Host: c.Host, MaxConns: c.MaxConns, Chunk: c.Chunk, Others: c.Others, primary: true, conns: &c.conns, wake: c.wake}
 		c.all = append([]*Backend{first}, c.More...)
 		for _, b := range c.all {
 			b.NNTP.Counter = &b.read
@@ -931,7 +946,7 @@ func (c *Crawler) runJob(ctx context.Context, b *Backend, lane int, pl *pool.Poo
 	c.live[j.ID] = p
 	c.mu.Unlock()
 	c.log().Info("job start", "id", j.ID, "kind", j.Kind, "group", j.Group, "month", j.Month, "day", j.Day,
-		"again", j.Again, "server", b.Host, "lane", laneName(lane))
+		"again", j.Again, "server", b.Host, "chunk", b.chunk(), "lane", laneName(lane))
 	s0 := pl.Stats()
 	note, err := c.run(jctx, b, j, p, pl, lane)
 	stopDrain()
@@ -1155,7 +1170,7 @@ func (c *Crawler) run(ctx context.Context, b *Backend, j *Job, p *progress, pl *
 	case KindCheck:
 		return c.check(ctx, pl, dc, j, p, info, conns, limit)
 	}
-	return c.crawl(ctx, pl, dc, j, p, info, conns, limit)
+	return c.crawl(ctx, pl, dc, j, p, info, conns, limit, b.chunk())
 }
 
 // check reads samples of the days read of the job's month (or day) and counts the names
@@ -1405,7 +1420,7 @@ func short(n int) string {
 
 // crawl reads the days of a month not read yet (or one day) and stores a shard of the
 // names seen twice. Days are found by their date: each run of days is read in one piece.
-func (c *Crawler) crawl(ctx context.Context, pl *pool.Pool, dc search.DateCache, j *Job, p *progress, info nntp.GroupInfo, conns int, limit *atomic.Int32) (string, error) {
+func (c *Crawler) crawl(ctx context.Context, pl *pool.Pool, dc search.DateCache, j *Job, p *progress, info nntp.GroupInfo, conns int, limit *atomic.Int32, chunk int) (string, error) {
 	start, _ := MonthStart(j.Month)
 	have := DaysRead(c.Store, j.Group, j.Month)
 	if j.Again {
@@ -1453,7 +1468,7 @@ func (c *Crawler) crawl(ctx context.Context, pl *pool.Pool, dc search.DateCache,
 		}
 		return info.Last
 	}
-	// each day is read in pieces of 20,000 and written to the index as soon as all its
+	// each day is read in pieces of chunk articles (the server's index_chunk) and written to the index as soon as all its
 	// pieces are in, so a pause or a cancel keeps the days done (a day read on its own
 	// reads a few hundred articles around its edges twice)
 	var ranges []nntp.Range
@@ -1466,8 +1481,8 @@ func (c *Crawler) crawl(ctx context.Context, pl *pool.Pool, dc search.DateCache,
 			empty |= 1 << (d - 1)
 			continue
 		}
-		for a := a0; a <= a1; a += 20_000 {
-			ranges = append(ranges, nntp.Range{First: a, Last: min(a+19_999, a1)})
+		for a := a0; a <= a1; a += chunk {
+			ranges = append(ranges, nntp.Range{First: a, Last: min(a+chunk-1, a1)})
 			owner = append(owner, d)
 			pending[d]++
 		}

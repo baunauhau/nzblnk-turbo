@@ -736,6 +736,13 @@ ones): for a provider whose group overview reaches back only so far but comes fa
 it reads another job, or once its budget is used up, a free server takes the next one rather
 than wait. A read is tied to no server: the server shows only while it runs.
 
+**Request size:** the index asks a server for 20,000 articles a request. Some providers
+fetch old months from slow storage and answer much smaller requests faster:
+`index_chunk = 5000` in that server's section (the first one's too) made such a server
+read about 1.8 times as fast in a test. A server that answers quickly anyway gains
+nothing, and below about 5,000 it can get slower. The index log shows the size with each
+job.
+
 ```ini
 [directsearch.second]
 host = "news.other-provider.example"
@@ -860,6 +867,7 @@ numbers and `true`/`false` without.
 | `index` | `false` | only `[directsearch.<name>]`: this server reads for the local index too (the first server always does) |
 | `index_budget_mb` | `0` | the most MB this server reads for the index in one run of it (`0` = no limit) |
 | `index_from` | – | month `YYYY-MM`: the index reads the months from this one on on this server, earlier ones never |
+| `index_chunk` | `20000` | articles one request of the index asks this server for; smaller (`5000`) can be much faster on a server that answers old months slowly. Not taken over from `[directsearch]` |
 | `dates_as` | – | host whose date points this server uses (two host names of one provider with the same article numbers). Mostly not needed: the index finds out by itself, from the article ranges of both servers and from the date points (`dates/same-numbering.txt`) |
 
 A further server takes everything but `host`, `username` and `password` from

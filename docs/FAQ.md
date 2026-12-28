@@ -753,6 +753,13 @@ aber schneller liefert. Liest er gerade einen anderen Auftrag oder ist sein Budg
 aufgebraucht, nimmt ein freier Server den nächsten, statt zu warten. Ein Leseauftrag hängt
 an keinem Server: Der Server steht erst dabei, wenn er läuft.
 
+**Größe der Anfragen:** Der Index fragt einen Server nach 20.000 Artikeln pro Anfrage.
+Manche Anbieter holen alte Monate aus langsamem Speicher und beantworten viel kleinere
+Anfragen schneller: `index_chunk = 5000` im Abschnitt dieses Servers (auch im ersten) ließ
+einen solchen Server im Test etwa 1,8-mal so schnell lesen. Ein Server, der ohnehin schnell
+antwortet, gewinnt nichts, und unter etwa 5.000 kann er langsamer werden. Das Log des
+Index zeigt die Größe bei jedem Job.
+
 ```ini
 [directsearch.zweiter]
 host = "news.anderer-anbieter.example"
@@ -877,6 +884,7 @@ Standardwert. Texte in Anführungszeichen, Zahlen und `true`/`false` ohne.
 | `index` | `false` | nur `[directsearch.<name>]`: dieser Server liest auch für den lokalen Index (der erste Server immer) |
 | `index_budget_mb` | `0` | höchstens so viele MB liest dieser Server pro Lauf des Index (`0` = ohne Grenze) |
 | `index_from` | – | Monat `JJJJ-MM`: der Index liest die Monate ab diesem auf diesem Server, frühere nie |
+| `index_chunk` | `20000` | Artikel, nach denen der Index diesen Server pro Anfrage fragt; kleiner (`5000`) kann bei einem Server, der alte Monate langsam liefert, viel schneller sein. Wird nicht aus `[directsearch]` übernommen |
 | `dates_as` | – | Host, dessen Datumspunkte dieser Server nutzt (zwei Hostnamen eines Anbieters mit denselben Artikelnummern). Meist unnötig: der Index erkennt das selbst, an den Artikelbereichen beider Server und an den Datumspunkten (`dates/same-numbering.txt`) |
 
 Ein weiterer Server übernimmt alles außer `host`, `username` und `password` aus

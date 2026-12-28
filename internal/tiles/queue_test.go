@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -248,5 +249,45 @@ func TestLargestGroupsPool(t *testing.T) {
 	cr.mu.Unlock()
 	if dials != 1 {
 		t.Fatalf("%d dials through the pools, want 1", dials)
+	}
+}
+
+// TestIndexChunk: a read asks the server for at most Chunk articles a request (the
+// server's index_chunk), and for 20,000 when none is set.
+func TestIndexChunk(t *testing.T) {
+	for _, chunk := range []int{0, 300} {
+		var mu sync.Mutex
+		most, n := 0, 0
+		cr, _, _ := crawlServer2(t, testkit.Faults{DelayFor: func(_, cmd string, first, last int) time.Duration {
+			if cmd == "XOVER" {
+				mu.Lock()
+				most, n = max(most, last-first+1), n+1
+				mu.Unlock()
+			}
+			return 0
+		}})
+		cr.Chunk = chunk
+		if _, err := cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016-08-03"}); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		go cr.Run(ctx)
+		deadline := time.Now().Add(30 * time.Second)
+		for time.Now().Before(deadline) && cr.Jobs()[0].State != StateDone && cr.Jobs()[0].State != StateFailed {
+			time.Sleep(5 * time.Millisecond)
+		}
+		cancel()
+		if j := cr.Jobs()[0]; j.State != StateDone {
+			t.Fatalf("chunk %d: %+v", chunk, j)
+		}
+		mu.Lock()
+		t.Logf("chunk %d: %d requests, the largest %d articles", chunk, n, most)
+		switch {
+		case chunk == 0 && (most <= 300 || most > DefaultChunk):
+			t.Errorf("default: the largest request %d", most)
+		case chunk > 0 && (most != chunk || n < 3):
+			t.Errorf("chunk %d: the largest request %d, %d requests", chunk, most, n)
+		}
+		mu.Unlock()
 	}
 }

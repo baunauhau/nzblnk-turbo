@@ -182,6 +182,9 @@ func (c Config) moreServersText() string {
 			if d.IndexFrom != "" {
 				fmt.Fprintf(&b, "index_from = %s\n", d.IndexFrom)
 			}
+			if d.IndexChunk > 0 {
+				fmt.Fprintf(&b, "index_chunk = %d\n", d.IndexChunk)
+			}
 		}
 	}
 	return b.String()

@@ -232,8 +232,8 @@ func TestMoreServers(t *testing.T) {
 	}
 
 	// reading for the index: a server's own choice, never from [directsearch]
-	c, err = Load(write(t, "[directsearch]\nhost = news.example.com\nindex = true\nindex_budget_mb = 5\n"+
-		"[directsearch.b]\nhost = b.example.com\n[directsearch.a]\nhost = a.example.com\nindex = true\nindex_budget_mb = 2000\nindex_from = 2023-09\n"+
+	c, err = Load(write(t, "[directsearch]\nhost = news.example.com\nindex = true\nindex_budget_mb = 5\nindex_chunk = 3000\n"+
+		"[directsearch.b]\nhost = b.example.com\n[directsearch.a]\nhost = a.example.com\nindex = true\nindex_budget_mb = 2000\nindex_from = 2023-09\nindex_chunk = 5000\n"+
 		"[directsearch.c]\nhost = c.example.com\nindex = true\nindex_from = soon\n"))
 	if err != nil {
 		t.Fatal(err)
@@ -241,6 +241,9 @@ func TestMoreServers(t *testing.T) {
 	if b, a := c.MoreServers[0], c.MoreServers[1]; b.Index || b.IndexBudgetMB != 0 || !a.Index || a.IndexBudgetMB != 2000 ||
 		a.IndexFrom != "2023-09" || c.MoreServers[2].IndexFrom != "" || c.MoreServers[0].IndexFrom != "" {
 		t.Fatalf("index keys: b %+v a %+v", b, a)
+	}
+	if b, a := c.MoreServers[0], c.MoreServers[1]; c.DirectSearch.IndexChunk != 3000 || b.IndexChunk != 0 || a.IndexChunk != 5000 {
+		t.Fatalf("index_chunk: main %d b %d a %d", c.DirectSearch.IndexChunk, b.IndexChunk, a.IndexChunk)
 	}
 
 	// written and read again: the same servers

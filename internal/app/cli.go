@@ -1093,6 +1093,7 @@ func (env Env) indexView(ctx context.Context, cfgPath string, port int, debug bo
 				return index.OpenDates(datesDir, server, datesAs[server])
 			})
 		cr.Share = env.Dirs.Cache
+		cr.Chunk = d.IndexChunk
 		// the index's own log (debug = true or --debug), no secrets in it
 		if debug || cfg.General.Debug {
 			var mask logging.Masker
@@ -1103,7 +1104,7 @@ func (env Env) indexView(ctx context.Context, cfgPath string, port int, debug bo
 				defer closeLog()
 				cr.Log = lg
 				u.Info("Log of the index: %s", path)
-				lg.Info("index start", "version", env.Version, "os", runtime.GOOS, "server", d.Host, "connections", d.Connections)
+				lg.Info("index start", "version", env.Version, "os", runtime.GOOS, "server", d.Host, "connections", d.Connections, "chunk", d.IndexChunk)
 			}
 		}
 		// further servers with index = true read as well (reads only; maps where asked)
@@ -1111,13 +1112,16 @@ func (env Env) indexView(ctx context.Context, cfgPath string, port int, debug bo
 			if s.Index && s.Host != "" {
 				cr.More = append(cr.More, &tiles.Backend{NNTP: nntp.Config{Addr: net.JoinHostPort(s.Host, strconv.Itoa(s.Port)), TLS: s.SSL,
 					User: s.Username, Pass: s.Password, Compress: true, DialTimeout: 20 * time.Second}, Host: s.Host,
-					MaxConns: s.Connections, Budget: int64(s.IndexBudgetMB) << 20, From: s.IndexFrom})
+					MaxConns: s.Connections, Budget: int64(s.IndexBudgetMB) << 20, From: s.IndexFrom, Chunk: s.IndexChunk})
 				budget := "no limit"
 				if s.IndexBudgetMB > 0 {
 					budget = fmt.Sprintf("at most %d MB", s.IndexBudgetMB)
 				}
 				if s.IndexFrom != "" {
 					budget += ", the months from " + s.IndexFrom + " on"
+				}
+				if s.IndexChunk > 0 {
+					budget += fmt.Sprintf(", requests of %d articles", s.IndexChunk)
 				}
 				u.Info("The index reads from %s too (%d connections, %s)", s.Source, s.Connections, budget)
 			}
