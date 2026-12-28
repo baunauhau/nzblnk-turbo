@@ -238,10 +238,11 @@ ${V.groups.length} groups · ~${num(all)} articles · ${size(bytes)} / ~${size(n
     }
   });
   $('legend').innerHTML = '<span>each month: three squares, days 1–10 · 11–20 · 21–end</span>' +
-    [[COL.g, 'read here, all'], [COL.gd, 'read here, some (or names from your searches)'], [COL.y, 'copied from the network, all'], [COL.yd, 'some copied'],
-      [COL.b, 'on the network, not here, all'], [COL.bd, 'some on the network'], [COL.k, 'articles known: could be read']]
+    [[COL.g, 'read here, all'], [COL.gd, 'read here, some (or names from your searches)'],
+      ...(V.network ? [[COL.y, 'copied from the network, all'], [COL.yd, 'some copied'], [COL.b, 'on the network, not here, all'], [COL.bd, 'some on the network']] : []),
+      [COL.k, 'articles known: could be read']]
       .map(([c, t]) => `<span><i style="background:${c}"></i>${t}</span>`).join('') +
-    '<span><i style="border:1px solid #333"></i>nothing known, or read and nothing there</span><span>blue over yellow over green</span>';
+    '<span><i style="border:1px solid #333"></i>nothing known, or read and nothing there</span>' + (V.network ? '<span>blue over yellow over green</span>' : '');
   dmMark();
   detail();
 }

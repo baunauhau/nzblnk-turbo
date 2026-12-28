@@ -26,7 +26,6 @@ import (
 	"github.com/baunauhau/nzblnk-turbo/internal/link"
 	"github.com/baunauhau/nzblnk-turbo/internal/logging"
 	"github.com/baunauhau/nzblnk-turbo/internal/nntp"
-	"github.com/baunauhau/nzblnk-turbo/internal/p2p"
 	"github.com/baunauhau/nzblnk-turbo/internal/platform"
 	"github.com/baunauhau/nzblnk-turbo/internal/pool"
 	"github.com/baunauhau/nzblnk-turbo/internal/search"
@@ -1128,29 +1127,8 @@ func (env Env) indexView(ctx context.Context, cfgPath string, port int, debug bo
 		if dl := downloaderFor(cfg); dl != nil {
 			cr.Others = cachedOthers(ctx, newDownloaderGate(dl, false, logging.Discard()), d.Host, 15*time.Second)
 		}
-		// the other computers of the network ([network]): by their addresses for now
-		if nw := cfg.Network; nw.On() {
-			name := nw.Name
-			if name == "" {
-				name = "nzblnk-turbo"
-			}
-			node := &p2p.Node{Store: st, Name: name, Key: nw.Key, Listen: nw.Listen, Dial: nw.Peers, Log: cr.Log,
-				Dates: filepath.Join(env.Dirs.Cache, "dates")} // (only to computers with the key: they tell where searches looked)
-			cr.Net = node
-			go func() {
-				if err := node.Run(ctx); err != nil {
-					u.Warn("Network: %v", err)
-				}
-			}()
-			what := []string{}
-			if nw.Listen != "" {
-				what = append(what, "takes connections on "+nw.Listen)
-			}
-			if len(nw.Peers) > 0 {
-				what = append(what, "dials "+strings.Join(nw.Peers, ", "))
-			}
-			u.Info("Network: %s (as %q)", strings.Join(what, ", "), name)
-		}
+		// the other computers of the network ([network]): only in builds with the p2p tag
+		startNetwork(ctx, cfg, env, st, cr, u)
 		// hosts that count alike share their date points: the article ranges of servers the
 		// index reads from both are compared once (before the jobs take the connections),
 		// and the points of all servers every 10 minutes (points come from the network too)

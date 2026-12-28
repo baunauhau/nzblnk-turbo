@@ -686,11 +686,10 @@ im Cache-Ordner (`--paths` zeigt ihn) und dürfen jederzeit gelöscht werden.
 Der Menüeintrag **nzblnk-turbo index** (oder `nzblnk-turbo --index`) zeigt den lokalen Index
 auf einer Seite im Browser: eine Zeile je Gruppe, die größten zuerst, mit ihren Artikeln
 und dem Platz, den er jetzt braucht und mit allen Tagen etwa bräuchte. Jeder Monat ist
-eine Spalte aus drei kleinen Quadraten (Tage 1–10, 11–20, 21–Ende): grün, wo die Tage hier
-gelesen sind, gelb, wo sie von einem anderen Rechner des Netzes kopiert wurden, blau, wo
-das Netz Tage hat, die hier fehlen (gedämpft: nur einige der Tage); Blau geht vor Gelb,
-Gelb vor Grün. Grau heißt: Artikel auf dem Server bekannt (da könnten Daten sein), schwarz:
-nichts bekannt. Ein Klick auf ein Jahr in einer Zeile zeigt darunter seine zwölf Monate
+eine Spalte aus drei kleinen Quadraten (Tage 1–10, 11–20, 21–Ende): grün, wo die Tage
+gelesen sind (gedämpft: nur einige der Tage, oder nur Namen aus deinen Suchen). Grau heißt:
+Artikel auf dem Server bekannt (da könnten Daten sein), schwarz: nichts bekannt, oder
+gelesen und nichts da. Ein Klick auf ein Jahr in einer Zeile zeigt darunter seine zwölf Monate
 nebeneinander, jeden Tag als Quadrat, mit den Knöpfen, die mehr vom Newsserver lesen
 (einen Tag, einen Monat, ein Jahr oder alles). Der Reiter **Jobs** listet die Aufträge:
 sie laufen nacheinander, lassen sich nach vorn schieben und anhalten (auch alle auf
@@ -763,30 +762,6 @@ index = true
 index_budget_mb = 2000
 index_from = 2023-09
 ```
-
-### Tiles von einem anderen Rechner (Test)
-
-Zwei Indexe können einander die gelesenen Tage geben, vorerst über feste Adressen
-(ein Suchen der Rechner im Netz kommt später). Ein Rechner nimmt Verbindungen an, der
-andere wählt ihn an; über die eine Verbindung fragen beide, so braucht ein Rechner hinter
-einem Router keinen offenen Port. In beiden Konfigurationen derselbe Schlüssel:
-
-```ini
-[network]
-listen = 127.0.0.1:8091                 ; nur auf dem Rechner, der annimmt
-peers = 127.0.0.1:8091                  ; nur auf dem, der anwählt (mehrere mit Komma)
-key = mindestens-16-zeichen-gleich      ; auf beiden gleich
-name = server                           ; wie er sich den anderen nennt
-```
-
-Die Verbindung ist nicht verschlüsselt: über das Internet durch einen SSH-Tunnel
-(`ssh -L 8091:127.0.0.1:8091 rechner`). Weitergegeben werden nur Tage, die ein Index
-selbst gelesen oder bekommen hat, nie die Namen und Zeiten eurer Suchen. Auf der
-Index-Seite zeigt Blau, was die anderen haben und hier fehlt, Gelb, was von ihnen kopiert
-wurde; die 🌐-Knöpfe holen Tag, Monat, Jahr oder die ganze Gruppe als Job,
-in beide Richtungen. 📅🌐 übernimmt die Datumspunkte einer Gruppe (je Server): sie füllen
-nur leere 3-Stunden-Abschnitte, eigene bleiben. Datumspunkte entstehen auch bei euren
-Suchen (sie verraten, wo gesucht wurde): nur zwischen eigenen Rechnern teilen.
 
 ### Fenster länger offen, immer ein Debug-Log
 
