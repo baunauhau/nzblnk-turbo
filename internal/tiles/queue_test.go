@@ -219,3 +219,34 @@ func TestEmptyDays(t *testing.T) {
 		t.Fatalf("%+v", ts[0])
 	}
 }
+
+// TestLargestGroupsPool: with the jobs running, the groups are asked on a connection of
+// their pool (one of its own could be refused when the jobs use all).
+func TestLargestGroupsPool(t *testing.T) {
+	cr, _ := crawlServer(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go cr.Run(ctx)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		cr.mu.Lock()
+		n := len(cr.pools)
+		cr.mu.Unlock()
+		if n > 0 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if l := cr.LargestGroups(ctx, t.TempDir(), 50); l.Error != "" || len(l.Groups) != 1 {
+		t.Fatalf("%+v", l)
+	}
+	dials := 0
+	cr.mu.Lock()
+	for p := range cr.pools {
+		dials += p.Stats().Dials
+	}
+	cr.mu.Unlock()
+	if dials != 1 {
+		t.Fatalf("%d dials through the pools, want 1", dials)
+	}
+}

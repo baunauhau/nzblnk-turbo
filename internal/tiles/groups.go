@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/baunauhau/nzblnk-turbo/internal/nntp"
+	"github.com/baunauhau/nzblnk-turbo/internal/pool"
 )
 
 // GroupList is the largest groups of the first server, for adding a group on the page.
@@ -46,7 +47,7 @@ func (c *Crawler) LargestGroups(ctx context.Context, dir string, n int) GroupLis
 			return cut(old, n)
 		}
 	}
-	list, err := askGroups(ctx, b)
+	list, err := c.askGroups(ctx, b)
 	if err != nil {
 		if old.Groups == nil {
 			old.Groups = []GroupSize{}
@@ -70,15 +71,39 @@ func cut(l GroupList, n int) GroupList {
 
 // askGroups asks the server for its alt.binaries groups, largest first (the 500 largest
 // are kept).
-func askGroups(ctx context.Context, b *Backend) (GroupList, error) {
+// askGroups asks the server for its groups on a connection of the jobs' pool (waiting
+// for one if all are busy: one more of our own would be refused when the jobs use all
+// the account allows); without a pool (the jobs not started) on a connection of its own.
+func (c *Crawler) askGroups(ctx context.Context, b *Backend) (GroupList, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	conn, err := nntp.Dial(ctx, b.NNTP)
+	var pl *pool.Pool
+	c.mu.Lock()
+	for p, host := range c.pools {
+		if host == b.Host && (pl == nil || p.Stats().Limit > pl.Stats().Limit) {
+			pl = p // (the read lane's: the largest)
+		}
+	}
+	c.mu.Unlock()
+	var conn *nntp.Conn
+	var err error
+	if pl != nil {
+		conn, err = pl.Get(ctx, "")
+	} else {
+		conn, err = nntp.Dial(ctx, b.NNTP)
+	}
 	if err != nil {
 		return GroupList{}, err
 	}
-	defer conn.Close()
 	gs, err := conn.Active(ctx, "alt.binaries.*")
+	switch {
+	case pl == nil:
+		conn.Close()
+	case conn.Usable():
+		pl.Put(conn)
+	default:
+		pl.Discard(conn)
+	}
 	if err != nil {
 		return GroupList{}, err
 	}

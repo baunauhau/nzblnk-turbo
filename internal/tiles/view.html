@@ -10,7 +10,7 @@ pre{margin:0;font:inherit}
 .g{cursor:pointer} .g:hover{color:var(--sel)} .yr{cursor:pointer;color:var(--dim)} .yr:hover{color:var(--sel)}
 .rule{color:var(--rule)}
 a{color:var(--net)}
-button,input{font:inherit;background:#222;color:var(--fg);border:1px solid #444;padding:1px 6px;cursor:pointer}
+button,input,select{font:inherit;background:#222;color:var(--fg);border:1px solid #444;padding:1px 6px;cursor:pointer}
 button:hover:not(:disabled){border-color:#999}
 button:disabled{color:#666;border-color:#333;cursor:default}
 .box{border:1px solid #333;padding:8px;margin-top:10px;white-space:pre}
@@ -50,8 +50,9 @@ Start it again from the menu (nzblnk-turbo index) or with: nzblnk-turbo --index<
 <input id="q" size="48" placeholder="header from an nzblnk link"> <button id="go">look up</button>
 <span id="hits" class="dim">Looks only in the tiles on this machine; nothing leaves it.</span></pre>
 <pre class="box">add a group
-<input id="ng" size="34" list="topg" placeholder="a name, or pick one of the largest"> <button id="add">📅 map its months</button>
-<span id="topinfo" class="dim">the 50 largest groups of the server: click the field</span><datalist id="topg"></datalist>
+<select id="topg"><option value="">the largest groups of the server …</option></select>
+<input id="ng" size="34" placeholder="or type a group name"> <button id="add">📅 map its months</button>
+<span id="topinfo" class="dim"></span>
 show <input id="gf" size="20" placeholder="filter the groups"></pre>
 <pre class="box">all groups
 <button id="mapall" disabled>📅 map the months of all groups</button> <button id="netdatesall" style="display:none"></button>
@@ -604,9 +605,10 @@ async function loadTop() {
   let l;
   try { l = await (await fetch('api/groups')).json(); } catch { return; }
   const here = new Set(V ? V.groups.map(g => g.name) : []);
-  $('topg').innerHTML = (l.groups || []).map((g, i) => `<option value="${esc(g.name)}" label="${i + 1}. ~${num(g.articles)} articles${here.has(g.name) ? ' · in your index' : ''}"></option>`).join('');
-  $('topinfo').textContent = l.groups && l.groups.length ? `the ${l.groups.length} largest of ${l.server}, by articles held: click the field (or type any name)` + (l.error ? ` (an older list: ${l.error})` : '')
-    : l.error ? `the server's groups: ${l.error}` : 'any group name';
+  const gs = l.groups || [];
+  $('topg').innerHTML = `<option value="">${gs.length ? `the ${gs.length} largest groups of ${esc(l.server)} …` : 'the largest groups: not known'}</option>` +
+    gs.map((g, i) => `<option value="${esc(g.name)}"${here.has(g.name) ? ' disabled' : ''}>${String(i + 1).padStart(2, '\u2007')}. ${esc(g.name)} · ~${num(g.articles)} articles${here.has(g.name) ? ' · in your index' : ''}</option>`).join('');
+  $('topinfo').textContent = l.error ? (gs.length ? `(an older list: ${l.error})` : `the server's groups: ${l.error}`) : '';
 }
 let timer = null;
 async function pollJobs() {
@@ -795,6 +797,7 @@ $('mapall').onclick = async () => {
   for (const g of todo) if (!await post('api/jobs', onServer({kind: 'map', group: g.name}))) break;
   pollJobs();
 };
+$('topg').onchange = e => { if (e.target.value) $('ng').value = e.target.value; };
 $('add').onclick = async () => { const g = $('ng').value.trim(); if (g && await post('api/jobs', onServer({kind: 'map', group: g}))) { $('ng').value = ''; pollJobs(); } };
 function stopped() {
   $('gone').style.display = '';
