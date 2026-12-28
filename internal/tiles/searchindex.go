@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Tensai75/nzbparser"
 
@@ -18,7 +19,10 @@ const SearchSource = "search"
 
 // subjectHashes are the names of a subject as the index keeps them.
 func subjectHashes(subject string) []uint64 {
-	return index.SubjectHashes(html.UnescapeString(strings.ToValidUTF8(subject, "")))
+	if !utf8.ValidString(subject) { // (a faster test than ToValidUTF8's)
+		subject = strings.ToValidUTF8(subject, "")
+	}
+	return index.SubjectHashes(html.UnescapeString(subject))
 }
 
 // nameCache keeps the names of the files a reader saw last: the parts of one file differ

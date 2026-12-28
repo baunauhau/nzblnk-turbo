@@ -43,6 +43,53 @@ func normName(s string) string {
 	return strings.TrimSpace(string(match.Normalize([]byte(s), nil)))
 }
 
+// normAppend writes normName(s) into dst[:0], without a string: match.Normalize on a
+// string, then cut as strings.TrimSpace (Normalize keeps \v and \f at the ends).
+func normAppend(dst []byte, s string) []byte {
+	dst = dst[:0]
+	space := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 0x80 {
+			continue
+		}
+		if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
+			space = true
+			continue
+		}
+		if space && len(dst) > 0 {
+			dst = append(dst, ' ')
+		}
+		space = false
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		dst = append(dst, c)
+	}
+	a, b := 0, len(dst)
+	for a < b && asciiSpace(dst[a]) {
+		a++
+	}
+	for b > a && asciiSpace(dst[b-1]) {
+		b--
+	}
+	return dst[a:b]
+}
+
+func asciiSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\v' || c == '\f' || c == '\r'
+}
+
+// fnvHash: keyHash of a key in bytes.
+func fnvHash(k []byte) uint64 {
+	h := uint64(14695981039346656037)
+	for _, c := range k {
+		h ^= uint64(c)
+		h *= 1099511628211
+	}
+	return h
+}
+
 // subjectKeys returns the names a subject is indexed under: the base name of the quoted
 // file name, and the text before it (the post's own header, e.g. "xyz - [01/14] -"), or
 // without a quoted name the subject without counters.
@@ -357,11 +404,23 @@ func NameHashes(header string) []uint64 {
 	return out
 }
 
-// SubjectHashes returns the hashes a subject is indexed under.
+// SubjectHashes returns the hashes a subject is indexed under: those of subjectKeys,
+// without making the keys.
 func SubjectHashes(subject string) []uint64 {
+	var scratch [256]byte
 	var out []uint64
-	for _, k := range subjectKeys(subject) {
-		out = append(out, keyHash(k))
+	if open, from, to, ok := quoted(subject); ok {
+		if k := normAppend(scratch[:], stripSuffixes(subject[from:to])); len(k) >= 4 {
+			out = append(out, fnvHash(k))
+		}
+		if k := normAppend(scratch[:], strings.Trim(removeFileCounters(subject[:open]), " -[]")); len(k) >= 4 {
+			out = append(out, fnvHash(k))
+		}
+		return out
+	}
+	s := removeYenc(removeFileCounters(removeSegCounters(subject)))
+	if k := normAppend(scratch[:], strings.Trim(s, " -")); len(k) >= 4 {
+		out = append(out, fnvHash(k))
 	}
 	return out
 }

@@ -35,9 +35,18 @@ func quoted(s string) (open, from, to int, ok bool) {
 	return 0, 0, 0, false
 }
 
+// lower: an ASCII letter in lower case.
+func lower(b byte) byte {
+	if 'A' <= b && b <= 'Z' {
+		return b + 'a' - 'A'
+	}
+	return b
+}
+
 // hasSuffixFold: s ends with suf (ASCII letters in any case); the start of suf, or -1.
 func hasSuffixFold(s, suf string) int {
-	if len(s) < len(suf) || !strings.EqualFold(s[len(s)-len(suf):], suf) {
+	// (the last byte first: most names end otherwise)
+	if len(s) < len(suf) || lower(s[len(s)-1]) != lower(suf[len(suf)-1]) || !strings.EqualFold(s[len(s)-len(suf):], suf) {
 		return -1
 	}
 	return len(s) - len(suf)
@@ -192,6 +201,9 @@ func removeFileCounters(s string) string {
 	var b strings.Builder
 	last := 0
 	for i := 0; i < len(s); i++ {
+		if s[i] != '[' && s[i] != '(' {
+			continue
+		}
 		if e := fileCounterAt(s, i); e >= 0 {
 			b.WriteString(s[last:i])
 			last, i = e, e-1
@@ -233,6 +245,9 @@ func removeSegCounters(s string) string {
 	var b strings.Builder
 	last := 0
 	for i := 0; i < len(s); i++ {
+		if s[i] != '(' {
+			continue
+		}
 		e := segCounterAt(s, i)
 		if e < 0 {
 			continue
@@ -251,12 +266,13 @@ func removeSegCounters(s string) string {
 	return b.String()
 }
 
-// removeYenc removes the word "yenc" in any case.
+// removeYenc removes the word "yenc" in any case. (No other character folds to these
+// four letters: the bytes are compared as ASCII.)
 func removeYenc(s string) string {
 	var b strings.Builder
 	last := 0
 	for i := 0; i+4 <= len(s); i++ {
-		if !strings.EqualFold(s[i:i+4], "yenc") || (i > 0 && isWord(s[i-1])) || (i+4 < len(s) && isWord(s[i+4])) {
+		if s[i]|0x20 != 'y' || s[i+1]|0x20 != 'e' || s[i+2]|0x20 != 'n' || s[i+3]|0x20 != 'c' || (i > 0 && isWord(s[i-1])) || (i+4 < len(s) && isWord(s[i+4])) {
 			continue
 		}
 		b.WriteString(s[last:i])
