@@ -73,13 +73,13 @@ gelten ab dem nächsten Link.
 
 **Wie öffne ich Konfiguration und Logs?** Ohne die Ordner zu suchen:
 - **Linux:** im Anwendungsmenü „nzblnk-turbo config“ und „nzblnk-turbo logs“ (legt
-  `--install` an; „nzblnk-turbo index“, „nzblnk-turbo update“ und „nzblnk-turbo
+  `--install` an; „nzblnk-turbo open GUI“, „nzblnk-turbo update“ und „nzblnk-turbo
   uninstall“ stehen auch dort).
 - **macOS:** die App in „Programme“ öffnen (Doppelklick): ein kleines Menü bietet
-  „Open the index“, „Open config“, „Open logs“, „Check for updates“, „Set up again“ und
+  „Open GUI“, „Open config“, „Open logs“, „Check for updates“, „Set up again“ und
   „Uninstall“.
 - **Windows:** im Startmenü, Ordner „nzblnk-turbo“: „nzblnk-turbo config“, „nzblnk-turbo
-  logs“, „nzblnk-turbo index“, „nzblnk-turbo update“, „nzblnk-turbo uninstall“.
+  logs“, „nzblnk-turbo open GUI“, „nzblnk-turbo update“, „nzblnk-turbo uninstall“.
 - **Überall:** `nzblnk-turbo --open-config` (schreibt vorher eine Konfiguration, wenn es
   keine gibt), `--open-logs`, und `--paths` zeigt, wo Programm, Konfiguration, Caches und
   Logs liegen und was nzblnk-Links öffnet.
@@ -689,7 +689,8 @@ im Cache-Ordner (`--paths` zeigt ihn) und dürfen jederzeit gelöscht werden.
 
 ### Der lokale Index im Browser
 
-Der Menüeintrag **nzblnk-turbo index** (oder `nzblnk-turbo --index`) öffnet **nzblnk GUI**,
+Der Menüeintrag **nzblnk-turbo open GUI** (Mac: **Open GUI**; bis 1.15 „nzblnk-turbo
+index“; oder `nzblnk-turbo --index`) öffnet **nzblnk GUI**,
 eine Seite im Browser mit drei Reitern: Local Index, Jobs und Settings. **Settings** zeigt,
 was in der Konfiguration steht (Server, Suche, Dateien; nie Logins oder Passwörter), das
 vom Index gemessene Tempo je Server, Hinweise, wo sich eine Einstellung lohnt (etwa

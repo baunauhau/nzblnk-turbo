@@ -70,13 +70,13 @@ apply from the next link on.
 
 **How do I open the configuration and the logs?** Without looking for the folders:
 - **Linux:** application menu, "nzblnk-turbo config" and "nzblnk-turbo logs" (made by
-  `--install`; "nzblnk-turbo index", "nzblnk-turbo update" and "nzblnk-turbo uninstall"
+  `--install`; "nzblnk-turbo open GUI", "nzblnk-turbo update" and "nzblnk-turbo uninstall"
   are there too).
 - **macOS:** open the app in Applications (double-click): a small menu offers "Open
   the index", "Open config", "Open logs", "Check for updates", "Set up again" and
   "Uninstall".
 - **Windows:** Start menu, folder "nzblnk-turbo": "nzblnk-turbo config", "nzblnk-turbo
-  logs", "nzblnk-turbo index", "nzblnk-turbo update", "nzblnk-turbo uninstall".
+  logs", "nzblnk-turbo open GUI", "nzblnk-turbo update", "nzblnk-turbo uninstall".
 - **Everywhere:** `nzblnk-turbo --open-config` (writes a configuration first if there is
   none), `--open-logs`, and `--paths` to show where the program, configuration, caches
   and logs are and what opens nzblnk links.
@@ -676,7 +676,8 @@ repeated. The caches are in the cache folder
 
 ### The local index in the browser
 
-The menu entry **nzblnk-turbo index** (or `nzblnk-turbo --index`) opens **nzblnk GUI**, a
+The menu entry **nzblnk-turbo open GUI** (Mac: **Open GUI**; up to 1.15 "nzblnk-turbo
+index"; or `nzblnk-turbo --index`) opens **nzblnk GUI**, a
 page in your browser with three tabs: Local Index, Jobs and Settings. The **Settings** tab
 shows what the configuration says (servers, search, files; never logins or passwords), the
 speed the index measured per server, hints where a setting would pay (such as

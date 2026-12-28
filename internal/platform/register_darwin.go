@@ -216,6 +216,9 @@ func AddEntries(d Dirs, exe, version string) (string, error) { return "", nil }
 // RemoveEntries: see AddEntries.
 func RemoveEntries() error { return nil }
 
+// RenameEntries: none on macOS (the app's menu is in the app).
+func RenameEntries() (bool, error) { return false, nil }
+
 // Open shows a file in the default text editor (text) or a folder in the Finder.
 func Open(path string, text bool) error {
 	args := []string{path}

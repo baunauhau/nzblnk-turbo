@@ -85,6 +85,8 @@ type System struct {
 	// AddEntries / RemoveEntries: Start menu and installed apps (Windows)
 	AddEntries    func(d platform.Dirs, exe, version string) (string, error)
 	RemoveEntries func() error
+	// RenameEntries: menu entries of an earlier version get their new names in place
+	RenameEntries func() (bool, error)
 	// Open shows a file in an editor (text) or a folder in the file manager
 	Open func(path string, text bool) error
 	// Handler names what opens nzblnk links now ("" = nothing)
@@ -115,6 +117,9 @@ func (env Env) sys() System {
 	}
 	if s.RemoveEntries == nil {
 		s.RemoveEntries = platform.RemoveEntries
+	}
+	if s.RenameEntries == nil {
+		s.RenameEntries = platform.RenameEntries
 	}
 	if s.Open == nil {
 		s.Open = platform.Open
@@ -250,6 +255,12 @@ func Main(ctx context.Context, env Env, args []string) int {
 		}
 	}
 	update.Cleanup(env.Exe)
+	// the menu entry "nzblnk-turbo index" of up to 1.15 is now "nzblnk-turbo open GUI"
+	if renamed, err := env.sys().RenameEntries(); renamed {
+		u.Info("Menu: \"nzblnk-turbo index\" is now \"nzblnk-turbo open GUI\"")
+	} else if err != nil {
+		u.Warn("Renaming the menu entry nzblnk-turbo index: %v", err)
+	}
 	// the old default window (72/72) becomes the new one, once (1.11.1)
 	if changed, err := config.UpgradeWindow(cfgPath); changed {
 		u.Info("Search window: the old default of 72 hours before and after the date of a link is now 30 before and 12 after (%s)", cfgPath)

@@ -157,17 +157,54 @@ var menuEntries = []menuEntry{
 		"preferences-system", false},
 	{"nzblnk-turbo-logs.desktop", "nzblnk-turbo logs", "Open the folder with the debug logs of nzblnk-turbo", "--open-logs",
 		"folder", false},
-	{"nzblnk-turbo-index.desktop", "nzblnk-turbo index", "The local index of post names in the browser; closing its window ends it",
-		"--index", "system-search", true},
+	{guiFile, guiName, guiComment, "--index", "system-search", true},
 	{"nzblnk-turbo-update.desktop", "nzblnk-turbo update", "Download the newest version of nzblnk-turbo and put it in place",
 		"--update", "system-software-update", true},
 	{"nzblnk-turbo-uninstall.desktop", "nzblnk-turbo uninstall", "Stop handling nzblnk links and remove nzblnk-turbo",
 		"--uninstall", "edit-delete", true},
 }
 
-// oldMenuFiles: entries of test builds under other names, removed by AddEntries and
-// RemoveEntries.
-var oldMenuFiles = []string{"nzblnk-turbo-settings.desktop"}
+// the entry of the page (nzblnk GUI); up to 1.15 it was "nzblnk-turbo index"
+const (
+	guiFile    = "nzblnk-turbo-gui.desktop"
+	guiName    = "nzblnk-turbo open GUI"
+	guiComment = "nzblnk GUI in the browser: the local index, its jobs and the settings; closing its window ends it"
+	oldGUIFile = "nzblnk-turbo-index.desktop"
+)
+
+// oldMenuFiles: entries of test builds and earlier versions under other names, removed by
+// AddEntries and RemoveEntries.
+var oldMenuFiles = []string{"nzblnk-turbo-settings.desktop", oldGUIFile}
+
+// RenameEntries gives the entries of an earlier version their new names in place (they
+// keep the program they start): "nzblnk-turbo index" becomes "nzblnk-turbo open GUI".
+// It reports whether it renamed one.
+func RenameEntries() (bool, error) {
+	apps, err := applications()
+	if err != nil {
+		return false, err
+	}
+	old := filepath.Join(apps, oldGUIFile)
+	b, err := os.ReadFile(old)
+	if err != nil {
+		return false, nil // nothing to rename
+	}
+	lines := strings.Split(string(b), "\n")
+	for i, l := range lines {
+		switch {
+		case strings.HasPrefix(l, "Name="):
+			lines[i] = "Name=" + guiName
+		case strings.HasPrefix(l, "Comment="):
+			lines[i] = "Comment=" + guiComment
+		}
+	}
+	if err := os.WriteFile(filepath.Join(apps, guiFile), []byte(strings.Join(lines, "\n")), 0o644); err != nil {
+		return false, err
+	}
+	os.Remove(old)
+	updateDB(apps)
+	return true, nil
+}
 
 // AddEntries puts config, logs and uninstall into the application menu (desktop entries
 // of the current user); a second call updates them.
@@ -197,7 +234,7 @@ Categories=Network;Utility;
 		}
 	}
 	updateDB(apps)
-	return "Application menu: nzblnk-turbo config, nzblnk-turbo logs, nzblnk-turbo index, nzblnk-turbo update, nzblnk-turbo uninstall", nil
+	return "Application menu: nzblnk-turbo config, nzblnk-turbo logs, nzblnk-turbo open GUI, nzblnk-turbo update, nzblnk-turbo uninstall", nil
 }
 
 // RemoveEntries takes the entries of AddEntries out of the application menu.

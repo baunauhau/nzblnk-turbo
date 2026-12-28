@@ -156,3 +156,33 @@ path:                       /Users/a/My Apps/nzblnk-turbo.app
 		t.Fatalf("%q", got)
 	}
 }
+
+// TestRenameEntries: the entry "nzblnk-turbo index" of an earlier version becomes
+// "nzblnk-turbo open GUI" in place, keeping the program it starts; a second run finds
+// nothing to rename.
+func TestRenameEntries(t *testing.T) {
+	data := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", data)
+	updateDB = func(string) {}
+	apps := filepath.Join(data, "applications")
+	os.MkdirAll(apps, 0o755)
+	old := "[Desktop Entry]\nType=Application\nName=nzblnk-turbo index\nComment=The local index\nExec=\"/opt/my place/nzblnk-turbo\" --index\nTerminal=true\n"
+	os.WriteFile(filepath.Join(apps, oldGUIFile), []byte(old), 0o644)
+	if ok, err := RenameEntries(); !ok || err != nil {
+		t.Fatalf("rename: %v %v", ok, err)
+	}
+	b, err := os.ReadFile(filepath.Join(apps, guiFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	if !strings.Contains(s, "Name="+guiName+"\n") || !strings.Contains(s, `Exec="/opt/my place/nzblnk-turbo" --index`) || strings.Contains(s, "The local index\n") {
+		t.Fatalf("renamed entry:\n%s", s)
+	}
+	if _, err := os.Stat(filepath.Join(apps, oldGUIFile)); err == nil {
+		t.Fatal("the old entry is still there")
+	}
+	if ok, err := RenameEntries(); ok || err != nil {
+		t.Fatalf("second run: %v %v", ok, err)
+	}
+}

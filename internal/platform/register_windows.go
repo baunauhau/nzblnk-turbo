@@ -198,8 +198,8 @@ func menuEntries(m string, d Dirs, exe string) []shortcut {
 		{filepath.Join(m, "nzblnk-turbo config.lnk"), notepad, `"` + filepath.Join(d.Config, "nzblnk-turbo.conf") + `"`,
 			d.Config, "", "The configuration of nzblnk-turbo"},
 		{filepath.Join(m, "nzblnk-turbo logs.lnk"), d.Logs, "", "", "", "The debug logs of nzblnk-turbo"},
-		{filepath.Join(m, "nzblnk-turbo index.lnk"), exe, "--index", filepath.Dir(exe), exe + ",0",
-			"The local index of post names in the browser; closing its window ends it"},
+		{filepath.Join(m, guiLink), exe, "--index", filepath.Dir(exe), exe + ",0",
+			"nzblnk GUI in the browser: the local index, its jobs and the settings; closing its window ends it"},
 		{filepath.Join(m, "nzblnk-turbo update.lnk"), exe, "--update", filepath.Dir(exe), exe + ",0",
 			"Download the newest version of nzblnk-turbo and put it in place"},
 		{filepath.Join(m, "nzblnk-turbo uninstall.lnk"), exe, "--uninstall", filepath.Dir(exe), exe + ",0",
@@ -207,8 +207,33 @@ func menuEntries(m string, d Dirs, exe string) []shortcut {
 	}
 }
 
-// oldShortcuts: the names of 1.3 and 1.4, removed when the entries are written again.
-var oldShortcuts = []string{"nzblnk-turbo settings.lnk", "Uninstall nzblnk-turbo.lnk"}
+// the shortcut of the page (nzblnk GUI); up to 1.15 it was "nzblnk-turbo index"
+const (
+	guiLink    = "nzblnk-turbo open GUI.lnk"
+	oldGUILink = "nzblnk-turbo index.lnk"
+)
+
+// oldShortcuts: the names of 1.3, 1.4 and up to 1.15, removed when the entries are written
+// again.
+var oldShortcuts = []string{"nzblnk-turbo settings.lnk", "Uninstall nzblnk-turbo.lnk", oldGUILink}
+
+// RenameEntries gives the shortcuts of an earlier version their new names in place (they
+// keep the program they start): "nzblnk-turbo index" becomes "nzblnk-turbo open GUI".
+// It reports whether it renamed one.
+func RenameEntries() (bool, error) {
+	m, err := menuDir()
+	if err != nil {
+		return false, err
+	}
+	old := filepath.Join(m, oldGUILink)
+	if _, err := os.Stat(old); err != nil {
+		return false, nil
+	}
+	if err := os.Rename(old, filepath.Join(m, guiLink)); err != nil {
+		return false, err
+	}
+	return true, nil
+}
 
 // shortcutScript writes the shortcuts given as JSON in NZBLNK_SHORTCUTS. The list goes
 // into a variable first: Windows PowerShell 5.1 hands a JSON array on as one object, and
@@ -276,7 +301,7 @@ func AddEntries(d Dirs, exe, version string) (string, error) {
 	if len(errs) > 0 {
 		return "", errors.New(strings.Join(errs, "; "))
 	}
-	return `Start menu: nzblnk-turbo config, nzblnk-turbo logs, nzblnk-turbo index, nzblnk-turbo update, nzblnk-turbo uninstall; listed under Installed apps`, nil
+	return `Start menu: nzblnk-turbo config, nzblnk-turbo logs, nzblnk-turbo open GUI, nzblnk-turbo update, nzblnk-turbo uninstall; listed under Installed apps`, nil
 }
 
 func addUninstallEntry(exe, version string) error {
