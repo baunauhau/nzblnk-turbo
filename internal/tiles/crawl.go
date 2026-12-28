@@ -1308,17 +1308,21 @@ func (c *Crawler) crawl(ctx context.Context, pl *pool.Pool, dc search.DateCache,
 	var kept, ones int64
 	var putErr error
 	commit := func(d int, lines []seenLine, n int64) {
+		// the work on the lines runs outside the lock all readers share (at two million
+		// lines a second it took most of a core there): the date points alone, the names
+		// under the day's own lock; the day is finished below, after its last part's names
+		pts := slotPoints(lines)
 		mu.Lock()
-		defer mu.Unlock()
 		x := perDay[d]
 		if x == nil {
 			x = newNames(p)
 			perDay[d] = x
 		}
-		for _, l := range lines {
-			x.add(l.hashes, l.date, l.single)
-		}
-		dayPts[d] = append(dayPts[d], slotPoints(lines)...)
+		mu.Unlock()
+		x.addLines(lines)
+		mu.Lock()
+		defer mu.Unlock()
+		dayPts[d] = append(dayPts[d], pts...)
 		articles[d] += n
 		if pending[d]--; pending[d] > 0 {
 			return
@@ -1357,28 +1361,75 @@ func (c *Crawler) crawl(ctx context.Context, pl *pool.Pool, dc search.DateCache,
 // slot's lines.
 func slotPoints(lines []seenLine) []search.DatePoint {
 	slot := int64(index.SlotHours * 3600)
-	by := map[int64][]seenLine{}
+	type slotLines struct {
+		arts  []int
+		dates []int64
+	}
+	by := map[int64]*slotLines{}
 	for _, l := range lines {
 		if !l.date.IsZero() && l.article > 0 {
-			k := l.date.Unix() / slot
-			by[k] = append(by[k], l)
+			u := l.date.Unix()
+			k := u / slot
+			sl := by[k]
+			if sl == nil {
+				sl = &slotLines{}
+				by[k] = sl
+			}
+			sl.arts, sl.dates = append(sl.arts, l.article), append(sl.dates, u)
 		}
 	}
 	var out []search.DatePoint
-	for _, ls := range by {
-		if len(ls) < 5 { // a few stray dates (reposts, wrong clocks): no point
+	for _, sl := range by {
+		if len(sl.arts) < 5 { // a few stray dates (reposts, wrong clocks): no point
 			continue
 		}
-		arts := make([]int, len(ls))
-		dates := make([]int64, len(ls))
-		for i, l := range ls {
-			arts[i], dates[i] = l.article, l.date.Unix()
-		}
-		slices.Sort(arts)
-		slices.Sort(dates)
-		out = append(out, search.DatePoint{Article: arts[len(arts)/2], Date: time.Unix(dates[len(dates)/2], 0)})
+		out = append(out, search.DatePoint{Article: median(sl.arts), Date: time.Unix(median(sl.dates), 0)})
 	}
 	return out
+}
+
+// median: the element a sort would put at len/2 (found without sorting: quickselect);
+// the order of xs changes.
+func median[T int | int64](xs []T) T {
+	k := len(xs) / 2
+	lo, hi := 0, len(xs)-1
+	for lo < hi {
+		// the middle of three as the pivot (dates come mostly in order)
+		m := lo + (hi-lo)/2
+		if xs[m] < xs[lo] {
+			xs[m], xs[lo] = xs[lo], xs[m]
+		}
+		if xs[hi] < xs[lo] {
+			xs[hi], xs[lo] = xs[lo], xs[hi]
+		}
+		if xs[hi] < xs[m] {
+			xs[hi], xs[m] = xs[m], xs[hi]
+		}
+		pivot := xs[m]
+		i, j := lo, hi
+		for i <= j {
+			for xs[i] < pivot {
+				i++
+			}
+			for xs[j] > pivot {
+				j--
+			}
+			if i <= j {
+				xs[i], xs[j] = xs[j], xs[i]
+				i++
+				j--
+			}
+		}
+		switch {
+		case k <= j:
+			hi = j
+		case k >= i:
+			lo = i
+		default:
+			return xs[k]
+		}
+	}
+	return xs[k]
 }
 
 // names collects the names of a read: names seen at least twice are kept, and names seen
@@ -1389,35 +1440,55 @@ type names struct {
 	mu     sync.Mutex
 	p      *progress
 	seen   map[uint64]nameSeen // this window
-	kept   map[uint64]time.Time
-	one    map[uint64]bool // kept only for the first part of a file (seen once)
-	ones   int64           // of the records given out, those
+	kept   map[uint64]int64    // the first date (Unix seconds, 0 = none)
+	one    map[uint64]bool     // kept only for the first part of a file (seen once)
+	ones   int64               // of the records given out, those
 	window int
 }
 
 type nameSeen struct {
-	n     int
-	first time.Time
+	n     int32
+	first int64 // Unix seconds, 0 = none
 }
 
 func newNames(p *progress) *names {
-	return &names{p: p, seen: map[uint64]nameSeen{}, kept: map[uint64]time.Time{}, one: map[uint64]bool{}, window: 2_000_000}
+	return &names{p: p, seen: map[uint64]nameSeen{}, kept: map[uint64]int64{}, one: map[uint64]bool{}, window: 2_000_000}
 }
 
 func (x *names) add(hs []uint64, date time.Time, single bool) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	x.addLocked(hs, unixOrZero(date), single)
+}
+
+// addLines adds the names of the lines of a part (under one lock).
+func (x *names) addLines(lines []seenLine) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	for _, l := range lines {
+		x.addLocked(l.hashes, unixOrZero(l.date), l.single)
+	}
+}
+
+func unixOrZero(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.Unix()
+}
+
+func (x *names) addLocked(hs []uint64, date int64, single bool) {
 	for _, h := range hs {
 		if t, ok := x.kept[h]; ok {
 			delete(x.one, h) // seen again
-			if !date.IsZero() && date.Before(t) {
+			if date != 0 && date < t {
 				x.kept[h] = date
 			}
 			continue
 		}
 		s := x.seen[h]
 		s.n++
-		if s.first.IsZero() || (!date.IsZero() && date.Before(s.first)) {
+		if s.first == 0 || date < s.first { // (a line without a date sets none, as before)
 			s.first = date
 		}
 		if s.n >= 2 || single {
@@ -1441,7 +1512,11 @@ func (x *names) records(start time.Time, days uint64) []Record {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	out := make([]Record, 0, len(x.kept))
-	for h, t := range x.kept {
+	for h, u := range x.kept {
+		var t time.Time
+		if u != 0 {
+			t = time.Unix(u, 0)
+		}
 		if !onDays(t, start, days) {
 			continue // first seen on a day not read (beside a gap, or the day before)
 		}

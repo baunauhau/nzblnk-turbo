@@ -25,9 +25,19 @@ var ErrOverview = errors.New("nzb: bad overview line")
 // ParseOverview parses an XOVER line (number, subject, from, date, message-id,
 // references, bytes, lines, ...).
 func ParseOverview(line string) (Overview, error) {
-	f := strings.SplitN(strings.TrimSpace(line), "\t", 9)
-	if len(f) < 8 {
-		return Overview{}, ErrOverview
+	// the first 8 fields (as strings.SplitN(line, "\t", 9) without the allocation)
+	var f [8]string
+	rest := strings.TrimSpace(line)
+	for i := 0; i < 8; i++ {
+		k := strings.IndexByte(rest, '\t')
+		if k < 0 {
+			if i < 7 {
+				return Overview{}, ErrOverview
+			}
+			f[i] = rest
+			break
+		}
+		f[i], rest = rest[:k], rest[k+1:]
 	}
 	var o Overview
 	var err error
