@@ -39,7 +39,7 @@ button:disabled{color:#666;border-color:#333;cursor:default}
 svg.gm{display:block;cursor:pointer;flex:none}
 .legend{display:flex;gap:14px;flex-wrap:wrap;align-items:center;color:#888;margin:8px 0} .legend i{display:inline-block;width:9px;height:9px;margin-right:5px;vertical-align:-1px}
 .yd{display:flex;gap:10px;align-items:flex-start;margin:8px 0 10px;white-space:normal} .yl{width:5ch;color:#aaa;padding-top:15px} .mb{display:flex;flex-direction:column;gap:2px}
-.ml{color:#777;font-size:10px;letter-spacing:.1em;cursor:pointer;margin-bottom:2px} .ml:hover{color:var(--sel)} .dr{display:flex;gap:1px} .dq{width:7px;height:7px;cursor:pointer;box-sizing:border-box} .dq.on{outline:2px solid #ff6a00} .dq.q{outline:1px solid var(--queue)}
+.ml{color:#777;font-size:10px;letter-spacing:.1em;cursor:pointer;margin-bottom:2px} .ml:hover{color:var(--sel)} .dr{display:flex;gap:1px} .dq{width:7px;height:7px;cursor:pointer;box-sizing:border-box} .dq.on{outline:2px solid #ff6a00} .dq.q{outline:1px solid var(--queue)} .dq.nq{outline:1px solid #7fa6d9}
 table.jt{border-collapse:separate;border-spacing:0;width:100%;margin:4px 0 14px;white-space:nowrap} .jt th{color:#888;font-weight:normal;text-align:left;padding:3px 8px;border-bottom:1px solid var(--rule)} .jt td{padding:3px 8px;border-bottom:1px solid #1d1d1d}
 .jt tbody tr:last-child td{border-bottom:none} .jh{margin-top:6px}
 .pbar{display:inline-block;width:120px;height:6px;background:#2a2a2a;vertical-align:middle;margin-right:6px} .pbar>span{display:block;height:6px;background:var(--full)}
@@ -209,6 +209,19 @@ function inQueue(q, g, m, a, b, today) {
   }
   return n;
 }
+// netQueued: days a..b of month m that another computer of the network has queued to
+// read and that are neither read nor queued here
+function netQueued(q, g, m, a, b, today) {
+  if (!g.net_queued || !g.net_queued[m]) return 0;
+  const e = q.get(`${g.name}|${ym(m)}`);
+  let n = 0;
+  for (let d = a; d <= Math.min(b, daysIn(m)); d++) {
+    const st = dayState(g, m, d, today);
+    if (g.net_queued[m] & (1 << (d - 1)) && st !== 'g' && st !== 'y' && st !== 'e' && !(e && (e === 'all' || e.has(d))) &&
+      `${ym(m)}-${String(d).padStart(2, '0')}` < today) n++;
+  }
+  return n;
+}
 // the jobs the rows last showed (drawn again when they change)
 let rowJobs = '';
 const rowJobsSig = () => J.filter(j => (j.kind === 'crawl' || j.kind === 'fetch') && ['queued', 'running', 'paused'].includes(j.state)).map(j => `${j.id}:${j.state}`).join(',');
@@ -266,6 +279,9 @@ ${V.groups.length} groups · ~${num(all)} articles · ${size(bytes)} / ~${size(n
         if (m < V.months && inQueue(q, g, m, a, b, today)) { // in the queue: a green frame
           cx.strokeStyle = '#6c6'; cx.lineWidth = 1;
           cx.strokeRect(x + 0.5, y + 0.5, SQ - 1, SQ - 1);
+        } else if (m < V.months && netQueued(q, g, m, a, b, today)) { // queued by another computer: a blue frame
+          cx.strokeStyle = COL.b; cx.lineWidth = 1;
+          cx.strokeRect(x + 0.5, y + 0.5, SQ - 1, SQ - 1);
         }
       });
     }
@@ -281,7 +297,8 @@ ${V.groups.length} groups · ~${num(all)} articles · ${size(bytes)} / ~${size(n
       ...(V.network ? [[COL.y, 'copied from the network, all'], [COL.yd, 'some copied'], [COL.b, 'on the network, not here, all'], [COL.bd, 'some on the network']] : []),
       [COL.k, 'articles known: could be read']]
       .map(([c, t]) => `<span><i style="background:${c}"></i>${t}</span>`).join('') +
-    '<span><i style="border:1px solid #333"></i>nothing known, or read and nothing there</span><span><i style="border:1px solid #6c6"></i>in the queue</span>' + (V.network ? '<span>blue over yellow over green</span>' : '');
+    '<span><i style="border:1px solid #333"></i>nothing known, or read and nothing there</span><span><i style="border:1px solid #6c6"></i>in the queue</span>' +
+    (V.network ? `<span><i style="border:1px solid ${COL.b}"></i>queued on another computer</span><span>blue over yellow over green</span>` : '');
   dmMark();
   detail();
 }
@@ -306,8 +323,9 @@ $('glist').onmousemove = e => {
   if (m < 0 || m >= V.months) { showTip(e, `${g.name} ${y}: click for its days`); return; }
   const today = todayISO(), c = {g: 0, y: 0, b: 0, h: 0, k: 0, n: 0, e: 0};
   for (let d = 1; d <= daysIn(m); d++) c[dayState(g, m, d, today)]++;
-  const nq = inQueue(queuedDays(), g, m, 1, 31, today);
+  const qd = queuedDays(), nq = inQueue(qd, g, m, 1, 31, today), oq = netQueued(qd, g, m, 1, 31, today);
   showTip(e, `${ym(m)}  ${g.name}  (click: the days of ${y})\n~${num(g.articles[m])} articles${g.rough[m] ? ' (guessed)' : ''} · ${c.g + c.y} days read` + (nq ? ` · ${nq} in the queue` : '') +
+    (oq ? ` · ${oq} queued on another computer` : '') +
     (c.y ? ` (${c.y} copied)` : '') + (c.e ? ` · ${c.e} read: nothing on the server` : '') + (V.network ? ` · ${c.b} more on the network` : '') + (c.h ? ` · names from searches on ${c.h}` : '') + ` · ${size(g.bytes[m])}`);
 };
 $('glist').onmouseleave = () => { tip.style.display = 'none'; };
@@ -338,6 +356,7 @@ function yearBlocks(g, y) {
   for (let mi = 0; mi < 12; mi++) {
     const m = base + mi, inRange = m >= 0 && m < V.months, dn = inRange ? daysIn(m) : new Date(Date.UTC(+y, mi + 1, 0)).getUTCDate();
     const queued = inRange ? J.filter(j => j.kind === 'crawl' && j.group === g.name && j.month === ym(m) && live(j)) : [];
+    const oq = inRange && g.net_queued ? g.net_queued[m] : 0;
     const on = sel && sel.month === m;
     h += `<div class="mb"><span class="ml"${inRange ? ` data-mo="${m}" title="${ym(m)}: its buttons"` : ''} style="${on ? 'color:#ff8a3d' : ''}">${MON[mi]}</span>`;
     for (const [a, b] of [[1, 10], [11, 20], [21, dn]]) {
@@ -345,8 +364,9 @@ function yearBlocks(g, y) {
       for (let d = a; d <= b; d++) {
         const st = inRange ? dayState(g, m, d, today) : 'n', c = {g: COL.g, y: COL.y, b: COL.b, h: COL.gd, k: COL.k, n: COL.n, e: COL.n}[st];
         const q = st !== 'g' && st !== 'y' && st !== 'e' && queued.some(j => !j.day || j.day === d);
+        const oqd = !q && st !== 'g' && st !== 'y' && st !== 'e' && `${y}-${String(mi + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}` < today && oq & (1 << (d - 1));
         const what = {g: 'read here', y: 'copied from the network', e: 'read: the server has nothing on this day', b: 'on the network, not here', h: 'names from your searches only', k: 'not read yet', n: 'nothing known'}[st];
-        h += `<span class="dq${on && selDay === d ? ' on' : ''}${q ? ' q' : ''}" style="background:${c}"${inRange ? ` data-dm="${m}" data-dd="${d}"` : ''} title="${y}-${String(mi + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}: ${what}${q ? ' (in the queue)' : ''}"></span>`;
+        h += `<span class="dq${on && selDay === d ? ' on' : ''}${q ? ' q' : oqd ? ' nq' : ''}" style="background:${c}"${inRange ? ` data-dm="${m}" data-dd="${d}"` : ''} title="${y}-${String(mi + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}: ${what}${q ? ' (in the queue)' : oqd ? ' (queued on another computer)' : ''}"></span>`;
       }
       h += '</div>';
     }

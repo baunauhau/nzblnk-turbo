@@ -53,6 +53,8 @@ type ViewGroup struct {
 	// Days); NetPeers: how many of them have some (both empty without a network)
 	Net      []uint64 `json:"net,omitempty"`
 	NetPeers []int    `json:"net_peers,omitempty"`
+	// NetQueued: per month, the days other computers of the network have queued to read
+	NetQueued []uint64 `json:"net_queued,omitempty"`
 	// NetDates: the date points the network has of the group, per server
 	NetDates []NetDates `json:"net_dates,omitempty"`
 }
@@ -282,6 +284,35 @@ func (v *View) AddNetworkAll(have map[TileKey]NetDays, dates map[string][]NetDat
 	sort.Slice(v.Groups, func(i, j int) bool { return v.Groups[i].Name < v.Groups[j].Name })
 }
 
+// AddNetQueued marks the days the others have queued, in the groups shown here (a group
+// only queued elsewhere is not added).
+func (v *View) AddNetQueued(q map[TileKey]uint64) {
+	first, err := MonthStart(v.First)
+	if err != nil {
+		return
+	}
+	at := map[string]int{}
+	for i, g := range v.Groups {
+		at[g.Name] = i
+	}
+	for k, d := range q {
+		gi, ok := at[k.Group]
+		m, err := MonthStart(k.Month)
+		if !ok || err != nil {
+			continue
+		}
+		i := monthIndex(first, m)
+		if i < 0 || i >= v.Months {
+			continue
+		}
+		g := &v.Groups[gi]
+		if g.NetQueued == nil {
+			g.NetQueued = make([]uint64, v.Months)
+		}
+		g.NetQueued[i] |= d & AllDays(k.Month)
+	}
+}
+
 // atTime is the article number at time t, interpolated; slack as in at.
 func (p datePoints) atTime(t time.Time) (article int, slack time.Duration, ok bool) {
 	i := sort.Search(len(p), func(i int) bool { return !p[i].Date.Before(t) })
@@ -408,6 +439,9 @@ func HandlerWith(st *Store, cacheDir string, cr *Crawler, quit func(), x Extras)
 		if cr != nil && cr.Net != nil {
 			v.Network, v.Peers = true, cr.Net.Peers()
 			v.AddNetworkAll(cr.Net.Have(), cr.Net.DatesHave(), index.Servers(filepath.Join(cacheDir, "dates")))
+			if nq, ok := cr.Net.(NetQueue); ok {
+				v.AddNetQueued(nq.Queued())
+			}
 		}
 		if cr != nil {
 			for _, b := range cr.Servers() {

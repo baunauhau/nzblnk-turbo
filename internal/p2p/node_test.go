@@ -3,6 +3,7 @@ package p2p
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -103,4 +104,29 @@ func TestNodesDates(t *testing.T) {
 	if len(srv.DatesHave()) != 0 {
 		t.Fatalf("%+v", srv.DatesHave())
 	}
+}
+
+// TestNodesQueue: what one node has queued shows on the other within its QueueEvery, and
+// goes away when the queue empties.
+func TestNodesQueue(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var mu sync.Mutex
+	queued := []tiles.Have{{Group: group, Month: month, Days: 1 << 5}}
+	srv := &Node{Store: tiles.NewStore(t.TempDir()), Name: "server", Key: "0123456789abcdef", Listen: "127.0.0.1:0",
+		HaveEvery: time.Hour, QueueEvery: 50 * time.Millisecond, Queue: func() []tiles.Have { mu.Lock(); defer mu.Unlock(); return queued }}
+	go srv.Run(ctx)
+	waitFor(t, "listening", func() bool { return srv.Addr() != "" })
+	home := &Node{Store: tiles.NewStore(t.TempDir()), Name: "home", Key: "0123456789abcdef", Dial: []string{srv.Addr()},
+		HaveEvery: time.Hour, QueueEvery: 50 * time.Millisecond, Redial: 100 * time.Millisecond}
+	go home.Run(ctx)
+	k := tiles.TileKey{Group: group, Month: month}
+	waitFor(t, "home sees the queue", func() bool { return home.Queued()[k] == 1<<5 })
+	if len(srv.Queued()) != 0 {
+		t.Fatalf("home has nothing queued: %+v", srv.Queued())
+	}
+	mu.Lock()
+	queued = nil
+	mu.Unlock()
+	waitFor(t, "the queue emptied", func() bool { return len(home.Queued()) == 0 })
 }

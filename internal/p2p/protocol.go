@@ -110,6 +110,9 @@ var safeServer = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,200}$`)
 // Option sets up what a Peer gives besides the tiles.
 type Option func(*Peer)
 
+// WithQueue tells the others the days this index has queued to read (Crawler.QueuedReads).
+func WithQueue(f func() []tiles.Have) Option { return func(p *Peer) { p.queue = f } }
+
 // WithDates gives the date points of the date cache in dir (index.DateCache) as well.
 // They come from the searches too (where a search looked tells what it looked for): give
 // them only to computers of your own.
@@ -197,6 +200,7 @@ type Peer struct {
 	mu      sync.Mutex
 	nextID  int
 	pending map[int]chan answer
+	queue   func() []tiles.Have // (WithQueue)
 	// maxAnswer: the longest line (maxAnswer when opened)
 	maxAnswer int
 	greeted   chan struct{} // the other side said hello with the right key
@@ -368,6 +372,11 @@ func (p *Peer) handle(q request) answer {
 		return answer{Error: "say hello first"}
 	}
 	switch q.Op {
+	case "queue":
+		if p.queue == nil {
+			return answer{}
+		}
+		return answer{Have: p.queue()}
 	case "dates_have":
 		if p.dates == "" {
 			return answer{}
@@ -569,6 +578,24 @@ func (c *Peer) Find(groups []string, prefix uint16) ([]tiles.PrefixHit, error) {
 }
 
 // DatesHave lists the date points the other side gives (none if it gives none).
+// Queue returns the days the other side has queued to read (none from an earlier version,
+// which does not know the question).
+func (c *Peer) Queue() ([]tiles.Have, error) {
+	a, err := c.ask(request{Op: "queue"})
+	if err != nil {
+		return nil, err
+	}
+	var out []tiles.Have
+	for _, h := range a.Have {
+		if safeGroup.MatchString(h.Group) && safeMonth.MatchString(h.Month) {
+			if h.Days &= tiles.AllDays(h.Month); h.Days != 0 {
+				out = append(out, h)
+			}
+		}
+	}
+	return out, nil
+}
+
 func (c *Peer) DatesHave() ([]DateHave, error) {
 	a, err := c.ask(request{Op: "dates_have"})
 	if err != nil {

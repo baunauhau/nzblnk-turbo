@@ -23,6 +23,13 @@ type Network interface {
 	FetchDates(ctx context.Context, server, group string) (pts []search.DatePoint, from string, err error)
 }
 
+// NetQueue is a Network that also tells what the others have queued to read (optional).
+type NetQueue interface {
+	// Queued: the days the others will read from their news servers (waiting, paused or
+	// running), per tile
+	Queued() map[TileKey]uint64
+}
+
 // NetDates: date points of a group on a server that the network has.
 type NetDates struct {
 	Server string `json:"server"`

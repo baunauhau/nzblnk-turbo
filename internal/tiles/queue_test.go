@@ -291,3 +291,25 @@ func TestIndexChunk(t *testing.T) {
 		mu.Unlock()
 	}
 }
+
+// TestQueuedReads: what the network is told this index will read: reads waiting (not
+// run yet here), a day or a whole month; the page marks the days of the others in the
+// groups it shows.
+func TestQueuedReads(t *testing.T) {
+	cr, _, _ := crawlServer2(t, testkit.Faults{})
+	if _, err := cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016-08-03"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016-07"}); err != nil {
+		t.Fatal(err)
+	}
+	q := cr.QueuedReads()
+	if len(q) != 2 || q[0].Month != "2016-07" || q[0].Days != AllDays("2016-07") || q[1].Month != "2016-08" || q[1].Days != 1<<2 {
+		t.Fatalf("%+v", q)
+	}
+	v := &View{First: "2016-07", Months: 2, Groups: []ViewGroup{{Name: "alt.binaries.test"}}}
+	v.AddNetQueued(map[TileKey]uint64{{"alt.binaries.test", "2016-08"}: 1 << 2, {"alt.binaries.other", "2016-08"}: 1})
+	if g := v.Groups[0]; len(g.NetQueued) != 2 || g.NetQueued[1] != 1<<2 || g.NetQueued[0] != 0 || len(v.Groups) != 1 {
+		t.Fatalf("%+v", v.Groups)
+	}
+}

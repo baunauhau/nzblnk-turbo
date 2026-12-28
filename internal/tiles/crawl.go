@@ -434,6 +434,38 @@ func (c *Crawler) Jobs() []Job {
 	return out
 }
 
+// QueuedReads: the days the reads waiting, paused or running will read, per tile (a
+// whole month for a job without a day): what the other computers of a network see, so
+// nobody queues them twice.
+func (c *Crawler) QueuedReads() []Have {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	days := map[[2]string]uint64{}
+	for _, j := range c.jobs {
+		if j.Kind != "crawl" || j.Month == "" || j.State != "queued" && j.State != "running" && j.State != "paused" {
+			continue
+		}
+		d := AllDays(j.Month)
+		if j.Day > 0 {
+			d &= 1 << (j.Day - 1)
+		}
+		days[[2]string{j.Group, j.Month}] |= d
+	}
+	out := make([]Have, 0, len(days))
+	for k, d := range days {
+		if d != 0 {
+			out = append(out, Have{Group: k[0], Month: k[1], Days: d})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Group != out[j].Group {
+			return out[i].Group < out[j].Group
+		}
+		return out[i].Month < out[j].Month
+	})
+	return out
+}
+
 // Pause stops a running job (the days it has read are kept) or holds a queued one.
 func (c *Crawler) Pause(id int) {
 	c.mu.Lock()

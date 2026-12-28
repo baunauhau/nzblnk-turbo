@@ -361,3 +361,30 @@ func TestBusyDayInParts(t *testing.T) {
 		t.Fatal("3 parts accepted")
 	}
 }
+
+// TestQueueShared: a node tells the others what it has queued, and asks theirs.
+func TestQueueShared(t *testing.T) {
+	mine := []tiles.Have{{Group: group, Month: month, Days: 1 << 4}, {Group: "bad group", Month: month, Days: 1}}
+	a, b := net.Pipe()
+	far := make(chan *Peer, 1)
+	go func() {
+		p, _ := Open(context.Background(), a, tiles.NewStore(t.TempDir()), "far", "k", WithQueue(func() []tiles.Have { return mine }))
+		far <- p
+	}()
+	near, err := Open(context.Background(), b, tiles.NewStore(t.TempDir()), "near", "k")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { near.Close(); (<-far).Close() })
+	q, err := near.Queue()
+	if err != nil || len(q) != 1 || q[0].Days != 1<<4 {
+		t.Fatalf("%+v %v", q, err)
+	}
+	// a side without a queue answers none
+	if f := <-far; true {
+		far <- f
+		if q, err := f.Queue(); err != nil || len(q) != 0 {
+			t.Fatalf("%+v %v", q, err)
+		}
+	}
+}

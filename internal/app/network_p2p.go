@@ -24,7 +24,8 @@ func startNetwork(ctx context.Context, cfg config.Config, env Env, st *tiles.Sto
 		name = "nzblnk-turbo"
 	}
 	node := &p2p.Node{Store: st, Name: name, Key: nw.Key, Listen: nw.Listen, Dial: nw.Peers, Log: cr.Log,
-		Dates: filepath.Join(env.Dirs.Cache, "dates")} // (only to computers with the key: they tell where searches looked)
+		Dates: filepath.Join(env.Dirs.Cache, "dates"), // (only to computers with the key: they tell where searches looked)
+		Queue: cr.QueuedReads}
 	cr.Net = node
 	go func() {
 		if err := node.Run(ctx); err != nil {

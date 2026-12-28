@@ -34,6 +34,10 @@ type Node struct {
 	// HaveEvery: how often the others are asked what they have (0 = a minute); Redial: how
 	// long to wait before dialing again (0 = 30 s)
 	HaveEvery, Redial time.Duration
+	// Queue (optional): the days this side has queued to read, told to the others; theirs
+	// are asked every QueueEvery (0 = 10 s)
+	Queue      func() []tiles.Have
+	QueueEvery time.Duration
 
 	mu    sync.Mutex
 	conns map[*conn]bool
@@ -47,6 +51,7 @@ type conn struct {
 	out   bool // dialed by this side
 	since time.Time
 	have  map[tiles.TileKey]uint64
+	queue map[tiles.TileKey]uint64
 	dates []DateHave
 	asked time.Time
 }
@@ -148,6 +153,9 @@ func (n *Node) serve(ctx context.Context, nc net.Conn, addr string, out bool) {
 	if n.Dates != "" {
 		opts = append(opts, WithDates(n.Dates))
 	}
+	if n.Queue != nil {
+		opts = append(opts, WithQueue(n.Queue))
+	}
 	p, err := Open(hctx, nc, n.Store, n.Name, n.Key, opts...)
 	cancel()
 	if err != nil {
@@ -173,7 +181,35 @@ func (n *Node) serve(ctx context.Context, nc net.Conn, addr string, out bool) {
 			n.setDial(addr, "connection ended: "+errText(p.Err()))
 		}
 	}()
+	qEvery := n.QueueEvery
+	if qEvery <= 0 {
+		qEvery = 10 * time.Second
+	}
 	for {
+		if q, err := p.Queue(); err == nil {
+			m := map[tiles.TileKey]uint64{}
+			for _, h := range q {
+				m[tiles.TileKey{Group: h.Group, Month: h.Month}] |= h.Days
+			}
+			n.mu.Lock()
+			c.queue = m
+			n.mu.Unlock()
+		} else if p.Err() != nil {
+			return
+		}
+		n.mu.Lock()
+		due := time.Since(c.asked) >= n.every()
+		n.mu.Unlock()
+		if !due {
+			select {
+			case <-ctx.Done():
+				return
+			case <-p.Done():
+				return
+			case <-time.After(min(qEvery, n.every())):
+			}
+			continue
+		}
 		if have, err := p.Have(); err == nil {
 			m := map[tiles.TileKey]uint64{}
 			for _, h := range have {
@@ -195,9 +231,22 @@ func (n *Node) serve(ctx context.Context, nc net.Conn, addr string, out bool) {
 			return
 		case <-p.Done():
 			return
-		case <-time.After(n.every()):
+		case <-time.After(min(qEvery, n.every())):
 		}
 	}
+}
+
+// Queued: the days the connected others have queued to read, per tile.
+func (n *Node) Queued() map[tiles.TileKey]uint64 {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	out := map[tiles.TileKey]uint64{}
+	for c := range n.conns {
+		for k, d := range c.queue {
+			out[k] |= d
+		}
+	}
+	return out
 }
 
 func errText(err error) string {
