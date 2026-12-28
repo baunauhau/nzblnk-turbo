@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8">
 <title>nzblnk-turbo index</title>
 <style>
-:root{--bg:#111;--fg:#ccc;--dim:#666;--full:#6c6;--part:#db4;--sel:#fff;--net:#6ae;--rule:#2a2a2a;--bad:#e66;--dot:#aaa;--netdot:#3c3c3c}
+:root{--bg:#111;--fg:#ccc;--dim:#666;--full:#6c6;--part:#db4;--sel:#fff;--net:#8ab;--rule:#2a2a2a;--bad:#e66;--dot:#aaa;--netdot:#3c3c3c}
 body{background:var(--bg);color:var(--fg);font:11px/1.35 ui-monospace,Menlo,Consolas,monospace;margin:16px}
 pre{margin:0;font:inherit}
 .dim{color:var(--dim)} .dot{color:var(--dot)} .rough{color:#5a5a5a} .netdot{color:var(--netdot)} .full{color:var(--full)} .half{color:var(--full)} .part{color:var(--part)} .net{color:var(--net)} .bad{color:var(--bad)}
@@ -138,7 +138,7 @@ ${V.groups.length} groups · ~${num(all)} articles · ${size(bytes)} / ~${size(n
     await post('api/quit', {});
     stopped();
   };
-  if ($('dsrv')) $('dsrv').onchange = e => { dateServer = e.target.value; detail(); };
+  if ($('dsrv')) $('dsrv').onchange = e => { dateServer = e.target.value; load(); };
   if (V.crawl) $('conns').onchange = async e => { const n = await post('api/connections', {N: +e.target.value}); if (n) { V.connections = n; e.target.value = n; detail(); } };
   mapAllBtn();
   const yrs = Math.ceil(V.months / 12);
@@ -264,6 +264,8 @@ function multiAct(label, specs, title, note) {
   multi[k] = specs;
   return `<button data-multi="${k}"${specs.length ? '' : ' disabled'} title="${esc(title)}">${esc(label)}${note ? ` <span class="dim">${esc(note)}</span>` : ''}</button>`;
 }
+// datesOf: whose date points the dates row shows (they are per server)
+const datesOf = g => g.dates_from ? `<span class="dim" title="date points are per server (article numbers differ between providers): these are of ${esc(g.dates_from)}">points of ${esc(g.dates_from)}</span>` : '<span class="dim">no date points yet</span>';
 const busyJob = (kind, g, span) => J.some(j => j.kind === kind && j.group === g && (!span || (j.month || '').startsWith(span)) && ['queued', 'running', 'paused'].includes(j.state));
 function detail() {
   if (!sel || !V) return;
@@ -300,7 +302,7 @@ function detail() {
     // a whole group
     const g = V.groups[sel.g];
     html = `<b>${esc(g.name)}</b>   ~${num(sum(g.articles))} articles · ${sum(g.records)} names · ${size(sum(g.bytes))} / ~${size(g.need)} (${(g.names_per_article * 1000).toFixed(1)} names per 1,000 articles, ${g.names_per_article === 0.003 ? 'assumed' : 'measured'})   <span class="dim">click a month or a year; the group name again to drop it</span>\n` +
-      drow('dates', '', dateAct('map its months', {kind: 'map', group: g.name}, 'article counts per month, a few minutes')) +
+      drow('dates', '', dateAct('map its months', {kind: 'map', group: g.name}, 'article counts per month, a few minutes') + datesOf(g)) +
       drow('headers', '', loadAll(g) + checkAct('check', {kind: 'check', group: g.name}, g.days.reduce((n, x) => n + bits(x), 0))) +
       (V.network ? drow('network', '', fetchAct('take all of the group', {group: g.name, span: ''}, netNewIn(g, allMonths), netIn(g, allMonths)) + netDatesActs(g)) : '');
   } else {
@@ -332,7 +334,7 @@ function detail() {
       : act(`load ${dayStr}`, {kind: 'crawl', group: g.name, span: dayStr}, g.articles[m] / dn);
     html = `<b>${esc(g.name)}</b>   ${mo}   ~${num(g.articles[m])} articles${g.rough[m] ? ' (guessed: map the months for real counts)' : ''} · ${state} · ${g.records[m]} names · ${size(g.bytes[m])}   <span class="dim">click a day for just that day</span>\n` +
       drow('dates', dstrip, dateAct(`map days of ${mo}`, {kind: 'days', group: g.name, span: mo}, `${dn - bits(dated)} not mapped`) + dateAct(`map month ${mo}`, {kind: 'map', group: g.name, span: mo}, 'its start and end') +
-        dateAct(`map days of ${y}`, {kind: 'days', group: g.name, span: y}) + dateAct(`map months of ${y}`, {kind: 'map', group: g.name, span: y})) +
+        dateAct(`map days of ${y}`, {kind: 'days', group: g.name, span: y}) + dateAct(`map months of ${y}`, {kind: 'map', group: g.name, span: y}) + datesOf(g)) +
       drow('headers', hstrip, dayBtn + `<button id="rnd"${V.crawl && open.length ? '' : ' disabled'}>random day (${open.length} open)</button>` +
         act(`load ${mo}`, {kind: 'crawl', group: g.name, span: mo}, cost(g, [m])) + act(`load ${y}`, {kind: 'crawl', group: g.name, span: y}, cost(g, yearMonths)) + loadAll(g) +
         checkAct(`check ${mo}`, {kind: 'check', group: g.name, span: mo}, bits(read))) +
@@ -419,7 +421,7 @@ async function pollJobs() {
 }
 async function load() {
   lastLoad = Date.now();
-  V = await (await fetch('api/view')).json();
+  V = await (await fetch('api/view' + (dateServer ? '?server=' + encodeURIComponent(dateServer) : ''))).json();
   V.groups = V.groups || []; // (an index with no group yet)
   if (!sel) {
     // preselect: #g=<group>&m=YYYY-MM&d=<day>, or a year with y=YYYY (with or without g)

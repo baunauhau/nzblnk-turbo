@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -38,6 +39,8 @@ type ViewGroup struct {
 	// Slots: per month, hex of a byte per day (bit s = a date point in slot s of the day,
 	// UTC, index.SlotHours each); "" = none in the month
 	Slots    []string `json:"slots"`
+	// DatesFrom: the server whose date points Articles, Dated and Slots come from
+	DatesFrom string `json:"dates_from,omitempty"`
 	Imported []bool   `json:"imported"`  // names from the local header index (extent unknown)
 	NameDays []uint64 `json:"name_days"` // days with such names (same bits as Days)
 	Records  []int    `json:"records"`
@@ -85,8 +88,10 @@ func monthIndex(first, m time.Time) int {
 }
 
 // BuildView sums up the store and the date points of the cache for the page.
-// live adds date points not in the cache yet (a running map).
-func BuildView(st *Store, cacheDir string, connections int, now time.Time, live map[string][]search.DatePoint) (View, error) {
+// live adds date points not in the cache yet (a running map). Date points are per server
+// (article numbers differ between providers): a group shows those of prefer (the server the
+// index works with), and only without any there those of the server with the most.
+func BuildView(st *Store, cacheDir string, connections int, now time.Time, live map[string][]search.DatePoint, prefer ...string) (View, error) {
 	first, _ := MonthStart(FirstMonth)
 	cur, _ := MonthStart(MonthOf(now))
 	n := monthIndex(first, cur) + 1
@@ -102,8 +107,12 @@ func BuildView(st *Store, cacheDir string, connections int, now time.Time, live 
 		}
 		return g
 	}
-	// volumes: the date points of the server that has the most of them for the group
-	best := map[string]datePoints{}
+	// volumes: the date points of the preferred server, else of the one with the most
+	best, from := map[string]datePoints{}, map[string]string{}
+	pref := ""
+	if len(prefer) > 0 {
+		pref = dateFolder(prefer[0])
+	}
 	servers, _ := os.ReadDir(filepath.Join(cacheDir, "dates"))
 	for _, sv := range servers {
 		files, _ := filepath.Glob(filepath.Join(cacheDir, "dates", sv.Name(), "*.txt"))
@@ -111,9 +120,12 @@ func BuildView(st *Store, cacheDir string, connections int, now time.Time, live 
 		for _, f := range files {
 			name := strings.ToLower(strings.TrimSuffix(filepath.Base(f), ".txt"))
 			pts := datePoints(dc.Points(name))
-			if len(pts) > len(best[name]) {
+			if len(pts) == 0 || from[name] == pref && pref != "" {
+				continue
+			}
+			if sv.Name() == pref || len(pts) > len(best[name]) {
 				sort.Slice(pts, func(i, j int) bool { return pts[i].Date.Before(pts[j].Date) })
-				best[name] = pts
+				best[name], from[name] = pts, sv.Name()
 			}
 		}
 	}
@@ -124,6 +136,7 @@ func BuildView(st *Store, cacheDir string, connections int, now time.Time, live 
 	}
 	for name, pts := range best {
 		g := get(name)
+		g.DatesFrom = from[name]
 		slots := map[int64]uint8{} // day -> its slots with a point
 		for _, pt := range pts {
 			u := pt.Date.Unix()
@@ -261,6 +274,11 @@ func (v *View) AddNetworkAll(have map[TileKey]NetDays, dates map[string][]NetDat
 	sort.Slice(v.Groups, func(i, j int) bool { return v.Groups[i].Name < v.Groups[j].Name })
 }
 
+// dateFolder is the folder name of a server's date points (as index.NewDateCache names it).
+func dateFolder(host string) string {
+	return regexp.MustCompile(`[^A-Za-z0-9._-]`).ReplaceAllString(strings.ToLower(host), "_")
+}
+
 // atTime is the article number at time t, interpolated; slack as in at.
 func (p datePoints) atTime(t time.Time) (article int, slack time.Duration, ok bool) {
 	i := sort.Search(len(p), func(i int) bool { return !p[i].Date.Before(t) })
@@ -325,7 +343,11 @@ func Handler(st *Store, cacheDir string, cr *Crawler, quit func()) http.Handler 
 		if cr != nil {
 			conns, maxConns, live = cr.Connections(), cr.MaxConns, cr.MapPoints()
 		}
-		v, err := BuildView(st, cacheDir, conns, time.Now(), live)
+		prefer := r.URL.Query().Get("server") // (the page's "dates on" choice)
+		if prefer == "" && cr != nil {
+			prefer = cr.Host
+		}
+		v, err := BuildView(st, cacheDir, conns, time.Now(), live, prefer)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
