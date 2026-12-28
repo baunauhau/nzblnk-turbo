@@ -167,7 +167,7 @@ func TestOverlap(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go cr.Run(ctx)
+	runCrawler(t, ctx, cr)
 	most := 0
 	deadline := time.Now().Add(60 * time.Second)
 	for time.Now().Before(deadline) {
@@ -227,7 +227,7 @@ func TestLargestGroupsPool(t *testing.T) {
 	cr, _ := crawlServer(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go cr.Run(ctx)
+	runCrawler(t, ctx, cr)
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		cr.mu.Lock()
@@ -271,7 +271,7 @@ func TestIndexChunk(t *testing.T) {
 			t.Fatal(err)
 		}
 		ctx, cancel := context.WithCancel(context.Background())
-		go cr.Run(ctx)
+		runCrawler(t, ctx, cr)
 		deadline := time.Now().Add(30 * time.Second)
 		for time.Now().Before(deadline) && cr.Jobs()[0].State != StateDone && cr.Jobs()[0].State != StateFailed {
 			time.Sleep(5 * time.Millisecond)

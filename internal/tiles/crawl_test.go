@@ -82,7 +82,7 @@ func TestCrawl(t *testing.T) {
 	cr, st := crawlServer(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go cr.Run(ctx)
+	runCrawler(t, ctx, cr)
 	// the day of the post (article 50,000 is 1,000,000 s after the start: 12 August 13:46)
 	if _, err := cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016-08-12"}); err != nil {
 		t.Fatal(err)
@@ -151,7 +151,7 @@ func TestCrawlYearMapCancel(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go cr.Run(ctx)
+	runCrawler(t, ctx, cr)
 	cr.Add(JobSpec{Kind: KindMap, Group: "alt.binaries.test"})
 	all := waitJobs(t, cr)
 	if j := all[len(all)-1]; j.State != StateDone || j.Kind != KindMap {
@@ -214,7 +214,7 @@ func TestCrawlSlowParts(t *testing.T) {
 	cr.Hedge = Hedge{After: 300 * time.Millisecond, Stall: 4 * time.Second}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go cr.Run(ctx)
+	runCrawler(t, ctx, cr)
 	cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016-08"})
 	j := waitJobs(t, cr)[0]
 	if j.State != StateDone || j.Read < 100_000 || j.Read > 125_000 {
@@ -264,7 +264,7 @@ func TestCrawlPauseResume(t *testing.T) {
 	cr.Hedge = Hedge{After: time.Minute}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go cr.Run(ctx)
+	runCrawler(t, ctx, cr)
 	jobs, _ := cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016-08"})
 	id := jobs[0].ID
 	deadline := time.Now().Add(20 * time.Second)
@@ -306,7 +306,7 @@ func TestCrawlGivesWay(t *testing.T) {
 	cr.Share = t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go cr.Run(ctx)
+	runCrawler(t, ctx, cr)
 	cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016-08"})
 	deadline := time.Now().Add(20 * time.Second)
 	for cr.Jobs()[0].Read == 0 && time.Now().Before(deadline) {
@@ -350,7 +350,7 @@ func TestCrawlLeavesDownloader(t *testing.T) {
 	cr.Others = func() int { return int(others.Load()) }
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go cr.Run(ctx)
+	runCrawler(t, ctx, cr)
 	cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016-08"})
 	// from the start: the date lookup too, before the first read
 	deadline := time.Now().Add(20 * time.Second)
@@ -387,7 +387,7 @@ func TestCrawlDays(t *testing.T) {
 	cr, _ := crawlServer(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go cr.Run(ctx)
+	runCrawler(t, ctx, cr)
 	if _, err := cr.Add(JobSpec{Kind: KindDays, Group: "alt.binaries.test", Span: "2016-08"}); err != nil {
 		t.Fatal(err)
 	}
@@ -437,7 +437,7 @@ func TestCrawlFillsDates(t *testing.T) {
 	cr, _ := crawlServer(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go cr.Run(ctx)
+	runCrawler(t, ctx, cr)
 	for _, day := range []string{"2016-08-12", "2016-08-05"} { // the post is on the 12th
 		if _, err := cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: day}); err != nil {
 			t.Fatal(err)
@@ -493,7 +493,7 @@ func TestCrawlForce(t *testing.T) {
 	cr.Hedge = Hedge{After: time.Minute}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go cr.Run(ctx)
+	runCrawler(t, ctx, cr)
 	add := func(span string) int {
 		jobs, err := cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: span})
 		if err != nil || len(jobs) != 1 {
@@ -548,7 +548,7 @@ func TestCrawlTwoServers(t *testing.T) {
 	cr.Hedge = Hedge{After: time.Minute}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go cr.Run(ctx)
+	runCrawler(t, ctx, cr)
 	for _, d := range []string{"2016-08-03", "2016-08-04", "2016-08-05", "2016-08-06"} {
 		if _, err := cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: d}); err != nil {
 			t.Fatal(err)
@@ -625,7 +625,7 @@ func TestCrawlDatesBeside(t *testing.T) {
 	cr.Hedge = Hedge{After: time.Minute}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go cr.Run(ctx)
+	runCrawler(t, ctx, cr)
 	read, err := cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016-08"})
 	if err != nil {
 		t.Fatal(err)
@@ -659,7 +659,7 @@ func TestCrawlCheck(t *testing.T) {
 	cr, st := crawlServer(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go cr.Run(ctx)
+	runCrawler(t, ctx, cr)
 	g := "alt.binaries.test"
 	if _, err := cr.Add(JobSpec{Kind: KindCrawl, Group: g, Span: "2016-08-03"}); err != nil {
 		t.Fatal(err)
@@ -854,7 +854,7 @@ func TestCrawlDaysProgress(t *testing.T) {
 	}})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go cr.Run(ctx)
+	runCrawler(t, ctx, cr)
 	if _, err := cr.Add(JobSpec{Kind: KindDays, Group: "alt.binaries.test", Span: "2016-08"}); err != nil {
 		t.Fatal(err)
 	}
@@ -903,7 +903,7 @@ func TestCrawlLimitedLogged(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go cr.Run(ctx)
+	runCrawler(t, ctx, cr)
 	if _, err := cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016-08"}); err != nil {
 		t.Fatal(err)
 	}
@@ -1000,7 +1000,7 @@ func TestCrawlDatesAlone(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go cr.Run(ctx)
+	runCrawler(t, ctx, cr)
 	if _, err := cr.Add(JobSpec{Kind: KindDays, Group: "alt.binaries.test", Span: "2016-08"}); err != nil {
 		t.Fatal(err)
 	}
@@ -1032,7 +1032,7 @@ func TestCrawlPauseKeepsConnections(t *testing.T) {
 	cr.Log = slog.New(slog.NewTextHandler(&logBuf, nil))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go cr.Run(ctx)
+	runCrawler(t, ctx, cr)
 	js, err := cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016-08"})
 	if err != nil {
 		t.Fatal(err)
@@ -1053,4 +1053,21 @@ func TestCrawlPauseKeepsConnections(t *testing.T) {
 	if strings.Contains(logBuf.String(), "server refused connections") {
 		t.Fatalf("the next job was refused (the paused one's connections cut, %d counted):\n%s", s.Active(), logBuf.String())
 	}
+}
+
+// runCrawler runs cr until ctx ends, and the test waits for it to stop before its folders
+// are removed (a date point written after the last job would race the removal).
+func runCrawler(t *testing.T, ctx context.Context, cr *Crawler) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { cr.Run(ctx); close(done) }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(30 * time.Second):
+			t.Error("the crawler did not stop")
+		}
+	})
 }

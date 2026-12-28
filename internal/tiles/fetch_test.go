@@ -86,7 +86,7 @@ func TestFetchJobMerges(t *testing.T) {
 	cr.Net = net
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go cr.Run(ctx)
+	runCrawler(t, ctx, cr)
 	if _, err := cr.Add(JobSpec{Kind: KindFetch, Group: g, Span: "2016"}); err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func TestFetchJobDay(t *testing.T) {
 	cr.Net = &storeNet{st: there}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go cr.Run(ctx)
+	runCrawler(t, ctx, cr)
 	if _, err := cr.Add(JobSpec{Kind: KindFetch, Group: g, Span: "2016-08-03"}); err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +199,7 @@ func TestNetDatesJob(t *testing.T) {
 	cr.Net = net
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go cr.Run(ctx)
+	runCrawler(t, ctx, cr)
 	if _, err := cr.Add(JobSpec{Kind: KindNetDates, Group: "alt.binaries.other"}); err == nil {
 		t.Fatal("a group without points there was queued")
 	}
