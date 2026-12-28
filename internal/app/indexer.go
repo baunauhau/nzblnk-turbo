@@ -12,13 +12,13 @@ import (
 	"time"
 )
 
-const indexerUsage = `nzblnk-indexer %s - the local index of nzblnk-turbo, with the network
+const indexerUsage = `nzblnk-indexer %s - the local index of nzblnk-turbo, and more
 
   nzblnk-indexer [--config <file>] [--port <port>] [--debug]
 
-  Runs the index page (the nzblnk GUI) with its jobs, as "nzblnk-turbo --index" does, and
-  connects it with the other computers of [network]. It uses the configuration, the index
-  and the date points of nzblnk-turbo; only one of the two runs the index at a time.
+  Runs the index page (the nzblnk GUI) with its jobs, as "nzblnk-turbo --index" does, with
+  what it brings beside. It uses the configuration, the index and the date points of
+  nzblnk-turbo; only one of the two runs the index at a time.
 
   --config <file>   the configuration (default: the one of nzblnk-turbo)
   --port <port>     the port of the page (default: as nzblnk-turbo --index)
@@ -27,8 +27,8 @@ const indexerUsage = `nzblnk-indexer %s - the local index of nzblnk-turbo, with 
   --version         show the version
 `
 
-// IndexerMain is the command line of nzblnk-indexer: the index of nzblnk-turbo with the
-// network (env.Network).
+// IndexerMain is the command line of nzblnk-indexer: the index of nzblnk-turbo with what
+// it brings (env.IndexExtras).
 func IndexerMain(ctx context.Context, env Env, args []string) int {
 	u := env.UI
 	fs := flag.NewFlagSet("nzblnk-indexer", flag.ContinueOnError)
@@ -73,9 +73,9 @@ func IndexerMain(ctx context.Context, env Env, args []string) int {
 }
 
 // toIndexer: nzblnk-turbo --index (the menu entry "open GUI") hands over to nzblnk-indexer
-// when it lies beside the program: then the index runs with the network. ok = it ran.
+// when it lies beside the program. ok = it ran.
 func (env Env) toIndexer(ctx context.Context, cfgPath string, port int, debug bool) (int, bool) {
-	if env.Network != nil || env.Exe == "" {
+	if env.IndexExtras != nil || env.Exe == "" {
 		return 0, false
 	}
 	name := "nzblnk-indexer"

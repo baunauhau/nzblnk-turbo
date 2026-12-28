@@ -3,10 +3,10 @@
 <title>nzblnk GUI</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%22512%22%20height%3D%22512%22%20viewBox%3D%220%200%20512%20512%22%3E%3Crect%20x%3D%2232%22%20y%3D%2232%22%20width%3D%22448%22%20height%3D%22448%22%20rx%3D%22104%22%20fill%3D%22%230F172A%22/%3E%3Cpath%20d%3D%22M%20162.7%20311.3%20A%20132%20132%200%201%201%20349.3%20311.3%22%20fill%3D%22none%22%20stroke%3D%22%23334155%22%20stroke-width%3D%2238%22%20stroke-linecap%3D%22round%22/%3E%3Cpath%20d%3D%22M%20256.0%2086.0%20A%20132%20132%200%200%201%20349.3%20311.3%22%20fill%3D%22none%22%20stroke%3D%22%23F59E0B%22%20stroke-width%3D%2238%22%20stroke-linecap%3D%22round%22/%3E%3Cline%20x1%3D%22256%22%20y1%3D%22218%22%20x2%3D%22334.9%22%20y2%3D%22151.8%22%20stroke%3D%22%23F8FAFC%22%20stroke-width%3D%2222%22%20stroke-linecap%3D%22round%22/%3E%3Ccircle%20cx%3D%22256%22%20cy%3D%22218%22%20r%3D%2226%22%20fill%3D%22%23F8FAFC%22/%3E%3Cpath%20d%3D%22M%20151.0%20420%20L%20151.0%20348%20L%20205.0%20420%20L%20205.0%20348%20M%20229.0%20348%20L%20283.0%20348%20L%20229.0%20420%20L%20283.0%20420%20M%20307.0%20420%20L%20307.0%20348%20L%20339.0%20348%20A%2018.0%2018.0%200%200%201%20339.0%20384.0%20L%20307.0%20384.0%20L%20341.0%20384.0%20A%2018.0%2018.0%200%200%201%20341.0%20420%20L%20307.0%20420%22%20fill%3D%22none%22%20stroke%3D%22%23F8FAFC%22%20stroke-width%3D%2224%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22/%3E%3C/svg%3E">
 <style>
-:root{--bg:#111;--fg:#ccc;--dim:#666;--full:#6c6;--part:#db4;--queue:#6c6;--sel:#fff;--net:#8ab;--rule:#2a2a2a;--bad:#e66;--dot:#aaa;--netdot:#3c3c3c}
+:root{--bg:#111;--fg:#ccc;--dim:#666;--full:#6c6;--part:#db4;--queue:#6c6;--sel:#fff;--net:#8ab;--rule:#2a2a2a;--bad:#e66;--dot:#aaa}
 body{background:var(--bg);color:var(--fg);font:11px/1.35 ui-monospace,Menlo,Consolas,monospace;margin:16px}
 pre{margin:0;font:inherit}
-.dim{color:var(--dim)} .dot{color:var(--dot)} .rough{color:#5a5a5a} .netdot{color:var(--netdot)} .full{color:var(--full)} .half{color:var(--full)} .part{color:var(--part)} .queued{color:var(--queue)} .net{color:var(--net)} .bad{color:var(--bad)}
+.dim{color:var(--dim)} .dot{color:var(--dot)} .rough{color:#5a5a5a} .full{color:var(--full)} .half{color:var(--full)} .part{color:var(--part)} .queued{color:var(--queue)} .net{color:var(--net)} .bad{color:var(--bad)}
 .cell{cursor:pointer} .cell:hover{background:#333} .on{background:#e65c00;color:#fff} .cell.on:hover{background:#ff7a1a}
 .g{cursor:pointer} .g:hover{color:var(--sel)} .yr{cursor:pointer;color:var(--dim)} .yr:hover{color:var(--sel)}
 .rule{color:var(--rule)}
@@ -40,7 +40,7 @@ button:disabled{color:#666;border-color:#333;cursor:default}
 svg.gm{display:block;cursor:pointer;flex:none}
 .legend{display:flex;gap:14px;flex-wrap:wrap;align-items:center;color:#888;margin:8px 0} .legend i{display:inline-block;width:9px;height:9px;margin-right:5px;vertical-align:-1px}
 .yd{display:flex;gap:10px;align-items:flex-start;margin:8px 0 10px;white-space:normal} .yl{width:5ch;color:#aaa;padding-top:15px} .mb{display:flex;flex-direction:column;gap:2px}
-.ml{color:#777;font-size:10px;letter-spacing:.1em;cursor:pointer;margin-bottom:2px} .ml:hover{color:var(--sel)} .dr{display:flex;gap:1px} .dq{width:7px;height:7px;cursor:pointer;box-sizing:border-box} .dq.on{outline:2px solid #ff6a00} .dq.q{outline:1px solid var(--queue)} .dq.nq{outline:1px solid #7fa6d9} .dq.fq{outline:1px solid #e0b84a}
+.ml{color:#777;font-size:10px;letter-spacing:.1em;cursor:pointer;margin-bottom:2px} .ml:hover{color:var(--sel)} .dr{display:flex;gap:1px} .dq{width:7px;height:7px;cursor:pointer;box-sizing:border-box} .dq.on{outline:2px solid #ff6a00} .dq.q{outline:1px solid var(--queue)}
 table.jt{border-collapse:separate;border-spacing:0;width:100%;margin:4px 0 14px;white-space:nowrap} .jt th{color:#888;font-weight:normal;text-align:left;padding:3px 8px;border-bottom:1px solid var(--rule)} .jt td{padding:3px 8px;border-bottom:1px solid #1d1d1d}
 .jt tbody tr:last-child td{border-bottom:none} .jh{margin-top:6px}
 .pbar{display:inline-block;width:120px;height:6px;background:#2a2a2a;vertical-align:middle;margin-right:6px} .pbar>span{display:block;height:6px;background:var(--full)}
@@ -62,19 +62,38 @@ Start it again from the menu (nzblnk-turbo open GUI; Mac: Open GUI) or with: nzb
 <span id="topinfo" class="dim"></span>
 show <input id="gf" size="20" placeholder="filter the groups"></pre>
 <pre class="box">all groups
-<button id="mapall" disabled>📅 map the months of all groups</button> <button id="netall" style="display:none"></button> <button id="netdatesall" style="display:none"></button>
+<button id="mapall" disabled>📅 map the months of all groups</button><span id="xall"></span>
 <span class="dim">article counts per month (a few minutes each;
 searches then find their window faster)</span></pre>
 </div>
 <div id="glist"></div><div id="legend" class="legend"></div>
 <pre id="detail" class="box">Click a year in a group's row for its days, a group name for the group, a year above the rows for that year in all groups.</pre>
-<pre class="box" id="dmbox"><button id="dmtoggle">🗺 day map</button>  <span id="dminfo" class="dim">every day of every group as a cell (a row per year): green read, yellow copied from the network; on days without names its 8 pixel rows are the 3-hour date slots. What was just read or dated lights up</span><div id="daymap"></div></pre>
+<pre class="box" id="dmbox"><button id="dmtoggle">🗺 day map</button>  <span id="dminfo" class="dim">every day of every group as a cell (a row per year): green read, yellow copied from another index; on days without names its 8 pixel rows are the 3-hour date slots. What was just read or dated lights up</span><div id="daymap"></div></pre>
 </div>
 <div id="pane-jobs" style="display:none"><div id="tput" class="box" style="white-space:normal"></div><div id="jobs"></div></div>
 <div id="pane-set" style="display:none"><div id="set">loading …</div></div>
 <div id="tip"></div>
+<!--extras-->
 <script>
 let V = null, sel = null, J = [], lastDone = 0;
+// X: the hooks of the page's extras (window.XHOOKS, set by their script before this one):
+// further day states, frames, rows of buttons and job kinds; by default none
+const X = Object.assign({
+  states: {},        // further day states, before the others: {key: {full, part, what}}
+  kinds: [],         // job kinds of the extras
+  rowKinds: [],      // of them, the kinds the rows of the overview mark (drawn again when they change)
+  loaded() {},       // V was loaded
+  dayState() { return ''; },     // (g, m, d, today): a state of X.states, or ''
+  frame() { return ''; },        // (g, m, a, b, today, q): the colour of a square's frame, or ''
+  dayMark() { return null; },    // (g, m, d, st, today): {cls, note} of a day in the blocks
+  legendFills() { return ''; }, legendFrames() { return ''; },
+  monthTip() { return ''; },     // (g, m, counts, today): more text for a month's tip
+  top() { return ''; },          // more lines at the top
+  allGroups() {},                // (span): buttons for all groups, into #xall
+  yearAllRows() { return ''; }, yearAllNote() { return ''; }, yearRows() { return ''; },
+  groupRows() { return ''; }, monthRows() { return ''; }, monthNote() { return ''; }, frameNote() { return ''; },
+  job() { return null; },        // (j): {what, progress, again} of a job of its kinds
+}, window.XHOOKS || {});
 const $ = id => document.getElementById(id);
 const ym = m => { const [y, mo] = V.first.split('-').map(Number); const k = y * 12 + mo - 1 + m; return `${Math.floor(k / 12)}-${String(k % 12 + 1).padStart(2, '0')}`; };
 const dur = s => !isFinite(s) ? '?' : s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : s < 172800 ? `${(s / 3600).toFixed(1)} h` : `${(s / 86400).toFixed(1)} days`;
@@ -100,32 +119,6 @@ const dayDated = (g, m) => {
   return over > 0 && bits(g.dated_some[m]) >= over;
 };
 let selDay = 0;
-// the network: days the others have that this index has not read
-const netNew = (g, m) => g.net ? bits(g.net[m] & ~g.days[m]) : 0;
-const netNewIn = (g, ms) => ms.reduce((n, i) => n + netNew(g, i), 0);
-const netIn = (g, ms) => g.net ? ms.reduce((n, i) => n + bits(g.net[i]), 0) : 0;
-const NETTIP = 'takes the names of these days from the other computers of the network that have them (no news server needed; each batch of days is in the index once it came)';
-function fetchAct(label, spec, days, there) {
-  return `<button data-job='${esc(JSON.stringify({...spec, kind: 'fetch'}))}'${V.network && days > 0 ? '' : ' disabled'} title="${NETTIP}">🌐 ${esc(label)} ${days > 0 ? `(${days} day${days > 1 ? 's' : ''} new)` : there ? '(all taken already)' : '(nothing on the network)'}</button>`;
-}
-// the date points the network has of a group, per server: those with more points there than here
-// (only those of the servers configured here: other servers number their articles differently)
-const netDatesNew = g => (g.net_dates || []).filter(d => d.mine && d.points > d.here);
-function netDatesActs(g) {
-  const ds = g.net_dates || [];
-  if (!V.network) return '';
-  if (!ds.length) return '<span class="dim">📅🌐 no date points of it on the network</span>';
-  const mine = ds.filter(d => d.mine), other = ds.filter(d => !d.mine);
-  return mine.map(d => `<button data-job='${esc(JSON.stringify({kind: 'netdates', group: g.name, server: d.server}))}'${d.points > d.here ? '' : ' disabled'} title="takes the date points of this group on that server from the others: they fill only the 3-hour slots that have none here (article counts per month, faster searches on that server)">📅🌐 dates of ${esc(d.server)}: ${d.points} there, ${d.here} here</button>`).join('  ') +
-    (other.length ? `${mine.length ? '  ' : ''}<span class="dim" title="date points are per server: article numbers differ between providers, so these are of no use here">📅🌐 also of ${other.map(d => esc(d.server)).join(', ')} (not a server of yours)</span>` : '');
-}
-function peersLine() {
-  if (!V.network) return '';
-  const ps = V.peers || [];
-  return '\nnetwork: ' + (ps.length ? ps.map(p => p.up
-    ? `<span class="net">${esc(p.name || '?')}</span> <span class="dim">(${esc(p.addr)}, ${p.out ? 'dialed from here' : 'came in'}, ${p.tiles} months, ${p.days} days)</span>`
-    : `<span class="bad">${esc(p.addr)}: ${esc(p.err || 'not connected')}</span>`).join(' · ') : '<span class="dim">no other computer connected (yet)</span>');
-}
 function cost(g, months) { let n = 0; for (const i of months) n += g.articles[i] * (1 - share(g, i)); return n; }
 // needsMap: a group whose month counts are guessed somewhere (or not known at all), without
 // a month map waiting or running
@@ -138,65 +131,54 @@ function mapAllBtn() {
   const nm = V.groups.filter(needsMap).length;
   $('mapall').disabled = !V.crawl || nm === 0;
   $('mapall').textContent = nm ? `📅 map the months of all groups (${nm} to do)` : '📅 months of all groups mapped or queued';
-  const nd = $('netdatesall'), na = $('netall');
-  if (V.network) {
-    // everything new on the network, in every group (a job per group: its months with new days)
-    const all = [...Array(V.months).keys()];
-    const take = V.groups.filter(g => netNewIn(g, all) > 0 && !busyJob('fetch', g.name));
-    const days = take.reduce((n, g) => n + netNewIn(g, all), 0);
-    na.style.display = '';
-    na.disabled = !take.length;
-    na.title = NETTIP;
-    na.textContent = take.length ? `🌐 take everything new from the network (${take.length} group${take.length > 1 ? 's' : ''}, ${days} days)` : '🌐 network: nothing new, or all taken or queued';
-    na.onclick = async () => {
-      na.disabled = true;
-      for (const g of take) if (!await post('api/jobs', {kind: 'fetch', group: g.name, span: ''})) break;
-      pollJobs();
-    };
-    const todo = V.groups.filter(g => netDatesNew(g).length && !J.some(j => j.kind === 'netdates' && j.group === g.name && ['queued', 'running', 'paused'].includes(j.state)));
-    nd.style.display = '';
-    nd.disabled = !todo.length;
-    nd.textContent = todo.length ? `📅🌐 take the date points of all groups from the network (${todo.length})` : '📅🌐 date points of the network: all taken or queued';
-    nd.onclick = async () => {
-      nd.disabled = true;
-      for (const g of todo) if (!await post('api/jobs', {kind: 'netdates', group: g.name})) break;
-      pollJobs();
-    };
-  }
+  X.allGroups($('xall'));
 }
 // spaceNote: how the space with every day read is estimated (the names kept per article
 // differ a lot between groups: obfuscated posts give names seen once, which are dropped)
 const spaceNote = g => `space now ${size(sum(g.bytes))}; with every day read about ${size(g.need)}: ~${num(sum(g.articles))} articles × ` +
   `${(g.names_per_article * 1000).toFixed(2)} names kept per 1,000 articles (${g.names_per_article === 0.003 ? 'assumed: nothing read yet' : 'measured on the days read'}) × 10 bytes a name. ` +
   `Reading it all downloads about ${size(sum(g.articles) * BYTES_PER_LINE)} of overview lines.`;
-// ---- the colours of the days: read here, copied from the network, on the network only,
-// names from searches only, articles known (could be data), nothing known
-const COL = {g: '#6c6', gd: '#3d6b3d', y: '#e0b84a', yd: '#7a6428', b: '#7fa6d9', bd: '#3f5675', k: '#2c2c2c', n: '#181818'};
+// ---- the colours of the days: read here, copied from another index, names from searches
+// only, articles known (could be data), nothing known (and those of X.states)
+const COL = {g: '#6c6', gd: '#3d6b3d', y: '#e0b84a', yd: '#7a6428', k: '#2c2c2c', n: '#181818'};
+const stateColour = st => ({g: COL.g, y: COL.y, h: COL.gd, k: COL.k, n: COL.n, e: COL.n})[st] || (X.states[st] || {}).full || COL.n;
+const STATEWHAT = {g: 'read here', y: 'copied from another index', e: 'read: the server has nothing on this day', h: 'names from your searches only', k: 'not read yet', n: 'nothing known'};
+const stateWhat = st => STATEWHAT[st] || (X.states[st] || {}).what || '';
+// done: a state of a day with its names here
+const done = st => st === 'g' || st === 'y' || st === 'e';
 const MON = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 const todayISO = () => new Date().toISOString().slice(0, 10);
-// dayState: g read here (y: copied from the network), e read but the server had nothing,
-// b on the network only, h names from your searches only, k articles known, n nothing
-// known (or not over yet)
+// dayState: g read here (y: copied from another index), e read but the server had nothing,
+// then the states of X, h names from your searches only, k articles known, n nothing known
+// (or not over yet)
 function dayState(g, m, d, today) {
   if (m < 0 || m >= V.months || d > daysIn(m) || `${ym(m)}-${String(d).padStart(2, '0')}` >= today) return 'n';
   const b = 1 << (d - 1);
-  if (g.days[m] & b) return g.empty && g.empty[m] & b ? 'e' : g.peer && g.peer[m] & b ? 'y' : 'g';
-  if (g.net && g.net[m] & b) return 'b';
+  if (g.days[m] & b) return g.empty && g.empty[m] & b ? 'e' : g.copied && g.copied[m] & b ? 'y' : 'g';
+  const xs = X.dayState(g, m, d, today);
+  if (xs) return xs;
   if (g.name_days[m] & b) return 'h';
   return g.articles[m] > 0 ? 'k' : 'n';
 }
-// thirdColour: a square of the overview, days a..b of month m: blue over yellow over green,
-// bright when every day of it (that is over, and has articles) is so
-function thirdColour(g, m, a, b, today) {
-  let n = 0, c = {g: 0, y: 0, b: 0, h: 0, k: 0, n: 0, e: 0};
+// dayCounts: the days of each state in days a..b of month m
+function dayCounts(g, m, a, b, today) {
+  const c = {g: 0, y: 0, h: 0, k: 0, n: 0, e: 0};
+  for (const k in X.states) c[k] = 0;
+  let n = 0;
   for (let d = a; d <= b; d++) {
     if (m >= V.months || d > daysIn(m) || `${ym(m)}-${String(d).padStart(2, '0')}` >= today) continue;
     n++;
     c[dayState(g, m, d, today)]++;
   }
+  return [c, n];
+}
+// thirdColour: a square of the overview, days a..b of month m: the states of X over yellow
+// over green, bright when every day of it (that is over, and has articles) is so
+function thirdColour(g, m, a, b, today) {
+  let [c, n] = dayCounts(g, m, a, b, today);
   n -= c.e; // (read: nothing there)
   if (!n) return null;
-  if (c.b) return c.b === n ? COL.b : COL.bd;
+  for (const [k, s] of Object.entries(X.states)) if (c[k]) return c[k] === n ? s.full : s.part;
   if (c.y) return c.y === n ? COL.y : COL.yd;
   if (c.g) return c.g === n ? COL.g : COL.gd;
   if (c.h) return COL.gd;
@@ -207,7 +189,7 @@ let gSort = localStorage.getItem('nzblnk-gsort') === 'size' ? 'size' : 'name';
 // shortGroup: a group's name in the overview, alt.binaries. as a.b. (the title has it whole)
 const shortGroup = n => n.startsWith('alt.binaries.') ? 'a.b.' + n.slice(13) : n;
 const YW = 64, SQ = 4, ROWH = 16; // a year's width, a square, a row's canvas height
-// queuedDays: the days reads (or takes from the network) waiting, paused or running will
+// queuedDays: the days the jobs of a kind (reads by default) waiting, paused or running will
 // cover, by "group|month": a set of days, or 'all' for the month
 function queuedDays(kind = 'crawl') {
   const q = new Map();
@@ -226,26 +208,13 @@ function inQueue(q, g, m, a, b, today) {
   let n = 0;
   for (let d = a; d <= Math.min(b, daysIn(m)); d++) {
     const st = dayState(g, m, d, today);
-    if (st !== 'g' && st !== 'y' && st !== 'e' && `${ym(m)}-${String(d).padStart(2, '0')}` < today && (e === 'all' || e.has(d))) n++;
-  }
-  return n;
-}
-// netQueued: days a..b of month m that another computer of the network has queued to
-// read and that are neither read nor queued here
-function netQueued(q, g, m, a, b, today) {
-  if (!g.net_queued || !g.net_queued[m]) return 0;
-  const e = q.get(`${g.name}|${ym(m)}`);
-  let n = 0;
-  for (let d = a; d <= Math.min(b, daysIn(m)); d++) {
-    const st = dayState(g, m, d, today);
-    if (g.net_queued[m] & (1 << (d - 1)) && st !== 'g' && st !== 'y' && st !== 'e' && !(e && (e === 'all' || e.has(d))) &&
-      `${ym(m)}-${String(d).padStart(2, '0')}` < today) n++;
+    if (!done(st) && `${ym(m)}-${String(d).padStart(2, '0')}` < today && (e === 'all' || e.has(d))) n++;
   }
   return n;
 }
 // the jobs the rows last showed (drawn again when they change)
 let rowJobs = '';
-const rowJobsSig = () => J.filter(j => (j.kind === 'crawl' || j.kind === 'fetch') && ['queued', 'running', 'paused'].includes(j.state)).map(j => `${j.id}:${j.state}`).join(',');
+const rowJobsSig = () => J.filter(j => (j.kind === 'crawl' || X.rowKinds.includes(j.kind)) && ['queued', 'running', 'paused'].includes(j.state)).map(j => `${j.id}:${j.state}`).join(',');
 // the years of the rows: to the next one (room for it when it comes)
 const years = () => { const y0 = +V.first.slice(0, 4); return [...Array(Math.ceil(V.months / 12) + 1).keys()].map(i => y0 + i); };
 let gFilter = '';
@@ -257,7 +226,7 @@ function render() {
 ${V.groups.length} groups · ~${num(all)} articles · ${size(bytes)} / ~${size(need)} · ` +
     (V.crawl ? `reading with <input id="conns" size="2" value="${V.connections}"> of ${V.max_conns} connections` : '<span class="bad">no news server set up: reading is off</span>') +
     (V.servers && V.servers.length > 1 ? `\nservers: ` + V.servers.map((s, i) => `${esc(s.host)} (${i ? s.conns + ' connections, ' : ''}${size(s.read)} read${s.budget ? ` of ${size(s.budget)}` : ''})`).join(' · ') +
-      `   📅 dates on: <select id="dsrv">${V.servers.map(s => `<option${s.host === dateServer ? ' selected' : ''}>${esc(s.host)}</option>`).join('')}</select> <span class="dim">(reads run on all)</span>` : '') + peersLine();
+      `   📅 dates on: <select id="dsrv">${V.servers.map(s => `<option${s.host === dateServer ? ' selected' : ''}>${esc(s.host)}</option>`).join('')}</select> <span class="dim">(reads run on all)</span>` : '') + X.top();
   $('quit').onclick = async () => {
     if (J.some(j => j.state === 'running') && !confirm('A job is running: stop anyway? Days done are kept.')) return;
     await post('api/quit', {});
@@ -283,7 +252,7 @@ ${V.groups.length} groups · ~${num(all)} articles · ${size(bytes)} / ~${size(n
   if (!order.length) h += `<div class="grow dim">${V.groups.length ? 'no group matches the filter' : 'no group yet: add one above'}</div>`;
   list.innerHTML = h;
   list.scrollTop = keep;
-  const today = todayISO(), dpr = window.devicePixelRatio || 1, q = queuedDays(), fq = queuedDays('fetch');
+  const today = todayISO(), dpr = window.devicePixelRatio || 1, q = queuedDays();
   rowJobs = rowJobsSig();
   list.querySelectorAll('canvas.gm').forEach(cv => {
     const gi = +cv.dataset.gi, g = V.groups[gi];
@@ -298,14 +267,9 @@ ${V.groups.length} groups · ~${num(all)} articles · ${size(bytes)} / ~${size(n
           cx.fillStyle = c;
           cx.fillRect(x, y, SQ, SQ);
         }
-        if (m < V.months && inQueue(q, g, m, a, b, today)) { // to read: a green frame
-          cx.strokeStyle = '#6c6'; cx.lineWidth = 1;
-          cx.strokeRect(x + 0.5, y + 0.5, SQ - 1, SQ - 1);
-        } else if (m < V.months && inQueue(fq, g, m, a, b, today)) { // to copy from the network: in the colour it gets
-          cx.strokeStyle = COL.y; cx.lineWidth = 1;
-          cx.strokeRect(x + 0.5, y + 0.5, SQ - 1, SQ - 1);
-        } else if (m < V.months && netQueued(q, g, m, a, b, today)) { // queued by another computer: a blue frame
-          cx.strokeStyle = COL.b; cx.lineWidth = 1;
+        const fc = m >= V.months ? '' : inQueue(q, g, m, a, b, today) ? '#6c6' : X.frame(g, m, a, b, today, q); // to read: a green frame
+        if (fc) {
+          cx.strokeStyle = fc; cx.lineWidth = 1;
           cx.strokeRect(x + 0.5, y + 0.5, SQ - 1, SQ - 1);
         }
       });
@@ -321,10 +285,9 @@ ${V.groups.length} groups · ~${num(all)} articles · ${size(bytes)} / ~${size(n
   const box = (c, t) => `<span><i style="background:${c}"></i>${t}</span>`, frame = (c, t) => `<span><i style="border:1px solid ${c}"></i>${t}</span>`;
   $('legend').innerHTML = '<span>squares: days 1–10 · 11–20 · 21–end</span>' +
     box(COL.g, 'read') + box(COL.gd, 'partly') +
-    (V.network ? box(COL.y, 'copied') + box(COL.yd, 'partly') + box(COL.b, 'on the network') + box(COL.bd, 'partly') : '') +
+    (V.groups.some(g => g.copied && g.copied.some(Boolean)) ? box(COL.y, 'copied') + box(COL.yd, 'partly') : '') + X.legendFills(box) +
     box(COL.k, 'could be read') + frame('#333', 'nothing') +
-    '<span class="dim">frames:</span>' + frame('#6c6', 'to read') +
-    (V.network ? frame(COL.y, 'to copy') + frame(COL.b, 'queued elsewhere') : '');
+    '<span class="dim">frames:</span>' + frame('#6c6', 'to read') + X.legendFrames(frame);
   dmMark();
   detail();
 }
@@ -347,12 +310,10 @@ $('glist').onmousemove = e => {
   if (!cv) { tip.style.display = 'none'; return; }
   const g = V.groups[+cv.dataset.gi], {yi, m} = rowMonth(cv, e), y = years()[yi];
   if (m < 0 || m >= V.months) { showTip(e, `${g.name} ${y}: click for its days`); return; }
-  const today = todayISO(), c = {g: 0, y: 0, b: 0, h: 0, k: 0, n: 0, e: 0};
-  for (let d = 1; d <= daysIn(m); d++) c[dayState(g, m, d, today)]++;
-  const qd = queuedDays(), nq = inQueue(qd, g, m, 1, 31, today), oq = netQueued(qd, g, m, 1, 31, today), fq = inQueue(queuedDays('fetch'), g, m, 1, 31, today);
+  const today = todayISO(), [c] = dayCounts(g, m, 1, daysIn(m), today);
+  const qd = queuedDays(), nq = inQueue(qd, g, m, 1, 31, today);
   showTip(e, `${ym(m)}  ${g.name}  (click: the days of ${y})\n~${num(g.articles[m])} articles${g.rough[m] ? ' (guessed)' : ''} · ${c.g + c.y} days read` + (nq ? ` · ${nq} in the queue` : '') +
-    (fq ? ` · ${fq} to copy from the network` : '') + (oq ? ` · ${oq} queued on another computer` : '') +
-    (c.y ? ` (${c.y} copied)` : '') + (c.e ? ` · ${c.e} read: nothing on the server` : '') + (V.network ? ` · ${c.b} more on the network` : '') + (c.h ? ` · names from searches on ${c.h}` : '') + ` · ${size(g.bytes[m])}`);
+    (c.y ? ` (${c.y} copied)` : '') + (c.e ? ` · ${c.e} read: nothing on the server` : '') + X.monthTip(g, m, c, today, qd) + (c.h ? ` · names from searches on ${c.h}` : '') + ` · ${size(g.bytes[m])}`);
 };
 $('glist').onmouseleave = () => { tip.style.display = 'none'; };
 $('glist').onclick = e => {
@@ -384,19 +345,15 @@ function yearBlocks(g, y) {
   for (let mi = 0; mi < 12; mi++) {
     const m = base + mi, inRange = m >= 0 && m < V.months, dn = inRange ? daysIn(m) : new Date(Date.UTC(+y, mi + 1, 0)).getUTCDate();
     const queued = inRange ? J.filter(j => j.kind === 'crawl' && j.group === g.name && j.month === ym(m) && live(j)) : [];
-    const oq = inRange && g.net_queued ? g.net_queued[m] : 0;
-    const fetching = inRange ? J.filter(j => j.kind === 'fetch' && j.group === g.name && j.month === ym(m) && live(j)) : [];
     const on = sel && sel.month === m;
     h += `<div class="mb"><span class="ml"${inRange ? ` data-mo="${m}" title="${ym(m)}: its buttons"` : ''} style="${on ? 'color:#ff8a3d' : ''}">${MON[mi]}</span>`;
     for (const [a, b] of [[1, 10], [11, 20], [21, dn]]) {
       h += '<div class="dr">';
       for (let d = a; d <= b; d++) {
-        const st = inRange ? dayState(g, m, d, today) : 'n', c = {g: COL.g, y: COL.y, b: COL.b, h: COL.gd, k: COL.k, n: COL.n, e: COL.n}[st];
-        const q = st !== 'g' && st !== 'y' && st !== 'e' && queued.some(j => !j.day || j.day === d);
-        const fqd = !q && st === 'b' && fetching.some(j => !j.day || j.day === d);
-        const oqd = !q && !fqd && st !== 'g' && st !== 'y' && st !== 'e' && `${y}-${String(mi + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}` < today && oq & (1 << (d - 1));
-        const what = {g: 'read here', y: 'copied from the network', e: 'read: the server has nothing on this day', b: 'on the network, not here', h: 'names from your searches only', k: 'not read yet', n: 'nothing known'}[st];
-        h += `<span class="dq${on && selDay === d ? ' on' : ''}${q ? ' q' : fqd ? ' fq' : oqd ? ' nq' : ''}" style="background:${c}"${inRange ? ` data-dm="${m}" data-dd="${d}"` : ''} title="${y}-${String(mi + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}: ${what}${q ? ' (to read: in the queue)' : fqd ? ' (to copy from the network: in the queue)' : oqd ? ' (queued on another computer)' : ''}"></span>`;
+        const st = inRange ? dayState(g, m, d, today) : 'n', c = stateColour(st);
+        const q = !done(st) && queued.some(j => !j.day || j.day === d);
+        const xm = !q && inRange ? X.dayMark(g, m, d, st, today) : null;
+        h += `<span class="dq${on && selDay === d ? ' on' : ''}${q ? ' q' : xm ? ' ' + xm.cls : ''}" style="background:${c}"${inRange ? ` data-dm="${m}" data-dd="${d}"` : ''} title="${y}-${String(mi + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}: ${stateWhat(st)}${q ? ' (to read: in the queue)' : xm ? ` (${xm.note})` : ''}"></span>`;
       }
       h += '</div>';
     }
@@ -405,8 +362,8 @@ function yearBlocks(g, y) {
   return h + '</div>';
 }
 // forgetAct: a button that forgets a day or a month here (names and marks of reads and of
-// the network; names from searches stay)
-const forgetAct = (g, span, days) => `<button data-forget='${esc(JSON.stringify({group: g.name, span}))}' data-days="${days}" title="removes what reads and the network put in here for ${span}, as if never read (e.g. a day read by mistake); the names from your searches stay, the other computers keep theirs">✕ forget ${span}${days > 1 ? ` (${days} days)` : ''}</button>`;
+// copies; names from searches stay)
+const forgetAct = (g, span, days) => `<button data-forget='${esc(JSON.stringify({group: g.name, span}))}' data-days="${days}" title="removes what reads and copies put in here for ${span}, as if never read (e.g. a day read by mistake); the names from your searches stay">✕ forget ${span}${days > 1 ? ` (${days} days)` : ''}</button>`;
 // every month with articles not read completely, oldest first
 // mapAllDays: a date point in every day of the group, one job per year with days left to
 // map (the months it has articles in)
@@ -469,18 +426,16 @@ function detail() {
     const y = sel.year, ms = sel.months;
     const todo = V.groups.filter(g => cost(g, ms) > 0), total = todo.reduce((n, g) => n + cost(g, ms), 0), space = todo.reduce((n, g) => n + disk(g, cost(g, ms)), 0);
     const read = g => ms.reduce((n, i) => n + bits(g.days[i]), 0);
-    const checkable = V.groups.filter(g => read(g) > 0), netTodo = V.network ? V.groups.filter(g => netNewIn(g, ms) > 0) : [];
-    const datesTodo = V.network ? V.groups.filter(g => netDatesNew(g).length && !busyJob('netdates', g.name)) : [];
+    const checkable = V.groups.filter(g => read(g) > 0);
     const est = total > 0 ? `about ${dur(total / (V.connections * V.rate))}, ${size(total * BYTES_PER_LINE)} download, ${size(space)} on disk` : 'every day read';
     html = `<b>${y}</b> in all groups   <span class="dim">click a group name below for only its year; the year again to drop it</span>\n` +
       drow('dates', '', multiAct(`📅 map months of ${y} in all groups (${V.groups.length})`, V.crawl ? V.groups.map(g => onServer({kind: 'map', group: g.name, span: y})) : [], 'date points: where the months start (article counts)') +
         multiAct(`📅 map days of ${y} in all groups (${V.groups.length})`, V.crawl ? V.groups.map(g => onServer({kind: 'days', group: g.name, span: y})) : [], 'a date point in every day (faster searches)')) +
       drow('headers', '', multiAct(`📥 load ${y} in all groups (${todo.length})`, V.crawl ? todo.map(g => ({kind: 'crawl', group: g.name, span: y})) : [], `read the post names of the days not read yet: ${est}`) +
         multiAct(`🔎 check ${y} in all groups (${checkable.length})`, V.crawl ? checkable.map(g => ({kind: 'check', group: g.name, span: y})) : [], 'samples of the days read; days missing names are read again')) +
-      (V.network ? drow('network', '', multiAct(`🌐 take ${y} in all groups (${netTodo.length}, ${netTodo.reduce((n, g) => n + netNewIn(g, ms), 0)} days new)`, netTodo.map(g => ({kind: 'fetch', group: g.name, span: y})), NETTIP) +
-        multiAct(`📅🌐 take the date points of all groups (${datesTodo.length})`, datesTodo.map(g => ({kind: 'netdates', group: g.name})), 'the date points the others have: they fill only empty slots here')) : '') +
+      X.yearAllRows(y, ms) +
       '\n' + V.groups.map((g, gi) => `<span class="g" data-selg="${gi}">${esc(g.name.padEnd(34))}</span> ${('~' + num(ms.reduce((n, i) => n + g.articles[i], 0))).padStart(8)} articles · ${read(g)} of ${ms.reduce((n, i) => n + (g.articles[i] > 0 ? daysIn(i) : 0), 0)} days read · ${size(ms.reduce((n, i) => n + g.bytes[i], 0))}` +
-        (V.network && netNewIn(g, ms) ? ` · <span class="net">${netNewIn(g, ms)} days on the network</span>` : '')).join('\n');
+        X.yearAllNote(g, ms)).join('\n');
   } else if (sel.year) {
     // a year of one group: its months side by side
     const y = sel.year, ms = sel.months, g = V.groups[sel.g];
@@ -489,14 +444,14 @@ function detail() {
       yearBlocks(g, y) +
       drow('dates', '', dateAct(`map months of ${y}`, {kind: 'map', group: g.name, span: y}) + dateAct(`map days of ${y}`, {kind: 'days', group: g.name, span: y})) +
       drow('headers', '', act(`load ${y}`, {kind: 'crawl', group: g.name, span: y}, cost(g, ms)) + checkAct(`check ${y}`, {kind: 'check', group: g.name, span: y}, read)) +
-      (V.network ? drow('network', '', fetchAct(`take ${y}`, {group: g.name, span: y}, netNewIn(g, ms), netIn(g, ms)) + netDatesActs(g)) : '');
+      X.yearRows(g, y, ms);
   } else if (!sel.year) {
     // a whole group
     const g = V.groups[sel.g];
     html = `<b>${esc(g.name)}</b>   ~${num(sum(g.articles))} articles · ${sum(g.records)} names · ${size(sum(g.bytes))} / ~${size(g.need)} (${(g.names_per_article * 1000).toFixed(1)} names per 1,000 articles, ${g.names_per_article === 0.003 ? 'assumed' : 'measured'})   <span class="dim">click a month or a year; the group name again to drop it</span>\n` +
       drow('dates', '', dateAct('map its months', {kind: 'map', group: g.name}, 'article counts per month, a few minutes') + mapAllDays(g) + datesOf(g)) +
       drow('headers', '', loadAll(g) + checkAct('check', {kind: 'check', group: g.name}, g.days.reduce((n, x) => n + bits(x), 0))) +
-      (V.network ? drow('network', '', fetchAct('take all of the group', {group: g.name, span: ''}, netNewIn(g, allMonths), netIn(g, allMonths)) + netDatesActs(g)) : '');
+      X.groupRows(g);
   }
   if (sel.month !== null) {
     // a month: the year's blocks, then the month's rows
@@ -504,16 +459,13 @@ function detail() {
     const yearMonths = allMonths.filter(i => ym(i).startsWith(y));
     const dn = daysIn(m), read = g.days[m], today = new Date().toISOString().slice(0, 10);
     if (selDay > dn) selDay = 0;
-    const dated = g.dated[m], some = g.dated_some[m], net = g.net ? g.net[m] : 0;
+    const dated = g.dated[m], some = g.dated_some[m];
     const dayName = dd => `${mo}-${String(dd).padStart(2, '0')}`;
-    let hstrip = '', dstrip = '', nstrip = ''; // (only the dates strip is shown: the blocks above have the rest)
+    let dstrip = ''; // (only the dates strip is shown: the blocks above have the rest)
     for (let dd = 1; dd <= dn; dd++) {
-      const b = 1 << (dd - 1), on = dd === selDay ? ' on' : '', r = read & b, nm = !r && (g.name_days[m] & b);
-      const q = !r && J.some(j => j.kind === 'crawl' && j.group === g.name && j.month === mo && (!j.day || j.day === dd) && ['queued', 'running', 'paused'].includes(j.state));
+      const b = 1 << (dd - 1), on = dd === selDay ? ' on' : '';
       dstrip += `<span class="cell ${dated & b ? 'net' : some & b ? 'dot' : 'dim'}${on}" data-day="${dd}" title="${dayName(dd)}${dated & b ? ' (mapped)' : some & b ? ' (partly mapped)' : ''}">${dated & b ? '•' : some & b ? '∙' : '·'}</span>`;
-      hstrip += `<span class="cell ${r ? 'full' : q ? 'queued' : nm ? 'half' : 'dot'}${on}" data-day="${dd}" title="${dayName(dd)}${r ? ' (read)' : q ? ' (in the queue)' : nm ? ' (some names, from your searches)' : ''}">${r ? '█' : q ? '░' : nm ? '▒' : '·'}</span>`;
-      nstrip += `<span class="cell net${on}" data-day="${dd}" title="${dayName(dd)}${net & b ? (r ? ' (on the network, here too)' : ' (on the network, not here)') : ''}">${net & b ? '█' : ' '}</span>`;
-      if (dd % 7 === 0) { dstrip += ' '; hstrip += ' '; nstrip += ' '; }
+      if (dd % 7 === 0) dstrip += ' ';
     }
     const nsome = bits(g.name_days[m] & ~read), sn = nsome ? `names from your searches on ${nsome} more day${nsome > 1 ? 's' : ''}` : g.imported[m] ? 'names from your searches' : '';
     const state = bits(read) === dn ? 'names of all days read' : bits(read) > 0 ? `${bits(read)} of ${dn} days read` + (sn ? `, and ${sn}` : '') : sn ? sn + ' only' : 'no names read yet';
@@ -534,11 +486,9 @@ function detail() {
         act(`load ${mo}`, {kind: 'crawl', group: g.name, span: mo}, cost(g, [m])) + act(`load ${y}`, {kind: 'crawl', group: g.name, span: y}, cost(g, yearMonths)) + loadAll(g) +
         checkAct(`check ${mo}`, {kind: 'check', group: g.name, span: mo}, bits(read))) +
       (forgets ? drow('here', '', forgets) : '') +
-      (V.network ? drow('network', '', (selDay ? fetchAct(`take ${dayStr}`, {group: g.name, span: dayStr}, net & ~read & (1 << (selDay - 1)) ? 1 : 0, net & (1 << (selDay - 1))) : '') +
-        fetchAct(`take ${mo}`, {group: g.name, span: mo}, netNew(g, m), bits(net)) + fetchAct(`take ${y}`, {group: g.name, span: y}, netNewIn(g, yearMonths), netIn(g, yearMonths)) +
-        fetchAct('take all of the group', {group: g.name, span: ''}, netNewIn(g, allMonths), netIn(g, allMonths))) : '') +
+      X.monthRows(g, m, selDay, yearMonths) +
       `<span class="dim">dates <span class="net">•</span> mapped (a point every 3 hours) <span class="dot">∙</span> partly` +
-      (V.network ? `   network: ${netNew(g, m)} days not here, on ${g.net_peers ? g.net_peers[m] : 0} computer(s)` : '') + '   frames: green to read, yellow to copy, blue queued elsewhere</span>';
+      X.monthNote(g, m) + '   frames: green to read' + X.frameNote() + '</span>';
     rndFn = () => {
       if (!open.length) return;
       const pick = open[Math.floor(Math.random() * open.length)];
@@ -561,7 +511,7 @@ function detail() {
   });
   d.querySelectorAll('button[data-forget]').forEach(b => b.onclick = async () => {
     const f = JSON.parse(b.dataset.forget);
-    if (!confirm(`Forget ${f.span} of ${f.group} here? What reads${V.network ? ' and the network' : ''} put in for ${+b.dataset.days > 1 ? `its ${b.dataset.days} days` : 'it'} goes, as if never read; the names from your searches stay. It can be read again any time.`)) return;
+    if (!confirm(`Forget ${f.span} of ${f.group} here? What reads and copies put in for ${+b.dataset.days > 1 ? `its ${b.dataset.days} days` : 'it'} goes, as if never read; the names from your searches stay. It can be read again any time.`)) return;
     if (await post('api/forget', f)) load();
   });
   d.querySelectorAll('[data-selg]').forEach(e => e.onclick = () => {
@@ -580,20 +530,19 @@ function bar(f, w = 24) { const n = Math.round(Math.max(0, Math.min(1, f)) * w);
 // ---- the jobs tab
 const live = j => ['running', 'queued', 'paused'].includes(j.state);
 const jobWhat = j => {
-  const when = j.day ? `${j.month}-${String(j.day).padStart(2, '0')}` : j.month || '';
-  const what = j.kind === 'map' ? `📅 map months ${when}` : j.kind === 'days' ? `📅 map days ${when}`
-    : j.kind === 'check' ? `🔎 check ${when}` : j.kind === 'fetch' ? `🌐 take ${when}` : j.kind === 'netdates' ? `📅🌐 take dates ${j.server || '(all servers)'}` : `📥 read ${j.again ? 'again ' : ''}${when}`;
-  const on = V && V.servers && V.servers.length > 1 && j.server && j.kind !== 'netdates' ? ` @${j.server}` : '';
+  const when = j.day ? `${j.month}-${String(j.day).padStart(2, '0')}` : j.month || '', xj = X.job(j);
+  const what = xj ? xj.what : j.kind === 'map' ? `📅 map months ${when}` : j.kind === 'days' ? `📅 map days ${when}`
+    : j.kind === 'check' ? `🔎 check ${when}` : `📥 read ${j.again ? 'again ' : ''}${when}`;
+  const on = V && V.servers && V.servers.length > 1 && j.server && !xj ? ` @${j.server}` : '';
   return `${esc(what)}  <span class="dim">${esc(j.group)}${esc(on)}</span>`;
 };
 // again: the spec that queues a job that is over once more
-const again = j => j.kind === 'netdates' ? {kind: 'netdates', group: j.group, server: j.server}
+const again = j => X.job(j) ? X.job(j).again
   : {kind: j.kind, group: j.group, span: j.day ? `${j.month}-${String(j.day).padStart(2, '0')}` : j.month || '', ...(j.kind === 'map' || j.kind === 'days') && j.server ? {server: j.server} : {}};
 function jobProgress(j) {
   const f = j.read / Math.max(1, j.total), pb = `<span class="pbar"><span style="width:${(100 * Math.min(1, f)).toFixed(1)}%"></span></span>`;
   if (j.kind === 'map') return `${pb}${j.read}/${j.total} months placed`;
-  if (j.kind === 'fetch') return `${pb}${j.read}/${j.total} days taken · ${j.names} names`;
-  if (j.kind === 'netdates') return `${pb}${j.read}/${j.total} servers · ${j.names} new points`;
+  if (X.job(j)) return pb + X.job(j).progress;
   if (!j.total) return '<span class="dim">looking up where the month starts …</span>';
   const secs = (Date.now() - Date.parse(j.started)) / 1000, rate = j.read / Math.max(1, secs);
   return `${pb}${(100 * f).toFixed(0).padStart(3)} %  ${num(j.read)}/${num(j.total)} · ${num(rate)}/s · ${j.names} names · ~${dur((j.total - j.read) / Math.max(1, rate))} left`;
@@ -820,6 +769,7 @@ async function load() {
   lastLoad = Date.now();
   V = await (await fetch('api/view' + (dateServer ? '?server=' + encodeURIComponent(dateServer) : ''))).json();
   V.groups = V.groups || []; // (an index with no group yet)
+  X.loaded(V);
   if (!sel) {
     // preselect: #g=<group>&m=YYYY-MM&d=<day>, or a year with y=YYYY (with or without g)
     const h = new URLSearchParams(location.hash.slice(1)), all = [...Array(V.months).keys()];
@@ -842,9 +792,9 @@ const RGB = {bg: [17, 17, 17], gap: [8, 8, 8], known: [38, 38, 38], rough: [27, 
   slot: [110, 140, 160], copied: [224, 184, 74]};
 const dmSlots = (g, m, d) => g.slots[m] ? parseInt(g.slots[m].substr(2 * (d - 1), 2), 16) : 0;
 // the state of a day: 0 nothing known, 1 articles guessed, 2 articles known, 3 names from
-// searches only, 4 names read, 5 names copied from the network
+// searches only, 4 names read, 5 names copied from another index
 function dmState(g, m, d) {
-  if (g.days[m] & (1 << (d - 1))) return g.peer && g.peer[m] & (1 << (d - 1)) ? 5 : 4;
+  if (g.days[m] & (1 << (d - 1))) return g.copied && g.copied[m] & (1 << (d - 1)) ? 5 : 4;
   if (g.name_days[m] & (1 << (d - 1))) return 3;
   return g.articles[m] > 0 ? (g.rough[m] ? 1 : 2) : 0;
 }
@@ -932,7 +882,7 @@ function dmCell(gi, e, yf) {
   const m = (dt.getUTCFullYear() - +V.first.slice(0, 4)) * 12 + dt.getUTCMonth(), d = dt.getUTCDate();
   if (m < 0 || m >= V.months) return null;
   const st = dmState(g, m, d), n = bits(dmSlots(g, m, d));
-  const what = ['nothing known', 'articles guessed', 'no names read yet', 'names from your searches only', 'names read', 'names copied from the network'][st];
+  const what = ['nothing known', 'articles guessed', 'no names read yet', 'names from your searches only', 'names read', 'names copied from another index'][st];
   return {gi, m, d, text: `${g.name}  ${dt.toISOString().slice(0, 10)} (UTC): ${what} · date points in ${n} of 8 slots · ${g.records[m]} names in the month (click: the month below)`};
 }
 // dmGlow draws the lit days on the glow layers and fades them
@@ -1001,7 +951,6 @@ function stopped() {
 }
 // the index runs as long as its window: notice when it is gone
 setInterval(() => fetch('api/jobs').then(r => { if (!r.ok) throw 0; }).catch(stopped), 3000);
-setInterval(() => { if (V && V.network && Date.now() - lastLoad > 15000) load(); }, 5000); // the others connect and change
 // a click outside the map's cells, the details and the buttons clears the selection
 function unselect() {
   if (!sel) return;

@@ -12,9 +12,14 @@ import (
 )
 
 // startNetwork connects the index with the other computers of [network] (by their
-// addresses for now).
+// addresses for now): their days and date points come as jobs of their own, and the page
+// gets its network part.
 func startNetwork(ctx context.Context, cfg config.Config, env app.Env, st *tiles.Store, cr *tiles.Crawler, u app.Console) {
-	nw := cfg.Network
+	nw, err := p2p.ParseConfig(cfg.Others["network"])
+	if err != nil {
+		u.Warn("Network: %v (the network stays off)", err)
+		return
+	}
 	if !nw.On() {
 		return
 	}
@@ -22,10 +27,11 @@ func startNetwork(ctx context.Context, cfg config.Config, env app.Env, st *tiles
 	if name == "" {
 		name = "nzblnk-turbo"
 	}
+	dates := filepath.Join(env.Dirs.Cache, "dates")
 	node := &p2p.Node{Store: st, Name: name, Key: nw.Key, Listen: nw.Listen, Dial: nw.Peers, Log: cr.Log,
-		Dates: filepath.Join(env.Dirs.Cache, "dates"), // (only to computers with the key: they tell where searches looked)
+		Dates: dates, // (only to computers with the key: they tell where searches looked)
 		Queue: cr.QueuedReads}
-	cr.Net = node
+	cr.Extras = append(cr.Extras, &p2p.Jobs{C: cr, Net: node, TakeDates: nw.TakeDates, DatesDir: dates})
 	go func() {
 		if err := node.Run(ctx); err != nil {
 			u.Warn("Network: %v", err)

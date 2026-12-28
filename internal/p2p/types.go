@@ -1,19 +1,20 @@
-package tiles
+package p2p
 
 import (
 	"context"
 	"time"
 
 	"github.com/baunauhau/nzblnk-turbo/internal/search"
+	"github.com/baunauhau/nzblnk-turbo/internal/tiles"
 )
 
-// Network is the other computers the index takes tiles from (package p2p).
-type Network interface {
+// Source is the other computers the index takes tiles and date points from (a Node).
+type Source interface {
 	// Have: the days the others can give now, per tile, and how many of them have any
 	Have() map[TileKey]NetDays
 	// Fetch takes the names of the days of a tile from the others: got are the days that
 	// came, from who gave them
-	Fetch(ctx context.Context, group, month string, days uint64) (got uint64, recs []Record, from string, err error)
+	Fetch(ctx context.Context, group, month string, days uint64) (got uint64, recs []tiles.Record, from string, err error)
 	// Peers: the connections, for the page
 	Peers() []PeerView
 	// DatesHave: the date points the others give, per group, a NetDates per server
@@ -23,8 +24,8 @@ type Network interface {
 	FetchDates(ctx context.Context, server, group string) (pts []search.DatePoint, from string, err error)
 }
 
-// NetQueue is a Network that also tells what the others have queued to read (optional).
-type NetQueue interface {
+// Queuer is a Source that also tells what the others have queued to read (optional).
+type Queuer interface {
 	// Queued: the days the others will read from their news servers (waiting, paused or
 	// running), per tile
 	Queued() map[TileKey]uint64

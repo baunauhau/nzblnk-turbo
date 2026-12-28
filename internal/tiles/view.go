@@ -1,6 +1,7 @@
 package tiles
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
 	"encoding/hex"
@@ -33,7 +34,7 @@ type ViewGroup struct {
 	Articles  []float64 `json:"articles"`   // estimated articles per month (0 = unknown or none)
 	Rough     []bool    `json:"rough"`      // the estimate interpolates over more than a month
 	Days      []uint64  `json:"days"`       // days read: bit d-1 = day d (UTC)
-	Peer      []uint64  `json:"peer"`       // of them, days taken from another computer
+	Copied    []uint64  `json:"copied"`     // of them, days copied from another index
 	Empty     []uint64  `json:"empty"`      // of them, days where the server had nothing
 	Dated     []uint64  `json:"dated"`      // days with a date point in every slot of the cache (of the server with the most), same bits
 	DatedSome []uint64  `json:"dated_some"` // days with a date point in some slots
@@ -49,14 +50,6 @@ type ViewGroup struct {
 	// Need: estimated bytes of all its tiles when complete; NamesPerArticle the rate used
 	Need            int64   `json:"need"`
 	NamesPerArticle float64 `json:"names_per_article"`
-	// Net: per month, the days the other computers of the network have (same bits as
-	// Days); NetPeers: how many of them have some (both empty without a network)
-	Net      []uint64 `json:"net,omitempty"`
-	NetPeers []int    `json:"net_peers,omitempty"`
-	// NetQueued: per month, the days other computers of the network have queued to read
-	NetQueued []uint64 `json:"net_queued,omitempty"`
-	// NetDates: the date points the network has of the group, per server
-	NetDates []NetDates `json:"net_dates,omitempty"`
 }
 
 // View is what the page shows.
@@ -66,11 +59,11 @@ type View struct {
 	Groups      []ViewGroup  `json:"groups"`
 	Connections int          `json:"connections"` // for the estimates
 	Rate        int          `json:"rate"`        // overview lines per second and connection (measured on old ranges, 20k at a time)
-	Network     bool         `json:"network"`     // a network is set up ([network])
-	Peers       []PeerView   `json:"peers,omitempty"`
-	Crawl       bool         `json:"crawl"` // a news server is set up for reading
+	Crawl       bool         `json:"crawl"`       // a news server is set up for reading
 	MaxConns    int          `json:"max_conns"`
 	Servers     []ServerView `json:"servers,omitempty"` // the servers jobs run on, the first first
+	// Ext: the parts of Extras (Crawler.Extras), by their names
+	Ext map[string]any `json:"ext,omitempty"`
 }
 
 // ServerView is a server the index reads from.
@@ -105,7 +98,7 @@ func BuildView(st *Store, cacheDir string, connections int, now time.Time, live 
 		g := groups[name]
 		if g == nil {
 			g = &ViewGroup{Name: name, Articles: make([]float64, n), Rough: make([]bool, n), Days: make([]uint64, n), Dated: make([]uint64, n), DatedSome: make([]uint64, n), Slots: make([]string, n),
-				Imported: make([]bool, n), NameDays: make([]uint64, n), Records: make([]int, n), Bytes: make([]int64, n), Peer: make([]uint64, n), Empty: make([]uint64, n)}
+				Imported: make([]bool, n), NameDays: make([]uint64, n), Records: make([]int, n), Bytes: make([]int64, n), Copied: make([]uint64, n), Empty: make([]uint64, n)}
 			groups[name] = g
 		}
 		return g
@@ -203,7 +196,7 @@ func BuildView(st *Store, cacheDir string, connections int, now time.Time, live 
 		}
 		g := get(t.Group)
 		g.Days[i] = t.Days
-		g.Peer[i] = t.PeerDays
+		g.Copied[i] = t.PeerDays
 		g.Empty[i] = t.EmptyDays
 		g.Imported[i] = t.Imported
 		g.NameDays[i] = t.NameDays
@@ -226,92 +219,39 @@ func BuildView(st *Store, cacheDir string, connections int, now time.Time, live 
 	return v, nil
 }
 
-// AddNetwork puts what the network has into the view: a group only the others have gets
-// a row of its own.
-func (v *View) AddNetwork(have map[TileKey]NetDays) { v.AddNetworkAll(have, nil, nil) }
+// AddGroup is the row of a group, added (empty, sorted in by SortGroups) when the view has
+// none: for an Extra that knows groups this index has not.
+func (v *View) AddGroup(name string) *ViewGroup {
+	for i := range v.Groups {
+		if v.Groups[i].Name == name {
+			return &v.Groups[i]
+		}
+	}
+	n := v.Months
+	v.Groups = append(v.Groups, ViewGroup{Name: name, Articles: make([]float64, n), Rough: make([]bool, n), Days: make([]uint64, n),
+		Dated: make([]uint64, n), DatedSome: make([]uint64, n), Slots: make([]string, n), Imported: make([]bool, n),
+		NameDays: make([]uint64, n), Records: make([]int, n), Bytes: make([]int64, n), Copied: make([]uint64, n), Empty: make([]uint64, n), NamesPerArticle: defaultNamesPerArticle})
+	return &v.Groups[len(v.Groups)-1]
+}
 
-// AddNetworkAll is AddNetwork with the date points the network has too (here: the points
-// per server and group in the date cache here, from index.Servers).
-func (v *View) AddNetworkAll(have map[TileKey]NetDays, dates map[string][]NetDates, here map[string]map[string]int) {
-	first, _ := MonthStart(v.First)
-	idx := map[string]int{}
-	for i := range v.Groups {
-		idx[v.Groups[i].Name] = i
-	}
-	row := func(name string) *ViewGroup {
-		gi, ok := idx[name]
-		if !ok {
-			n := v.Months
-			v.Groups = append(v.Groups, ViewGroup{Name: name, Articles: make([]float64, n), Rough: make([]bool, n), Days: make([]uint64, n),
-				Dated: make([]uint64, n), DatedSome: make([]uint64, n), Slots: make([]string, n), Imported: make([]bool, n),
-				NameDays: make([]uint64, n), Records: make([]int, n), Bytes: make([]int64, n), Peer: make([]uint64, n), Empty: make([]uint64, n), NamesPerArticle: defaultNamesPerArticle})
-			gi = len(v.Groups) - 1
-			idx[name] = gi
-		}
-		return &v.Groups[gi]
-	}
-	for g, ds := range dates {
-		if !safeGroup.MatchString(g) {
-			continue
-		}
-		r := row(g)
-		for _, d := range ds {
-			d.Here = here[d.Server][g]
-			r.NetDates = append(r.NetDates, d)
-		}
-	}
-	for k, nd := range have {
-		m, err := MonthStart(k.Month)
-		if err != nil {
-			continue
-		}
-		i := monthIndex(first, m)
-		if i < 0 || i >= v.Months || !safeGroup.MatchString(k.Group) {
-			continue
-		}
-		g := row(k.Group)
-		if g.Net == nil {
-			g.Net, g.NetPeers = make([]uint64, v.Months), make([]int, v.Months)
-		}
-		g.Net[i] |= nd.Days & AllDays(k.Month)
-		g.NetPeers[i] = max(g.NetPeers[i], nd.Peers)
-	}
-	for i := range v.Groups {
-		if v.Groups[i].Net == nil {
-			v.Groups[i].Net, v.Groups[i].NetPeers = make([]uint64, v.Months), make([]int, v.Months)
-		}
-	}
+// SortGroups puts the rows in the order of their names.
+func (v *View) SortGroups() {
 	sort.Slice(v.Groups, func(i, j int) bool { return v.Groups[i].Name < v.Groups[j].Name })
 }
 
-// AddNetQueued marks the days the others have queued, in the groups shown here (a group
-// only queued elsewhere is not added).
-func (v *View) AddNetQueued(q map[TileKey]uint64) {
+// MonthAt is the index of a month (YYYY-MM) in the view's months; ok = it is one of them.
+func (v *View) MonthAt(month string) (int, bool) {
 	first, err := MonthStart(v.First)
-	if err != nil {
-		return
+	m, err2 := MonthStart(month)
+	if err != nil || err2 != nil {
+		return 0, false
 	}
-	at := map[string]int{}
-	for i, g := range v.Groups {
-		at[g.Name] = i
-	}
-	for k, d := range q {
-		gi, ok := at[k.Group]
-		m, err := MonthStart(k.Month)
-		if !ok || err != nil {
-			continue
-		}
-		i := monthIndex(first, m)
-		if i < 0 || i >= v.Months {
-			continue
-		}
-		g := &v.Groups[gi]
-		if g.NetQueued == nil {
-			g.NetQueued = make([]uint64, v.Months)
-		}
-		g.NetQueued[i] |= d & AllDays(k.Month)
-	}
+	i := monthIndex(first, m)
+	return i, i >= 0 && i < v.Months
 }
+
+// SafeGroup: a group name the page may show.
+func SafeGroup(name string) bool { return safeGroup.MatchString(name) }
 
 // atTime is the article number at time t, interpolated; slack as in at.
 func (p datePoints) atTime(t time.Time) (article int, slack time.Duration, ok bool) {
@@ -418,7 +358,7 @@ func HandlerWith(st *Store, cacheDir string, cr *Crawler, quit func(), x Extras)
 	})
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write(viewHTML)
+		w.Write(pageWith(viewHTML, cr))
 	})
 	mux.HandleFunc("GET /api/view", func(w http.ResponseWriter, r *http.Request) {
 		conns, maxConns := 10, 0
@@ -436,17 +376,11 @@ func HandlerWith(st *Store, cacheDir string, cr *Crawler, quit func(), x Extras)
 			return
 		}
 		v.Crawl, v.MaxConns = cr != nil, maxConns
-		if cr != nil && cr.Net != nil {
-			v.Network, v.Peers = true, cr.Net.Peers()
-			v.AddNetworkAll(cr.Net.Have(), cr.Net.DatesHave(), index.Servers(filepath.Join(cacheDir, "dates")))
-			for i := range v.Groups {
-				for k := range v.Groups[i].NetDates {
-					v.Groups[i].NetDates[k].Mine = cr.MyServer(v.Groups[i].NetDates[k].Server)
-				}
+		if cr != nil && len(cr.Extras) > 0 {
+			for _, x := range cr.Extras {
+				x.View(&v)
 			}
-			if nq, ok := cr.Net.(NetQueue); ok {
-				v.AddNetQueued(nq.Queued())
-			}
+			v.SortGroups()
 		}
 		if cr != nil {
 			for _, b := range cr.Servers() {
@@ -549,7 +483,7 @@ func HandlerWith(st *Store, cacheDir string, cr *Crawler, quit func(), x Extras)
 		cr.MoveUp(id)
 		writeJSON(w, cr.Jobs())
 	})
-	// forget a day or a month: its names and marks from reads and the network go (as if
+	// forget a day or a month: its names and marks from reads and copies go (as if
 	// never read), e.g. a day read by mistake
 	mux.HandleFunc("POST /api/forget", func(w http.ResponseWriter, r *http.Request) {
 		var req struct{ Group, Span string }
@@ -666,4 +600,16 @@ func forgetSpan(span string) (string, uint64, bool) {
 		return span, 1<<31 - 1, true
 	}
 	return "", 0, false
+}
+
+// pageWith: the page with the parts of the crawler's Extras put in before its script.
+func pageWith(page []byte, cr *Crawler) []byte {
+	if cr == nil || len(cr.Extras) == 0 {
+		return page
+	}
+	var add strings.Builder
+	for _, x := range cr.Extras {
+		add.WriteString(x.Page())
+	}
+	return bytes.Replace(page, []byte("<!--extras-->"), []byte(add.String()), 1)
 }

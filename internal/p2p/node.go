@@ -50,8 +50,8 @@ type conn struct {
 	addr  string
 	out   bool // dialed by this side
 	since time.Time
-	have  map[tiles.TileKey]uint64
-	queue map[tiles.TileKey]uint64
+	have  map[TileKey]uint64
+	queue map[TileKey]uint64
 	dates []DateHave
 	asked time.Time
 }
@@ -187,9 +187,9 @@ func (n *Node) serve(ctx context.Context, nc net.Conn, addr string, out bool) {
 	}
 	for {
 		if q, err := p.Queue(); err == nil {
-			m := map[tiles.TileKey]uint64{}
+			m := map[TileKey]uint64{}
 			for _, h := range q {
-				m[tiles.TileKey{Group: h.Group, Month: h.Month}] |= h.Days
+				m[TileKey{Group: h.Group, Month: h.Month}] |= h.Days
 			}
 			n.mu.Lock()
 			c.queue = m
@@ -211,9 +211,9 @@ func (n *Node) serve(ctx context.Context, nc net.Conn, addr string, out bool) {
 			continue
 		}
 		if have, err := p.Have(); err == nil {
-			m := map[tiles.TileKey]uint64{}
+			m := map[TileKey]uint64{}
 			for _, h := range have {
-				m[tiles.TileKey{Group: h.Group, Month: h.Month}] |= h.Days
+				m[TileKey{Group: h.Group, Month: h.Month}] |= h.Days
 			}
 			n.mu.Lock()
 			c.have, c.asked = m, time.Now()
@@ -237,10 +237,10 @@ func (n *Node) serve(ctx context.Context, nc net.Conn, addr string, out bool) {
 }
 
 // Queued: the days the connected others have queued to read, per tile.
-func (n *Node) Queued() map[tiles.TileKey]uint64 {
+func (n *Node) Queued() map[TileKey]uint64 {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	out := map[tiles.TileKey]uint64{}
+	out := map[TileKey]uint64{}
 	for c := range n.conns {
 		for k, d := range c.queue {
 			out[k] |= d
@@ -257,10 +257,10 @@ func errText(err error) string {
 }
 
 // Have: the days the connected others can give, per tile, and how many of them have any.
-func (n *Node) Have() map[tiles.TileKey]tiles.NetDays {
+func (n *Node) Have() map[TileKey]NetDays {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	out := map[tiles.TileKey]tiles.NetDays{}
+	out := map[TileKey]NetDays{}
 	for c := range n.conns {
 		for k, d := range c.have {
 			v := out[k]
@@ -273,17 +273,17 @@ func (n *Node) Have() map[tiles.TileKey]tiles.NetDays {
 }
 
 // Peers: the connections and the addresses dialed, for the page.
-func (n *Node) Peers() []tiles.PeerView {
+func (n *Node) Peers() []PeerView {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	var out []tiles.PeerView
+	var out []PeerView
 	up := map[string]bool{}
 	for c := range n.conns {
 		days := 0
 		for _, d := range c.have {
 			days += bits.OnesCount64(d)
 		}
-		out = append(out, tiles.PeerView{Name: c.p.Name, Addr: c.addr, Out: c.out, Up: true, Since: c.since,
+		out = append(out, PeerView{Name: c.p.Name, Addr: c.addr, Out: c.out, Up: true, Since: c.since,
 			Tiles: len(c.have), Days: days})
 		if c.out {
 			up[c.addr] = true
@@ -291,7 +291,7 @@ func (n *Node) Peers() []tiles.PeerView {
 	}
 	for a, why := range n.dials {
 		if !up[a] {
-			out = append(out, tiles.PeerView{Addr: a, Out: true, Err: why})
+			out = append(out, PeerView{Addr: a, Out: true, Err: why})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Addr < out[j].Addr })
@@ -301,7 +301,7 @@ func (n *Node) Peers() []tiles.PeerView {
 // Fetch takes the names of the days of a tile from the others that have them (the one
 // with the most of them first), a few days per question; got says which days came.
 func (n *Node) Fetch(ctx context.Context, group, month string, days uint64) (got uint64, recs []tiles.Record, from string, err error) {
-	k := tiles.TileKey{Group: group, Month: month}
+	k := TileKey{Group: group, Month: month}
 	n.mu.Lock()
 	var cs []*conn
 	for c := range n.conns {
@@ -386,11 +386,11 @@ func getDays(ctx context.Context, p *Peer, group, month string, days uint64, per
 
 // DatesHave: the date points the connected others give, per group and server (the most
 // any of them has, and how many have some).
-func (n *Node) DatesHave() map[string][]tiles.NetDates {
+func (n *Node) DatesHave() map[string][]NetDates {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	type k struct{ g, s string }
-	m := map[k]tiles.NetDates{}
+	m := map[k]NetDates{}
 	for c := range n.conns {
 		for _, d := range c.dates {
 			v := m[k{d.Group, d.Server}]
@@ -398,7 +398,7 @@ func (n *Node) DatesHave() map[string][]tiles.NetDates {
 			m[k{d.Group, d.Server}] = v
 		}
 	}
-	out := map[string][]tiles.NetDates{}
+	out := map[string][]NetDates{}
 	for key, v := range m {
 		out[key.g] = append(out[key.g], v)
 	}

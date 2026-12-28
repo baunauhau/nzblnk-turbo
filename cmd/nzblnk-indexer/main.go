@@ -37,7 +37,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "nzblnk-indexer:", err)
 		os.Exit(1)
 	}
-	env.Network = startNetwork
+	env.IndexExtras = startNetwork
 	profileOnSignal(env.Dirs.Logs) // kill -USR1: a CPU profile of 30 s (not on Windows)
 	os.Exit(app.IndexerMain(ctx, env, os.Args[1:]))
 }

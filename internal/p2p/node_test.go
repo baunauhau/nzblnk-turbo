@@ -37,7 +37,7 @@ func TestNodesBothWays(t *testing.T) {
 	waitFor(t, "listening", func() bool { return srv.Addr() != "" })
 	home := &Node{Store: homeStore, Name: "home", Key: "0123456789abcdef", Dial: []string{srv.Addr()}, HaveEvery: 100 * time.Millisecond, Redial: 100 * time.Millisecond}
 	go home.Run(ctx)
-	k := tiles.TileKey{Group: group, Month: month}
+	k := TileKey{Group: group, Month: month}
 	waitFor(t, "both know", func() bool { return srv.Have()[k].Days == 1<<2|1<<3 && home.Have()[k].Days == 1<<9 })
 	if ps := srv.Peers(); len(ps) != 1 || ps[0].Name != "home" || ps[0].Out || !ps[0].Up {
 		t.Fatalf("%+v", ps)
@@ -120,7 +120,7 @@ func TestNodesQueue(t *testing.T) {
 	home := &Node{Store: tiles.NewStore(t.TempDir()), Name: "home", Key: "0123456789abcdef", Dial: []string{srv.Addr()},
 		HaveEvery: time.Hour, QueueEvery: 50 * time.Millisecond, Redial: 100 * time.Millisecond}
 	go home.Run(ctx)
-	k := tiles.TileKey{Group: group, Month: month}
+	k := TileKey{Group: group, Month: month}
 	waitFor(t, "home sees the queue", func() bool { return home.Queued()[k] == 1<<5 })
 	if len(srv.Queued()) != 0 {
 		t.Fatalf("home has nothing queued: %+v", srv.Queued())

@@ -3,7 +3,6 @@ package config
 import (
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -27,8 +26,9 @@ type Config struct {
 	MoreServers []DirectSearch
 	// Categories: [categories], in the order of the file
 	Categories []Category
-	// Network: [network], the other computers the index exchanges tiles with
-	Network Network
+	// Others: the sections this program does not read, as they are (lower-case names and
+	// keys): they belong to programs that share the file (nzblnk-indexer); nil = none
+	Others map[string]map[string]string
 	// Warnings: things in the file that are allowed but probably not meant
 	Warnings []string
 }
@@ -100,21 +100,6 @@ type Easynews struct {
 
 // NZBKing is the (free) account at NZBKing (source nzbking): its search is open, its NZBs
 // need a sign-in.
-// Network: the index takes connections on Listen and dials Peers (host:port each); every
-// side needs the same Key. Name is what this side calls itself to the others.
-type Network struct {
-	Listen string
-	Peers  []string
-	Key    string
-	Name   string
-	// TakeDates: taking a group's days from the network takes its date points too, of the
-	// servers configured here (and those with the same numbering): points of other servers
-	// are of no use here, their article numbers differ
-	TakeDates bool
-}
-
-// On: a network is set up.
-func (n Network) On() bool { return n.Listen != "" || len(n.Peers) > 0 }
 
 type NZBKing struct {
 	Username, Password string
@@ -181,6 +166,10 @@ var Sources = []string{"nzbindex", "binsearch", "nzbking", "easynews", "directse
 // ServerPrefix starts the section and source name of a further direct search server.
 const ServerPrefix = "directsearch."
 
+// ownSections: the sections this program reads (and those of ServerPrefix).
+var ownSections = map[string]bool{"general": true, "folder": true, "sabnzbd": true, "nzbget": true, "easynews": true,
+	"nzbking": true, "check": true, "sources": true, "directsearch": true, "categories": true}
+
 // validName: the part after directsearch. (sections are read in lower case)
 var validName = regexp.MustCompile(`^[a-z0-9_-]+$`)
 
@@ -215,7 +204,6 @@ func Default() Config {
 		Sources: []string{"nzbindex", "binsearch", "directsearch"},
 		DirectSearch: DirectSearch{Source: "directsearch", Port: 563, SSL: true, Connections: 20, Hours: 30, ForwardHours: 12,
 			DateCache: true, HeaderIndex: true},
-		Network: Network{TakeDates: true},
 	}
 }
 
@@ -300,12 +288,13 @@ func Load(path string) (Config, error) {
 		}
 		c.Check.MaxMissingSegmentsPercent = p
 	}
-	r.str("network", "listen", &c.Network.Listen)
-	r.str("network", "key", &c.Network.Key)
-	r.str("network", "name", &c.Network.Name)
-	r.bool("network", "take_dates", &c.Network.TakeDates)
-	if v, ok := in["network"]["peers"]; ok {
-		c.Network.Peers = splitList(v)
+	for sec, kv := range in {
+		if !ownSections[sec] && !strings.HasPrefix(sec, ServerPrefix) && sec != "" {
+			if c.Others == nil {
+				c.Others = map[string]map[string]string{}
+			}
+			c.Others[sec] = kv
+		}
 	}
 	r.int("check", "max_missing_files", &c.Check.MaxMissingFiles)
 	r.bool("check", "merge", &c.Check.Merge)
@@ -406,19 +395,6 @@ func (c Config) Validate() error {
 			bad("[categories] %s: not a valid pattern: %v", cat.Name, err)
 		}
 	}
-	if n := c.Network; n.On() {
-		if len(n.Key) < 16 {
-			bad("[network] key: give every computer the same key of at least 16 characters")
-		}
-		for _, a := range append([]string{n.Listen}, n.Peers...) {
-			if a == "" {
-				continue
-			}
-			if _, port, err := net.SplitHostPort(a); err != nil || port == "" {
-				bad("[network] %q: host:port expected (e.g. 127.0.0.1:8091)", a)
-			}
-		}
-	}
 	seen := map[string]bool{}
 	for _, s := range c.Sources {
 		_, isServer := c.Server(s)
@@ -486,7 +462,15 @@ func contains(list []string, s string) bool {
 // Secrets returns the values a log must never contain.
 func (c Config) Secrets() []string {
 	all := []string{c.SABnzbd.APIKey, c.SABnzbd.BasicAuthUser, c.SABnzbd.BasicAuthPass, c.NZBGet.Username, c.NZBGet.Password,
-		c.Easynews.Username, c.Easynews.Password, c.NZBKing.Username, c.NZBKing.Password, c.Network.Key}
+		c.Easynews.Username, c.Easynews.Password, c.NZBKing.Username, c.NZBKing.Password}
+	// sections read by other programs (nzblnk-indexer): what is named like a secret
+	for _, sec := range c.Others {
+		for k, v := range sec {
+			if k == "key" || k == "password" || k == "apikey" || k == "api_key" {
+				all = append(all, v)
+			}
+		}
+	}
 	for _, d := range c.Servers() {
 		all = append(all, d.Username, d.Password)
 	}

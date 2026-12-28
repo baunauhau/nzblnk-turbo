@@ -37,12 +37,6 @@ const (
 	// the group): names they should have kept but did not are counted, and days missing
 	// too many are queued to be read again
 	KindCheck = "check"
-	// KindFetch: take the days of a year, a month, a day or ("" ) every month from the other
-	// computers of the network that have them and this index does not
-	KindFetch = "fetch"
-	// KindNetDates: take the date points of a group from the other computers (Job.Server:
-	// of that server only, "" = of every server they have); they only fill slots empty here
-	KindNetDates = "netdates"
 )
 
 // The check: three samples of checkLines lines a day; a day is read again when more than
@@ -58,8 +52,6 @@ func laneName(lane int) string {
 	switch lane {
 	case laneDates:
 		return "dates"
-	case laneNet:
-		return "network"
 	}
 	return "read"
 }
@@ -193,16 +185,13 @@ type Crawler struct {
 	QueueFile string
 	// Log (optional): each job's start, end and progress, and refused connections
 	Log *slog.Logger
-	// Net (optional): the other computers fetch jobs take days from
-	Net Network
+	// Extras (optional, set before Run and LoadQueue): further job kinds, each in a lane of
+	// its own
+	Extras []Extra
 	// MyServers (optional): the date folders (index.Folder) of the servers configured here
-	// and of those with the same numbering. Date points of other servers on the network are
-	// of no use here (their article numbers differ): they are taken only when a job names
-	// the server. nil = every server counts as one of these.
+	// and of those with the same numbering: date points of other servers are of no use here
+	// (their article numbers differ). nil = every server counts as one of these.
 	MyServers func() map[string]bool
-	// TakeDates: a fetch job takes the group's date points of MyServers too, when the
-	// network has more of them than here
-	TakeDates bool
 
 	mu      sync.Mutex
 	jobs    []*Job
@@ -214,7 +203,7 @@ type Crawler struct {
 	conns   atomic.Int32 // connections for the next job
 	live    map[int]*progress
 	points  map[string][]search.DatePoint // dates found by a running map, for the view
-	netCh   chan struct{}                 // wakes the network lane
+	extraCh chan struct{}                 // wakes the lanes of Extras
 	pools   map[*pool.Pool]string         // the pools open now, by server (Stats)
 	hold    atomic.Bool                   // Hold: no job starts
 	lines   atomic.Int64                  // overview lines read in this run (Stats)
@@ -241,7 +230,7 @@ func (p *progress) atTail() {
 func NewCrawler(st *Store, cfg nntp.Config, host string, maxConns int, dates func(string) search.DateCache) *Crawler {
 	c := &Crawler{Store: st, NNTP: cfg, Host: host, MaxConns: maxConns, Dates: dates, wake: make(chan struct{}, 1),
 		cancels: map[int]context.CancelFunc{}, live: map[int]*progress{}, points: map[string][]search.DatePoint{},
-		netCh: make(chan struct{}, 1), pools: map[*pool.Pool]string{}}
+		extraCh: make(chan struct{}, 1), pools: map[*pool.Pool]string{}}
 	c.conns.Store(int32(maxConns)) // all of them: a search from a link still gets its own (share)
 	return c
 }
@@ -305,43 +294,10 @@ func (c *Crawler) Add(s JobSpec) ([]Job, error) {
 			}
 			return nil, errors.New("map a year (YYYY) or a month (YYYY-MM) up to now")
 		}
-	case KindNetDates:
-		if c.Net == nil {
-			return nil, errors.New("no network set up ([network] in the configuration)")
-		}
-		ok, any := false, false
-		for _, d := range c.Net.DatesHave()[s.Group] {
-			any = true
-			ok = ok || (s.Server == "" && c.MyServer(d.Server)) || d.Server == s.Server
-		}
-		if !ok && any && s.Server == "" {
-			return nil, errors.New("the network has date points of this group only of servers not configured here")
-		}
-		if !ok {
-			return nil, errors.New("no date points of this group on the network")
-		}
-	case KindCrawl, KindCheck, KindFetch:
-		if s.Kind == KindFetch && c.Net == nil {
-			return nil, errors.New("no network set up ([network] in the configuration)")
-		}
+	case KindCrawl, KindCheck:
 		cur := MonthOf(c.now())
 		switch len(s.Span) {
 		case 0:
-			if s.Kind == KindFetch { // every month with days new on the network
-				var ms []string
-				for k, nd := range c.Net.Have() {
-					if k.Group == s.Group && nd.Days&^DaysRead(c.Store, s.Group, k.Month) != 0 {
-						ms = append(ms, k.Month)
-					}
-				}
-				sort.Strings(ms)
-				for _, m := range ms {
-					crawl = append(crawl, Job{Month: m})
-				}
-				if len(crawl) == 0 {
-					return nil, errors.New("nothing new on the network for this group")
-				}
-			}
 			if s.Kind == KindCheck { // every month of the group with a day read
 				for _, m := range monthsRead(c.Store, s.Group) {
 					crawl = append(crawl, Job{Month: m})
@@ -372,25 +328,34 @@ func (c *Crawler) Add(s JobSpec) ([]Job, error) {
 		if len(crawl) == 0 {
 			return nil, errors.New("no such day, month or year")
 		}
-		if s.Kind == KindFetch && len(s.Span) == 4 { // only the months with days new there
-			have := c.Net.Have()
-			var keep []Job
-			for _, cj := range crawl {
-				if have[TileKey{s.Group, cj.Month}].Days&^DaysRead(c.Store, s.Group, cj.Month) != 0 {
-					keep = append(keep, cj)
-				}
-			}
-			if crawl = keep; len(crawl) == 0 {
-				return nil, errors.New("nothing new on the network for this year")
-			}
-		}
 	default:
-		return nil, errors.New("unknown kind")
+		x := c.extraOf(s.Kind)
+		if x == nil {
+			return nil, errors.New("unknown kind")
+		}
+		js, err := x.Plan(s)
+		if err != nil {
+			return nil, err
+		}
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		var out []Job
+		for _, j := range js {
+			j.Kind, j.Group = s.Kind, s.Group
+			c.nextID++
+			j.ID, j.State = c.nextID, StateQueued
+			c.jobs = append(c.jobs, &j)
+			out = append(out, j)
+		}
+		c.trimJobs()
+		c.saveQueue()
+		c.signal()
+		return out, nil
 	}
 	c.backends()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if s.Server != "" && s.Kind != KindNetDates && c.backendOf(s.Server) == nil {
+	if s.Server != "" && c.backendOf(s.Server) == nil {
 		return nil, errors.New("no such server for the index: " + s.Server)
 	}
 	var out []Job
@@ -406,17 +371,22 @@ func (c *Crawler) Add(s JobSpec) ([]Job, error) {
 	if s.Kind == KindDays {
 		add(&Job{Kind: KindDays, Group: s.Group, Month: s.Span, Server: s.Server})
 	}
-	if s.Kind == KindNetDates {
-		add(&Job{Kind: KindNetDates, Group: s.Group, Server: s.Server})
-	}
 	for _, cj := range crawl {
 		kind := KindCrawl
-		if s.Kind == KindCheck || s.Kind == KindFetch {
+		if s.Kind == KindCheck {
 			kind = s.Kind
 		}
 		add(&Job{Kind: kind, Group: s.Group, Month: cj.Month, Day: cj.Day, Again: s.Again && kind == KindCrawl})
 	}
-	if len(c.jobs) > 200 { // forget old finished jobs
+	c.trimJobs()
+	c.saveQueue()
+	c.signal()
+	return out, nil
+}
+
+// trimJobs forgets old finished jobs (c.mu held).
+func (c *Crawler) trimJobs() {
+	if len(c.jobs) > 200 {
 		var keep []*Job
 		for i, j := range c.jobs {
 			if j.State == StateQueued || j.State == StateRunning || j.State == StatePaused || i >= len(c.jobs)-100 {
@@ -425,9 +395,6 @@ func (c *Crawler) Add(s JobSpec) ([]Job, error) {
 		}
 		c.jobs = keep
 	}
-	c.saveQueue()
-	c.signal()
-	return out, nil
 }
 
 // Jobs returns the pipeline, oldest first, with live progress.
@@ -447,7 +414,7 @@ func (c *Crawler) Jobs() []Job {
 }
 
 // QueuedReads: the days the reads waiting, paused or running will read, per tile (a
-// whole month for a job without a day): what the other computers of a network see, so
+// whole month for a job without a day): what other indexes may be told (nzblnk-indexer), so
 // nobody queues them twice.
 func (c *Crawler) QueuedReads() []Have {
 	c.mu.Lock()
@@ -531,7 +498,7 @@ func (c *Crawler) Force(id int) {
 		}
 		for _, j := range c.jobs {
 			b := c.backendOf(j.Server)
-			if j.State != StateRunning || j.ID == id || b == nil || !b.canRun(target) || laneOf(j) != laneOf(target) {
+			if j.State != StateRunning || j.ID == id || b == nil || !b.canRun(target) || c.laneOf(j) != c.laneOf(target) {
 				continue
 			}
 			if pause == nil || j.Started.After(pause.Started) {
@@ -651,17 +618,27 @@ func (c *Crawler) ClearFinished() {
 }
 
 // Writing reports whether a running job may still write days of the group's month (a
-// read, a check or a take from the network).
+// read, a check, or a job of an Extra that writes).
 func (c *Crawler) Writing(group, month string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, j := range c.jobs {
-		if j.State == StateRunning && strings.EqualFold(j.Group, group) && (j.Kind == KindCrawl || j.Kind == KindCheck || j.Kind == KindFetch) &&
+		if j.State == StateRunning && strings.EqualFold(j.Group, group) && (j.Kind == KindCrawl || j.Kind == KindCheck || c.extraWrites(j.Kind)) &&
 			(j.Month == "" || j.Month == month) {
 			return true
 		}
 	}
 	return false
+}
+
+func (c *Crawler) extraWrites(kind string) bool {
+	x := c.extraOf(kind)
+	return x != nil && x.Writes(kind)
+}
+
+// MyServer: the date points of this server (its folder or host) are of use here.
+func (c *Crawler) MyServer(server string) bool {
+	return c.MyServers == nil || c.MyServers()[index.Folder(server)]
 }
 
 // CancelWaiting drops every waiting job (queued or paused); running ones go on.
@@ -765,10 +742,10 @@ func (c *Crawler) LoadQueue() int {
 	defer c.mu.Unlock()
 	n := 0
 	for _, x := range q {
-		if x.Group == "" || !validKind(x.Kind) {
+		if x.Group == "" || !validKind(x.Kind) && c.extraOf(x.Kind) == nil {
 			continue
 		}
-		if x.Server != "" && (c.backendOf(x.Server) == nil || readLane(x.Kind)) {
+		if x.Server != "" && c.extraOf(x.Kind) == nil && (c.backendOf(x.Server) == nil || readLane(x.Kind)) {
 			x.Server = "" // a read runs on any server; a server no longer set up: the first one
 		}
 		c.nextID++
@@ -785,7 +762,7 @@ func (c *Crawler) LoadQueue() int {
 
 func validKind(k string) bool {
 	switch k {
-	case KindCrawl, KindCheck, KindMap, KindDays, KindFetch, KindNetDates:
+	case KindCrawl, KindCheck, KindMap, KindDays:
 		return true
 	}
 	return false
@@ -797,9 +774,9 @@ func (c *Crawler) signal() {
 	case c.wake <- struct{}{}:
 	default:
 	}
-	if c.netCh != nil {
+	if c.extraCh != nil {
 		select {
-		case c.netCh <- struct{}{}:
+		case c.extraCh <- struct{}{}:
 		default:
 		}
 	}
@@ -852,12 +829,12 @@ func (c *Crawler) backendOf(host string) *Backend {
 const (
 	laneRead = iota
 	laneDates
-	laneNet // fetches from the network: no news server
+	laneExtra // the jobs of an Extra: no news server
 )
 
-func laneOf(j *Job) int {
-	if j.Kind == KindFetch || j.Kind == KindNetDates {
-		return laneNet
+func (c *Crawler) laneOf(j *Job) int {
+	if c.extraOf(j.Kind) != nil {
+		return laneExtra
 	}
 	if readLane(j.Kind) {
 		return laneRead
@@ -890,9 +867,9 @@ func (b *Backend) canRun(j *Job) bool {
 // Run works through the queue until ctx ends, on every server at once.
 func (c *Crawler) Run(ctx context.Context) {
 	var wg sync.WaitGroup
-	if c.Net != nil {
+	for _, x := range c.Extras {
 		wg.Add(1)
-		go func() { defer wg.Done(); c.runNet(ctx) }()
+		go func() { defer wg.Done(); c.runExtra(ctx, x) }()
 	}
 	for _, b := range c.backends() {
 		for _, lane := range []int{laneRead, laneDates} {
@@ -1071,7 +1048,7 @@ func (c *Crawler) next(b *Backend, lane int) *Job {
 	}
 	for _, forced := range []bool{true, false} {
 		for _, j := range c.jobs {
-			if j.State == StateQueued && (j.forced || !forced) && laneOf(j) == lane && b.canRun(j) && c.preferred(j, b) {
+			if j.State == StateQueued && (j.forced || !forced) && c.laneOf(j) == lane && b.canRun(j) && c.preferred(j, b) {
 				j.State, j.Started, j.forced = StateRunning, c.now(), false
 				if readLane(j.Kind) || j.Server == "" {
 					j.Server = b.Host
@@ -1849,6 +1826,9 @@ func DaysRead(st *Store, group, month string) (days uint64) {
 }
 
 // dayList writes a day mask as "days 1-5, 9".
+// DayList: the days of a mask, as "days 1-3, 5".
+func DayList(mask uint64) string { return dayList(mask) }
+
 func dayList(mask uint64) string {
 	var parts []string
 	for d := 1; d <= 31; d++ {

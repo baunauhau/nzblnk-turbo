@@ -462,26 +462,15 @@ func TestCategorySuggestions(t *testing.T) {
 	}
 }
 
-func TestNetwork(t *testing.T) {
-	base := "[sources]\norder = binsearch\n"
-	c, err := Load(write(t, base+"[network]\nlisten = 127.0.0.1:8091\npeers = 10.0.0.2:8091, [::1]:8091\nkey = 0123456789abcdef\nname = box\n"))
-	if err != nil || !c.Network.On() || c.Network.Listen != "127.0.0.1:8091" || !reflect.DeepEqual(c.Network.Peers, []string{"10.0.0.2:8091", "[::1]:8091"}) ||
-		c.Network.Name != "box" || !c.Network.TakeDates {
-		t.Fatalf("%+v %v", c.Network, err)
+// TestOtherSections: a section of another program (nzblnk-indexer's [network]) is kept as
+// it is, and its secrets are masked in logs.
+func TestOtherSections(t *testing.T) {
+	c, err := Load(write(t, "[sources]\norder = binsearch\n[network]\nlisten = 127.0.0.1:8091\nkey = 0123456789abcdef\n"))
+	if err != nil || c.Others["network"]["listen"] != "127.0.0.1:8091" || len(c.Others) != 1 {
+		t.Fatalf("%+v %v", c.Others, err)
 	}
-	if !reflect.DeepEqual(c.Secrets()[:1], []string{"0123456789abcdef"}) && !strings.Contains(strings.Join(c.Secrets(), " "), "0123456789abcdef") {
+	if !strings.Contains(strings.Join(c.Secrets(), " "), "0123456789abcdef") {
 		t.Fatal("the key is not masked in logs")
-	}
-	for _, bad := range []string{"listen = 127.0.0.1:8091\nkey = short\n", "peers = nohost\nkey = 0123456789abcdef\n", "listen = 127.0.0.1:8091\n"} {
-		if _, err := Load(write(t, base+"[network]\n"+bad)); err == nil || !strings.Contains(err.Error(), "[network]") {
-			t.Fatalf("%q: %v", bad, err)
-		}
-	}
-	if c, err := Load(write(t, base+"[network]\nlisten = 127.0.0.1:8091\nkey = 0123456789abcdef\ntake_dates = false\n")); err != nil || c.Network.TakeDates {
-		t.Fatalf("take_dates = false: %+v %v", c.Network, err)
-	}
-	if c, err := Load(write(t, base)); err != nil || c.Network.On() {
-		t.Fatalf("%+v %v", c.Network, err)
 	}
 }
 

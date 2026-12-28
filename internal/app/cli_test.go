@@ -970,8 +970,8 @@ func TestInstallOtherHandler(t *testing.T) {
 	}
 }
 
-// TestIndexerNetwork: nzblnk-indexer runs the index with the network (env.Network);
-// nzblnk-turbo --index leaves a [network] section aside with a word.
+// TestIndexerNetwork: nzblnk-indexer runs the index with what it brings (env.IndexExtras,
+// given the sections only it reads); nzblnk-turbo --index leaves them aside, silently.
 func TestIndexerNetwork(t *testing.T) {
 	s := testkit.Start(t, testkit.Options{Groups: []testkit.Group{{Name: "alt.binaries.test", First: 1, Last: 100}}, MaxConns: 4})
 	host, port, _ := strings.Cut(s.Addr(), ":")
@@ -997,8 +997,8 @@ key = test-key-of-the-network
 		env.Sys = sys
 		called := false
 		if indexer {
-			env.Network = func(_ context.Context, cfg config.Config, _ Env, st *tiles.Store, cr *tiles.Crawler, _ Console) {
-				called = st != nil && cr != nil && cfg.Network.Listen == "127.0.0.1:0"
+			env.IndexExtras = func(_ context.Context, cfg config.Config, _ Env, st *tiles.Store, cr *tiles.Crawler, _ Console) {
+				called = st != nil && cr != nil && cfg.Others["network"]["listen"] == "127.0.0.1:0"
 			}
 		}
 		var code int
@@ -1008,8 +1008,7 @@ key = test-key-of-the-network
 			code = Main(ctx, env, []string{"--index"})
 		}
 		cancel()
-		warned := strings.Contains(u.text(), "the network comes with nzblnk-indexer")
-		if code != 0 || called != indexer || warned == indexer {
+		if code != 0 || called != indexer || strings.Contains(strings.ToLower(u.text()), "network") {
 			t.Fatalf("indexer %v: code %d, called %v\n%s", indexer, code, called, u.text())
 		}
 	}

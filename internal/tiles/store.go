@@ -487,7 +487,7 @@ func (s *Store) DropDays(group, month string, days uint64) error {
 	return s.dropDays(group, month, days, CrawlSource)
 }
 
-// Forget removes what reads and the network put in for the days of the month (bit d-1 =
+// Forget removes what reads and copies put in for the days of the month (bit d-1 =
 // day d), as DropDays: the days are as if never read. The names from searches stay (they
 // mark no days).
 func (s *Store) Forget(group, month string, days uint64) error {

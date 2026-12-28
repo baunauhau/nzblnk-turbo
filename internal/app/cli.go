@@ -73,9 +73,9 @@ type Env struct {
 	// that cannot draw it); BoardColor: with colours
 	Board      io.Writer
 	BoardColor bool
-	// Network connects the index with the other computers of [network] (nil = none: only
-	// nzblnk-indexer has the network)
-	Network func(ctx context.Context, cfg config.Config, env Env, st *tiles.Store, cr *tiles.Crawler, u Console)
+	// IndexExtras adds to the index what another program brings (nzblnk-indexer): called
+	// before the jobs run (nil = nothing)
+	IndexExtras func(ctx context.Context, cfg config.Config, env Env, st *tiles.Store, cr *tiles.Crawler, u Console)
 }
 
 // System is the part of the platform the command line changes.
@@ -1127,7 +1127,6 @@ func (env Env) indexView(ctx context.Context, cfgPath string, port int, debug bo
 			})
 		cr.Share = env.Dirs.Cache
 		cr.Chunk = d.IndexChunk
-		cr.TakeDates = cfg.Network.TakeDates
 		// the servers whose date points are of use here: those configured, and the ones with
 		// the same numbering (dates_as, same-numbering.txt)
 		mine := []string{}
@@ -1186,15 +1185,13 @@ func (env Env) indexView(ctx context.Context, cfgPath string, port int, debug bo
 		if dl := downloaderFor(cfg); dl != nil {
 			cr.Others = cachedOthers(ctx, newDownloaderGate(dl, false, logging.Discard()), d.Host, 15*time.Second)
 		}
-		// the other computers of the network ([network]): only nzblnk-indexer has it
-		if env.Network != nil {
-			env.Network(ctx, cfg, env, st, cr, u)
-		} else if cfg.Network.On() {
-			u.Warn("[network] is set, but the network comes with nzblnk-indexer: the section is ignored here")
+		// what another program brings (nzblnk-indexer)
+		if env.IndexExtras != nil {
+			env.IndexExtras(ctx, cfg, env, st, cr, u)
 		}
 		// hosts that count alike share their date points: the article ranges of servers the
 		// index reads from both are compared once (before the jobs take the connections),
-		// and the points of all servers every 10 minutes (points come from the network too)
+		// and the points of all servers every 10 minutes (points can come from elsewhere too)
 		ilog := cr.Log
 		if ilog == nil {
 			ilog = slog.New(slog.DiscardHandler)
