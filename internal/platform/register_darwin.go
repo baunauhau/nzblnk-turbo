@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/baunauhau/nzblnk-turbo/internal/macapp"
 )
 
 const lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
@@ -35,6 +37,14 @@ func Register(d Dirs, exe string, args ...string) (string, error) {
 	if translocated(bundle) {
 		return "", ErrTranslocated
 	}
+	// the starter of the release comes from an older macOS and can hang on a newer one:
+	// compiled again here, with this Mac's own tools
+	note := ""
+	if changed, err := macapp.Renew(bundle); err != nil {
+		note = fmt.Sprintf(" (the app's starter could not be renewed for this macOS: %v)", err)
+	} else if changed {
+		note = " (the app's starter renewed for this macOS)"
+	}
 	if out, err := exec.Command(lsregister, "-f", bundle).CombinedOutput(); err != nil {
 		return "", fmt.Errorf("lsregister: %v: %s", err, out)
 	}
@@ -47,10 +57,10 @@ func Register(d Dirs, exe string, args ...string) (string, error) {
 			"eject a mounted nzblnk-turbo disk image), then run the install again", h, bundle)
 	}
 	if len(others) > 0 {
-		return fmt.Sprintf("%s (macOS also knows the copies %s: delete them if you do not need them, so they do "+
-			"not show among your apps)", bundle, strings.Join(others, ", ")), nil
+		return fmt.Sprintf("%s%s (macOS also knows the copies %s: delete them if you do not need them, so they do "+
+			"not show among your apps)", bundle, note, strings.Join(others, ", ")), nil
 	}
-	return bundle, nil
+	return bundle + note, nil
 }
 
 // forgetGoneCopies: macOS remembers every nzblnk-turbo.app it has seen (an ejected disk

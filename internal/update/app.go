@@ -13,6 +13,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/baunauhau/nzblnk-turbo/internal/macapp"
 )
 
 // AppZip is the release file of the macOS app.
@@ -119,6 +121,9 @@ func InstallApp(ctx context.Context, c *http.Client, r Release, app string) erro
 	if err != nil || !strings.Contains(string(v), r.Tag) {
 		return fmt.Errorf("the program of the new app does not run as %s (%v): not installed", r.Tag, err)
 	}
+	// its starter compiled again with this Mac's tools (the release's comes from an older
+	// macOS and can hang on a newer one); if that fails, the release's stays
+	macapp.Renew(fresh)
 	old := app + ".old"
 	if err := removeOld(old); err != nil {
 		return err
