@@ -350,3 +350,25 @@ func TestActive(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestNoCommandInjection: a group name with a line break (from a crafted link) is not
+// sent: nothing reaches the server, and the connection stays usable.
+func TestNoCommandInjection(t *testing.T) {
+	s := start(t, testkit.Faults{})
+	c := dial(t, s, false)
+	before := s.Count("QUIT") + s.Count("POST") + s.Count("GROUP")
+	for _, name := range []string{group + "\r\nQUIT", group + "\nPOST", group + "\x00x"} {
+		if _, err := c.Group(name); !errors.Is(err, ErrBadCommand) {
+			t.Fatalf("%q: %v", name, err)
+		}
+	}
+	if err := c.send("AUTHINFO PASS secret\r\nQUIT"); err == nil || strings.Contains(err.Error(), "secret") {
+		t.Fatalf("the refusal shows more than the command word: %v", err)
+	}
+	if after := s.Count("QUIT") + s.Count("POST") + s.Count("GROUP"); after != before {
+		t.Fatalf("commands reached the server: %d before, %d after", before, after)
+	}
+	if _, err := c.Group(group); err != nil {
+		t.Fatalf("the connection is not usable afterwards: %v", err)
+	}
+}

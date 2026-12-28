@@ -214,3 +214,25 @@ func TestMessagesWrapAtSpaces(t *testing.T) {
 		t.Fatalf("%q", out.String())
 	}
 }
+
+// TestNoTerminalControl: text from outside (a link's title, a server's subject) cannot
+// steer the terminal: escape sequences, C1 controls and direction marks are dropped, line
+// breaks stay in messages, a status line and the window title stay one line.
+func TestNoTerminalControl(t *testing.T) {
+	var b bytes.Buffer
+	term := &Terminal{Out: &b, Live: true, VT: true}
+	term.Info("title %s", "a\x1b[2Jb\u009b31mc\u202ed\x07e\nf")
+	term.Progress("p\x1b]0;evil\x07q\nr")
+	term.Title("t\x07\x1b[31mu\nv")
+	out := b.String()
+	for _, bad := range []string{"\x1b[2J", "\u009b", "\u202e", "\x1b]0;evil", "\x1b[31m"} {
+		if strings.Contains(out, bad) {
+			t.Fatalf("%q got through: %q", bad, out)
+		}
+	}
+	for _, want := range []string{"   title a[2Jb31mcde\n", "f\n", "p]0;evilq r", "\x1b]0;t[31mu v\x07"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in %q", want, out)
+		}
+	}
+}

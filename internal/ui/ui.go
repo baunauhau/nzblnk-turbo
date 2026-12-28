@@ -56,11 +56,36 @@ const (
 	red    = "\x1b[31m"
 )
 
+// Printable drops what could steer a terminal from text that comes from outside (a link,
+// a news server, a downloader): C0 controls but line break and tab, DEL, C1 controls (an
+// escape sequence could clear the screen, set the window title or fake output) and the
+// marks that turn the direction of text.
+func Printable(s string) string {
+	bad := func(r rune) bool {
+		return r < 0x20 && r != '\n' && r != '\t' || r == 0x7f || r >= 0x80 && r <= 0x9f ||
+			r >= 0x202a && r <= 0x202e || r >= 0x2066 && r <= 0x2069
+	}
+	if strings.IndexFunc(s, bad) < 0 {
+		return s
+	}
+	return strings.Map(func(r rune) rune {
+		if bad(r) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+// oneLine: Printable without line breaks and tabs (a status line, a window title).
+func oneLine(s string) string {
+	return strings.NewReplacer("\n", " ", "\t", " ").Replace(Printable(s))
+}
+
 func (t *Terminal) print(color, prefix, format string, a ...any) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.clearLine()
-	lines := []string{prefix + fmt.Sprintf(format, a...)}
+	lines := []string{prefix + Printable(fmt.Sprintf(format, a...))}
 	if t.Live && t.Width != nil { // at spaces, not where the terminal would break a word
 		if w := t.Width(); w > 0 {
 			lines = wrap.Lines(lines[0], w-1)
@@ -92,7 +117,7 @@ func (t *Terminal) clearLine() {
 func (t *Terminal) Title(s string) {
 	if t.Live && t.VT {
 		t.mu.Lock()
-		fmt.Fprintf(t.Out, "\x1b]0;%s\x07", s)
+		fmt.Fprintf(t.Out, "\x1b]0;%s\x07", oneLine(s))
 		t.mu.Unlock()
 	}
 }
@@ -105,6 +130,7 @@ func (t *Terminal) Success(format string, a ...any) { t.print(green, "", format,
 
 // Progress shows a status line that the next one replaces (on a terminal), else a line.
 func (t *Terminal) Progress(msg string) {
+	msg = oneLine(msg)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if !t.Live {
@@ -251,13 +277,13 @@ func (t *Terminal) Choose(question string, options []string, none string, preset
 	}
 	t.mu.Lock()
 	t.clearLine()
-	fmt.Fprintf(t.Out, "   %s\n", question)
+	fmt.Fprintf(t.Out, "   %s\n", Printable(question))
 	for i, o := range options {
 		mark := ""
 		if i == preset {
 			mark = "  <-"
 		}
-		fmt.Fprintf(t.Out, "     %2d  %s%s\n", i+1, o, mark)
+		fmt.Fprintf(t.Out, "     %2d  %s%s\n", i+1, oneLine(o), mark)
 	}
 	mark := ""
 	if preset < 0 {
@@ -345,9 +371,9 @@ func (t *Terminal) Confirm(question string, timeout time.Duration, onTimeout boo
 	t.clearLine()
 	switch {
 	case timeout > 0 && onTimeout:
-		fmt.Fprintf(t.Out, "   %s [Y/n, Enter or %d s = yes]: ", question, int(timeout.Seconds()))
+		fmt.Fprintf(t.Out, "   %s [Y/n, Enter or %d s = yes]: ", Printable(question), int(timeout.Seconds()))
 	case timeout > 0:
-		fmt.Fprintf(t.Out, "   %s [Y/n, Enter = yes, %d s = no]: ", question, int(timeout.Seconds()))
+		fmt.Fprintf(t.Out, "   %s [Y/n, Enter = yes, %d s = no]: ", Printable(question), int(timeout.Seconds()))
 	default:
 		fmt.Fprintf(t.Out, "   %s [Y/n, Enter = yes]: ", question)
 	}

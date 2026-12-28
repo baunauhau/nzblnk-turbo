@@ -33,7 +33,38 @@ var (
 	reDay       = regexp.MustCompile(`^([0-3]?\d)\.([01]?\d)\.((?:19|20)\d\d)$`)
 	reTimestamp = regexp.MustCompile(`^[1-9]\d{9}$`)
 	reDivider   = regexp.MustCompile(`[,; ]+`)
+	// reGroup: what a newsgroup name holds. Anything else, above all a line break, would
+	// reach the news server inside a command (GROUP …) and could add commands of its own.
+	reGroup = regexp.MustCompile(`^[a-z0-9][a-z0-9._+&-]{0,200}$`)
 )
+
+// control: characters no header, title or password from a link needs, and which could
+// change a terminal's output or a command line: C0 and C1 controls, DEL, line and
+// paragraph separators, and the marks that turn the direction of text.
+func control(r rune) bool {
+	return r < 0x20 || r == 0x7f || r >= 0x80 && r <= 0x9f || r == 0x2028 || r == 0x2029 ||
+		r >= 0x202a && r <= 0x202e || r >= 0x2066 && r <= 0x2069 || r == 0x200e || r == 0x200f
+}
+
+// hasControl: s holds a control character.
+func hasControl(s string) bool { return strings.IndexFunc(s, control) >= 0 }
+
+// dropControl removes the control characters from s.
+func dropControl(s string) string {
+	if !hasControl(s) {
+		return s
+	}
+	return strings.Map(func(r rune) rune {
+		if control(r) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+// ErrUnsafe: a link with characters that do not belong in it (a line break in a group
+// name, a control character in the header): it is not searched.
+var ErrUnsafe = errors.New("link: characters that do not belong in a link")
 
 // Parse reads an NZBLNK URI.
 func Parse(uri string) (Link, error) {
@@ -54,6 +85,9 @@ func Parse(uri string) (Link, error) {
 	if l.Header == "" {
 		return l, ErrNoHeader
 	}
+	if hasControl(l.Header) {
+		return Link{}, fmt.Errorf("%w: a control character in the header %q", ErrUnsafe, l.Header)
+	}
 	// the specification allows only g= more than once; with differing h= values the link
 	// is probably broken: the first one is searched, the user is told
 	for _, h := range q["h"][1:] {
@@ -62,12 +96,15 @@ func Parse(uri string) (Link, error) {
 			break
 		}
 	}
-	l.Title = strings.TrimSpace(html.UnescapeString(q.Get("t")))
+	l.Title = strings.TrimSpace(dropControl(html.UnescapeString(q.Get("t"))))
 	if l.Title == "" {
 		l.Title = l.Header
 	}
-	l.Password = strings.TrimSpace(q.Get("p"))
-	l.Groups = Groups(q["g"])
+	l.Password = strings.TrimSpace(dropControl(q.Get("p")))
+	var bad []string
+	if l.Groups, bad = groups(q["g"]); len(bad) > 0 {
+		return Link{}, fmt.Errorf("%w: %q is no group name", ErrUnsafe, bad[0])
+	}
 	if d := strings.TrimSpace(q.Get("d")); d != "" {
 		if l.Date, l.Exact, err = ParseDate(d); err != nil {
 			l.Warnings = append(l.Warnings, fmt.Sprintf("unreadable date %q: searching without a date", d))
@@ -77,9 +114,14 @@ func Parse(uri string) (Link, error) {
 }
 
 // Groups splits group values (one per g=, or several divided by comma, semicolon or space),
-// expands the a.b. short form and drops duplicates.
+// expands the a.b. short form and drops duplicates, and names that no group can have.
 func Groups(values []string) []string {
-	var out []string
+	out, _ := groups(values)
+	return out
+}
+
+// groups is Groups that also returns the names dropped as no group's.
+func groups(values []string) (out, bad []string) {
 	seen := map[string]bool{}
 	for _, v := range values {
 		for _, g := range reDivider.Split(strings.TrimSpace(v), -1) {
@@ -87,13 +129,18 @@ func Groups(values []string) []string {
 			if strings.HasPrefix(g, "a.b.") {
 				g = "alt.binaries." + g[4:]
 			}
-			if g != "" && !seen[g] {
-				seen[g] = true
-				out = append(out, g)
+			if g == "" || seen[g] {
+				continue
 			}
+			if !reGroup.MatchString(g) {
+				bad = append(bad, g)
+				continue
+			}
+			seen[g] = true
+			out = append(out, g)
 		}
 	}
-	return out
+	return out, bad
 }
 
 // ParseDate reads DD.MM.YYYY (midnight local time) or a Unix timestamp (exact).

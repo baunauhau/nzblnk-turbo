@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -92,5 +93,39 @@ func TestDuplicateHeader(t *testing.T) {
 	}
 	if l, _ := Parse("nzblnk:?h=same&h=same&g=a.b.test"); len(l.Warnings) != 0 {
 		t.Fatalf("same header twice: %v", l.Warnings)
+	}
+}
+
+// TestUnsafeLinks: line breaks and other control characters in a group name or the header
+// refuse the link (they would reach the news server inside a command, or the terminal);
+// in title and password they are dropped.
+func TestUnsafeLinks(t *testing.T) {
+	for _, uri := range []string{
+		"nzblnk:?t=x&h=abc&g=a.b.test%0D%0AQUIT",
+		"nzblnk:?t=x&h=abc&g=a.b.test%0APOST",
+		"nzblnk:?t=x&h=abc&g=a.b.ok&g=a.b.x%00y",
+		"nzblnk:?t=x&h=abc&g=a.b.x%0By",
+		"nzblnk:?t=x&h=abc&g=a.b.x%C2%85y",
+		"nzblnk:?t=x&h=abc&g=a.b.x%E2%80%A8y",
+		"nzblnk:?t=x&h=abc&g=a.b.%C3%BCmlaut",
+		"nzblnk:?t=x&h=ab%1B%5B2Jc&g=a.b.test",
+		"nzblnk:?t=x&h=abc%0D%0AQUIT&g=a.b.test",
+	} {
+		if l, err := Parse(uri); !errors.Is(err, ErrUnsafe) || len(l.Groups) > 0 {
+			t.Errorf("%s: %v %q", uri, err, l.Groups)
+		}
+	}
+	l, err := Parse("nzblnk:?t=a%1B%5B31mred%E2%80%AEx&h=abc&p=pa%0D%0Ass&g=a.b.multimedia.anime.highspeed,a.b.ok_x%2By&g=alt.binaries.b%26w")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.Title != "a[31mredx" || l.Password != "pass" {
+		t.Fatalf("title %q password %q", l.Title, l.Password)
+	}
+	if want := []string{"alt.binaries.multimedia.anime.highspeed", "alt.binaries.ok_x+y", "alt.binaries.b&w"}; !slices.Equal(l.Groups, want) {
+		t.Fatalf("groups %q", l.Groups)
+	}
+	if g := Groups([]string{"a.b.x\r\nquit", "a.b.y"}); !slices.Equal(g, []string{"alt.binaries.y"}) {
+		t.Fatalf("Groups %q", g)
 	}
 }

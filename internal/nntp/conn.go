@@ -32,6 +32,9 @@ var (
 	ErrAborted = errors.New("nntp: connection aborted")
 	// ErrBroken: the connection is out of sync or closed; discard it.
 	ErrBroken = errors.New("nntp: connection broken")
+	// ErrBadCommand: a command with a line break or NUL in it (a group name from a link,
+	// say) is not sent: the rest of the line would reach the server as a command of its own
+	ErrBadCommand = errors.New("nntp: a line break in a command: not sent")
 )
 
 // ProtocolError is an unexpected status line.
@@ -270,6 +273,12 @@ func (c *Conn) send(cmds ...string) error {
 			return ErrAborted
 		}
 		return ErrBroken
+	}
+	for _, s := range cmds {
+		if strings.ContainsAny(s, "\r\n\x00") { // one command per line, always
+			word, _, _ := strings.Cut(s, " ") // not the rest: it may be a password
+			return fmt.Errorf("%w (%.20q)", ErrBadCommand, word)
+		}
 	}
 	for _, s := range cmds {
 		c.w.WriteString(s)
