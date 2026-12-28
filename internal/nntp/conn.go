@@ -71,6 +71,7 @@ type Conn struct {
 	terminator bool // compression with TERMINATOR is active
 	// lastSum: the checksum of the last compressed answer (a server may send it twice)
 	lastSum []byte
+	inf     *inflater // for the compressed answers, kept between them
 	// xzhdr, xzver: the server refused XFEATURE COMPRESS but offers these compressed
 	// variants of XHDR and XOVER (see xz.go); they are used instead
 	xzhdr, xzver bool

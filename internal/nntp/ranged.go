@@ -3,7 +3,6 @@ package nntp
 import (
 	"bufio"
 	"bytes"
-	"compress/zlib"
 	"context"
 	"errors"
 	"fmt"
@@ -257,24 +256,26 @@ func (c *Conn) readPlain(fn func([]byte) error) error {
 }
 
 // readCompressed reads a TERMINATOR stream: zlib data containing the lines and the final
-// ".\r\n". The guard makes the decompressor stop where DATE's answer begins.
+// ".\r\n". The inflater's fence makes the decompressor stop where DATE's answer begins.
 func (c *Conn) readCompressed(fn func([]byte) error) error {
-	g := &guard{r: c.r}
-	defer g.sync() // the bytes handed out leave c.r before anyone reads on
-	zr, err := zlib.NewReader(g)
-	if err != nil {
-		if g.hit {
+	if c.inf == nil {
+		c.inf = &inflater{}
+	}
+	z := c.inf
+	defer z.f.take() // the bytes used leave c.r before anyone reads on
+	if err := z.open(c.r); err != nil {
+		if z.f.hit {
 			return errTruncated
 		}
 		return c.fail(err)
 	}
-	br := bufio.NewReaderSize(zr, 64*1024)
+	br := z.br
 	var cbErr error
 	var long []byte
 	for {
 		line, err := readLine(br, &long)
 		if err != nil {
-			if g.hit {
+			if z.f.hit {
 				return errTruncated // a cut last line is dropped
 			}
 			return c.fail(err)
@@ -291,16 +292,18 @@ func (c *Conn) readCompressed(fn func([]byte) error) error {
 	}
 	// the rest of the stream: end block and checksum
 	if _, err := io.Copy(io.Discard, br); err != nil {
-		if g.hit {
+		if z.f.hit {
 			return errTruncated
 		}
 		return c.fail(err)
 	}
-	zr.Close()
+	z.zr.Close()
+	z.f.take()
 	// some servers send the stream's Adler-32 checksum twice (seen 2026-12): status drops
 	// the copy before the next answer. The stream ends with it (zlib checked it): the last
-	// four bytes the guard handed out
-	c.lastSum = []byte{byte(g.tail >> 24), byte(g.tail >> 16), byte(g.tail >> 8), byte(g.tail)}
+	// four bytes taken
+	t := z.f.tail
+	c.lastSum = []byte{byte(t >> 24), byte(t >> 16), byte(t >> 8), byte(t)}
 	return cbErr
 }
 

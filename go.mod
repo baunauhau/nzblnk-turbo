@@ -10,6 +10,7 @@ require (
 
 require (
 	github.com/Tensai75/subjectparser v0.1.0 // indirect
+	github.com/klauspost/compress v1.21.0 // indirect
 	golang.org/x/net v0.25.0 // indirect
 	golang.org/x/text v0.15.0 // indirect
 )

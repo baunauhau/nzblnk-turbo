@@ -30,8 +30,9 @@ func BenchmarkReadCompressedSample(b *testing.B) {
 	data := append(z.Bytes(), "211 next\r\n"...)
 	b.SetBytes(int64(plain.Len()))
 	b.ResetTimer()
+	c := &Conn{r: bufio.NewReaderSize(nil, 64*1024)} // (one connection: its inflater is reused)
 	for i := 0; i < b.N; i++ {
-		c := &Conn{r: bufio.NewReaderSize(bytes.NewReader(data), 64*1024)}
+		c.r.Reset(bytes.NewReader(data))
 		n := 0
 		if err := c.readCompressed(func([]byte) error { n++; return nil }); err != nil || n != 100_000 {
 			b.Fatal(err, n)
