@@ -109,6 +109,10 @@ in the Trash, on a mounted disk image, in Downloads. Which one gets the links is
 macOS. To fix it: delete old copies, empty the Trash, eject disk images, then open the app
 in Applications once. `--install` and `--uninstall` say when another copy gets the links.
 
+**macOS: another app opens nzblnk links.** If another program (a downloader, an own build)
+also handles nzblnk links, setting up ("Set up again" in the app's menu) names it and asks
+whether nzblnk-turbo should open them instead; the other app stays installed.
+
 **How do I get a new version?** On Linux and Windows with the menu entry "nzblnk-turbo
 update" (or `nzblnk-turbo --update`): it asks GitHub for the newest release, downloads the
 archive for your system, checks it against `SHA256SUMS` and replaces the program where it

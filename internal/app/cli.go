@@ -89,12 +89,17 @@ type System struct {
 	Open func(path string, text bool) error
 	// Handler names what opens nzblnk links now ("" = nothing)
 	Handler func() string
+	// TakeOver makes this program the handler where another app holds the links (macOS)
+	TakeOver func(d platform.Dirs, exe string) (string, error)
 }
 
 func (env Env) sys() System {
 	s := env.Sys
 	if s.Register == nil {
 		s.Register = platform.Register
+	}
+	if s.TakeOver == nil {
+		s.TakeOver = platform.TakeOver
 	}
 	if s.Unregister == nil {
 		s.Unregister = platform.Unregister
@@ -766,6 +771,15 @@ func (env Env) install(cfgPath string, debug bool) int {
 		extra = append(extra, "--debug")
 	}
 	msg, err := env.sys().Register(env.Dirs, exe, extra...)
+	var other *platform.OtherHandler
+	if errors.As(err, &other) { // another app holds nzblnk links: ask before taking them
+		u.Warn("nzblnk links open %s now.", other.App)
+		if !u.Confirm(fmt.Sprintf("Open nzblnk links with nzblnk-turbo instead? (%s stays installed)", filepath.Base(other.App)), 0, false) {
+			u.Info("Kept: nzblnk links still open %s. Run the install again to change that.", other.App)
+			return 1
+		}
+		msg, err = env.sys().TakeOver(env.Dirs, exe)
+	}
 	if err != nil {
 		u.Error("Registering failed: %v", err)
 		return 1

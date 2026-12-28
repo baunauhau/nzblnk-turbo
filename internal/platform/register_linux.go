@@ -240,3 +240,6 @@ func Open(path string, text bool) error {
 	}
 	return nil
 }
+
+// TakeOver is needed on macOS only (another app holding nzblnk links).
+func TakeOver(d Dirs, exe string) (string, error) { return Register(d, exe) }

@@ -112,6 +112,11 @@ Welche die Links bekommt, entscheidet macOS. Hilfe: alte Kopien löschen, den Pa
 leeren, Disk-Images auswerfen, dann die App in „Programme“ einmal öffnen. `--install`
 und `--uninstall` sagen, wenn eine andere Kopie die Links bekommt.
 
+**macOS: Eine andere App öffnet nzblnk-Links.** Behandelt ein anderes Programm (ein
+Downloader, ein eigener Build) ebenfalls nzblnk-Links, nennt die Einrichtung („Set up
+again“ im Menü der App) es und fragt, ob nzblnk-turbo sie stattdessen öffnen soll; die
+andere App bleibt installiert.
+
 **Wie bekomme ich eine neue Version?** Unter Linux und Windows mit dem Menüeintrag
 „nzblnk-turbo update“ (oder `nzblnk-turbo --update`): Er fragt GitHub nach dem neuesten
 Release, lädt das Archiv für dein System, prüft es gegen `SHA256SUMS` und ersetzt das

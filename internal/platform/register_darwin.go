@@ -51,8 +51,11 @@ func Register(d Dirs, exe string, args ...string) (string, error) {
 	_ = savePrevious(d, bundle)
 	others := forgetGoneCopies(bundle)
 	// macOS keeps every copy it has seen (Trash, disk images, an older download) and may
-	// pick another one: then links would not open this app
-	if h := waitHandler(func(h string) bool { return h == bundle }); h != "" && h != bundle {
+	// pick another one: then links would not open this app. Another app altogether (one
+	// that also handles nzblnk links) is named: TakeOver asks macOS to use this one.
+	if h := waitHandler(func(h string) bool { return h == bundle }); h != "" && h != bundle && !sameApp(h, bundle) {
+		return "", &OtherHandler{App: h}
+	} else if h != "" && h != bundle {
 		return "", fmt.Errorf("macOS opens nzblnk links with %s, not with %s. Delete that copy (and empty the Trash, "+
 			"eject a mounted nzblnk-turbo disk image), then run the install again", h, bundle)
 	}
@@ -107,6 +110,57 @@ func waitHandler(done func(string) bool) string {
 		h = handler()
 	}
 	return h
+}
+
+// sameApp: the app at other is a copy of bundle (the same bundle identifier).
+func sameApp(other, bundle string) bool {
+	a, b := bundleID(other), bundleID(bundle)
+	return a != "" && a == b
+}
+
+// bundleID reads the CFBundleIdentifier of an app ("" if it cannot).
+func bundleID(app string) string {
+	out, err := exec.Command("plutil", "-extract", "CFBundleIdentifier", "raw", "-o", "-",
+		filepath.Join(app, "Contents", "Info.plist")).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// setHandler asks macOS to open links of scheme with the app of bundle identifier id
+// (replaced in tests).
+var setHandler = func(scheme, id string) error {
+	out, err := exec.Command("osascript", "-l", "JavaScript", "-e", fmt.Sprintf(`ObjC.import("CoreServices");
+$.LSSetDefaultHandlerForURLScheme($(%q), $(%q))`, scheme, id)).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("osascript: %v %s", err, strings.TrimSpace(string(out)))
+	}
+	if s := strings.TrimSpace(string(out)); s != "0" && s != "" {
+		return fmt.Errorf("macOS refused (status %s)", s)
+	}
+	return nil
+}
+
+// TakeOver makes the app exe lives in the handler of nzblnk links where another app
+// (OtherHandler) holds them; the other app stays installed.
+func TakeOver(d Dirs, exe string) (string, error) {
+	bundle, err := bundleOf(exe)
+	if err != nil {
+		return "", err
+	}
+	id := bundleID(bundle)
+	if id == "" {
+		return "", fmt.Errorf("no bundle identifier in %s", bundle)
+	}
+	if err := setHandler("nzblnk", id); err != nil {
+		return "", err
+	}
+	if h := waitHandler(func(h string) bool { return h == bundle }); h != bundle {
+		return "", fmt.Errorf("macOS still opens nzblnk links with %s", h)
+	}
+	_ = savePrevious(d, bundle)
+	return bundle, nil
 }
 
 // Unregister removes the bundle from LaunchServices (it names no earlier handler).

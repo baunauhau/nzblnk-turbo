@@ -2,6 +2,7 @@ package platform
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +17,14 @@ var ErrNoPrevious = errors.New("no earlier nzblnk handler was saved")
 // ErrTranslocated: macOS runs the app from a temporary copy; it has to be moved first.
 var ErrTranslocated = errors.New("macOS runs this app from a temporary copy, because it was opened " +
 	"without being moved: drag nzblnk-turbo.app to Applications in the Finder, then open it again")
+
+// OtherHandler: another app (not a copy of this one) opens nzblnk links; TakeOver makes
+// this one their handler, and the other app stays as it is.
+type OtherHandler struct{ App string }
+
+func (e *OtherHandler) Error() string {
+	return fmt.Sprintf("macOS opens nzblnk links with %s, another app", e.App)
+}
 
 // Dirs are the folders of this program.
 type Dirs struct {

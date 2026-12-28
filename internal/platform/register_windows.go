@@ -393,3 +393,6 @@ func OldConfigs(d Dirs, exe string) []string {
 	prev, _, _ = strings.Cut(prev, "\n") // the command; an icon may follow
 	return oldNextTo(exeOfCommand(prev), exe)
 }
+
+// TakeOver is needed on macOS only (another app holding nzblnk links).
+func TakeOver(d Dirs, exe string) (string, error) { return Register(d, exe) }

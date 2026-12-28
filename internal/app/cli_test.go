@@ -935,3 +935,34 @@ connections = 8
 		t.Fatal("no note of the shared connections")
 	}
 }
+
+// TestInstallOtherHandler: another app holds nzblnk links (macOS): install names it and
+// asks; yes makes this program their handler, no keeps the other app and ends with 1.
+func TestInstallOtherHandler(t *testing.T) {
+	for _, yes := range []bool{true, false} {
+		env, u := testEnv(t)
+		env.Exe = "/Applications/nzblnk-turbo.app/Contents/Resources/nzblnk-turbo"
+		u.yes = yes
+		took := ""
+		s := (&fakeSys{}).sys()
+		s.Register = func(platform.Dirs, string, ...string) (string, error) {
+			return "", &platform.OtherHandler{App: "/Users/x/Build/Other Downloader.app"}
+		}
+		s.TakeOver = func(_ platform.Dirs, exe string) (string, error) {
+			took = exe
+			return "/Applications/nzblnk-turbo.app", nil
+		}
+		env.Sys = s
+		code := Main(context.Background(), env, []string{"--install"})
+		text := u.text()
+		if u.confirmed != 1 || !strings.Contains(text, "Other Downloader.app stays installed") {
+			t.Fatalf("yes=%v: not asked\n%s", yes, text)
+		}
+		if yes && (code != 0 || took != env.Exe || !strings.Contains(text, "now open nzblnk-turbo: /Applications/nzblnk-turbo.app")) {
+			t.Fatalf("yes: %d %q\n%s", code, took, text)
+		}
+		if !yes && (code != 1 || took != "" || !strings.Contains(text, "Kept: nzblnk links still open")) {
+			t.Fatalf("no: %d %q\n%s", code, took, text)
+		}
+	}
+}

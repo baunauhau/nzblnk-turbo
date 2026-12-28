@@ -375,7 +375,7 @@ func (t *Terminal) Confirm(question string, timeout time.Duration, onTimeout boo
 	case timeout > 0:
 		fmt.Fprintf(t.Out, "   %s [Y/n, Enter = yes, %d s = no]: ", Printable(question), int(timeout.Seconds()))
 	default:
-		fmt.Fprintf(t.Out, "   %s [Y/n, Enter = yes]: ", question)
+		fmt.Fprintf(t.Out, "   %s [Y/n, Enter = yes]: ", Printable(question))
 	}
 	t.mu.Unlock()
 	s, ok := t.readLine(timeout)
