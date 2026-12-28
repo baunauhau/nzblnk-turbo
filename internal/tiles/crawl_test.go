@@ -783,6 +783,46 @@ func TestCrawlPreferred(t *testing.T) {
 	}
 }
 
+// TestCrawlUntil: a server with Until never reads the later months, even when it is the
+// first one; months no server may read are not queued, and leave a queue read back.
+func TestCrawlUntil(t *testing.T) {
+	st := NewStore(t.TempDir())
+	c := NewCrawler(st, nntp.Config{}, "old", 4, nil)
+	c.Until = "2023-08"
+	c.More = []*Backend{{Host: "new", From: "2023-09", Until: "2024-12"}}
+	c.backends()
+	first, late := c.all[0], c.all[1]
+	old, recent := &Job{Kind: KindCrawl, Month: "2016-08"}, &Job{Kind: KindCrawl, Month: "2024-01"}
+	if !c.preferred(old, first) || c.preferred(old, late) || c.preferred(recent, first) || !c.preferred(recent, late) {
+		t.Fatal("months not given to the right server")
+	}
+	// the later server busy: the first one still leaves its months alone
+	c.jobs = []*Job{{Kind: KindCrawl, Month: "2024-02", State: StateRunning, Server: "new"}}
+	if c.preferred(recent, first) {
+		t.Fatal("the first server read a month after its index_until")
+	}
+	c.jobs = nil
+	c.Now = func() time.Time { return time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC) }
+	if _, err := c.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2025-03"}); err == nil || !strings.Contains(err.Error(), "index_until") {
+		t.Fatalf("a month no server reads: %v", err)
+	}
+	jobs, err := c.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2024"})
+	if err != nil || len(jobs) != 12 {
+		t.Fatalf("2024: %d jobs, %v", len(jobs), err)
+	}
+	if jobs, _ := c.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2025"}); len(jobs) != 0 {
+		t.Fatalf("2025: %d jobs", len(jobs))
+	}
+	// a queue of an earlier configuration: its months after 2024 are left out
+	q := filepath.Join(t.TempDir(), "q.json")
+	os.WriteFile(q, []byte(`[{"kind":"crawl","group":"alt.binaries.test","month":"2025-01"},{"kind":"crawl","group":"alt.binaries.test","month":"2016-08"}]`), 0o600)
+	c2 := NewCrawler(st, nntp.Config{}, "old", 4, nil)
+	c2.Until, c2.More, c2.QueueFile = "2023-08", []*Backend{{Host: "new", From: "2023-09", Until: "2024-12"}}, q
+	if n := c2.LoadQueue(); n != 1 {
+		t.Fatalf("%d jobs read back", n)
+	}
+}
+
 // TestCrawlQueueKept: the queue outlives a restart of the index: jobs waiting and paused
 // come back as they were, a job running when the index ends runs again, and jobs over
 // leave the file.

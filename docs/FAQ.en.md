@@ -874,15 +874,18 @@ numbers and `true`/`false` without.
 | `hours`, `forward_hours` | `30`, `12` | hours before and after the date of the link (the old default of 72 and 72 is changed to 30 and 12 once; other values stay) |
 | `date_cache` | `true` | remembers where each day starts in a group |
 | `header_index` | `true` | adds the post names a search reads to the local index |
-| `index` | `false` | only `[directsearch.<name>]`: this server reads for the local index too (the first server always does) |
+| `index` | `true` in `[directsearch]`, else `false` | this server reads for the local index. The first server with `index = true` also maps the months and fetches the list of groups |
 | `index_budget_mb` | `0` | the most MB this server reads for the index in one run of it (`0` = no limit) |
 | `index_from` | – | month `YYYY-MM`: the index reads the months from this one on on this server, earlier ones never |
-| `index_chunk` | `20000` | articles one request of the index asks this server for; smaller (`5000`) can be much faster on a server that answers old months slowly. Not taken over from `[directsearch]` |
-| `index_compress` | `true` | the index reads this server's headers compressed; `false` reads them plain: about 6.5 times the data but half the CPU a header. Worth it only on a very wide line next to the server (a data centre) when the cores are the limit. Not taken over from `[directsearch]` |
+| `index_until` | – | month `YYYY-MM`: the index reads the months up to this one on this server, later ones never (another server reads them) |
+| `index_chunk` | `20000` | articles one request of the index asks this server for; smaller (`5000`) can be much faster on a server that answers old months slowly. |
+| `index_compress` | `true` | the index reads this server's headers compressed; `false` reads them plain: about 6.5 times the data but half the CPU a header. Worth it only on a very wide line next to the server (a data centre) when the cores are the limit |
 | `dates_as` | – | host whose date points this server uses (two host names of one provider with the same article numbers). Mostly not needed: the index finds out by itself, from the article ranges of both servers and from the date points (`dates/same-numbering.txt`) |
 
-A further server takes everything but `host`, `username` and `password` from
-`[directsearch]`, see [Several servers](#several-servers).
+Every key means the same in every section. A further server takes from `[directsearch]`
+only the connection and the search (`port`, `ssl`, `connections`, `hours`, `forward_hours`,
+`date_cache`, `header_index`), never `host`, the login, the `index…` keys and `dates_as`; see
+[Several servers](#several-servers).
 
 ## Several servers
 
@@ -894,7 +897,13 @@ in the messages: "Searching Direct search (block) …". Any number of servers is
 else comes from `[directsearch]`: `port`, `ssl`, `connections`, `hours`, `forward_hours`,
 `date_cache`, `header_index`. Whatever the server needs differently
 goes into its section. User name and password are deliberately *not* taken over: they
-belong to each provider.
+belong to each provider, and so do the `index…` keys and `dates_as`.
+
+**Which server reads for the index?** Each one with `index = true`; `[directsearch]` does
+unless it says otherwise. The order of the search does not matter here: `[directsearch]`
+can be searched first and still read only old months (`index_until`) or nothing at all
+(`index = false`) for the index. For example, a provider with a long retention reads up to
+`index_until = 2023-08`, a fast second one from `index_from = 2023-09`.
 
 **In which order are they searched?** In the order of `order` under `[sources]`. Every
 further server has to be listed there, so you decide which server is asked first and which

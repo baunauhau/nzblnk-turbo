@@ -145,13 +145,18 @@ type DirectSearch struct {
 	ForwardHours int // and after it
 	DateCache    bool
 	HeaderIndex  bool
-	// Index: a further server reads for the local index too (the first one always does);
-	// IndexBudgetMB: the most it reads in one run of the index (0 = no limit)
+	// Index: the server reads for the local index ([directsearch]: on unless index = false,
+	// further servers: off unless index = true); the first one that does also maps the
+	// months and lists the groups. IndexBudgetMB: the most it reads in one run of the index
+	// (0 = no limit). The index keys are each server's own: never taken from [directsearch].
 	Index         bool
 	IndexBudgetMB int
 	// IndexFrom (YYYY-MM, "" = none): the index reads the months from this one on only on
 	// this server, the earlier ones never (its overview reaches back only so far)
 	IndexFrom string
+	// IndexUntil (YYYY-MM, "" = none): the index never reads the months after this one on
+	// this server (another server reads them)
+	IndexUntil string
 	// IndexChunk: the articles one request of the index asks for on this server (0 = the
 	// default, 20,000); some servers answer old months faster in smaller requests
 	IndexChunk int
@@ -207,7 +212,7 @@ func Default() Config {
 		Check:   Check{MaxMissingSegmentsPercent: 1, MaxMissingFiles: 1, Merge: true},
 		Sources: []string{"nzbindex", "binsearch", "directsearch"},
 		DirectSearch: DirectSearch{Source: "directsearch", Port: 563, SSL: true, Connections: 20, Hours: 30, ForwardHours: 12,
-			DateCache: true, HeaderIndex: true, IndexCompress: true},
+			DateCache: true, HeaderIndex: true, Index: true, IndexCompress: true},
 	}
 }
 
@@ -311,7 +316,7 @@ func Load(path string) (Config, error) {
 		}
 		s := c.DirectSearch
 		s.Source, s.Host, s.Username, s.Password = sec, "", "", ""
-		s.Index, s.IndexBudgetMB, s.IndexFrom, s.IndexChunk, s.DatesAs = false, 0, "", 0, "" // the server's own choice
+		s.Index, s.IndexBudgetMB, s.IndexFrom, s.IndexUntil, s.IndexChunk, s.DatesAs = false, 0, "", "", 0, "" // the server's own choice
 		s.IndexCompress = true
 		r.server(sec, &s)
 		c.MoreServers = append(c.MoreServers, s)

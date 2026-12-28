@@ -248,8 +248,28 @@ func TestMoreServers(t *testing.T) {
 	if b, a := c.MoreServers[0], c.MoreServers[1]; c.DirectSearch.IndexCompress || !b.IndexCompress || a.IndexCompress {
 		t.Fatalf("index_compress: main %v b %v a %v", c.DirectSearch.IndexCompress, b.IndexCompress, a.IndexCompress)
 	}
-	if d, _ := Load(write(t, "[directsearch]\nhost = news.example.com\n")); !d.DirectSearch.IndexCompress {
-		t.Fatal("index_compress is on by default")
+	if d, _ := Load(write(t, "[directsearch]\nhost = news.example.com\n")); !d.DirectSearch.IndexCompress || !d.DirectSearch.Index {
+		t.Fatal("index and index_compress are on by default in [directsearch]")
+	}
+	// every section the same keys: [directsearch] may leave the index or read only some
+	// months, a further server reads the rest; none of it is inherited
+	c, err = Load(write(t, "[directsearch]\nhost = news.example.com\nindex = true\nindex_until = 2023-08\nindex_budget_mb = 700\ndates_as = alt.example.com\n"+
+		"[directsearch.b]\nhost = b.example.com\nindex = true\nindex_from = 2023-09\n[directsearch.c]\nhost = c.example.com\n"+
+		"[directsearch.d]\nhost = d.example.com\nindex = true\nindex_until = soon\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d, b, cc := c.DirectSearch, c.MoreServers[0], c.MoreServers[1]; !d.Index || d.IndexUntil != "2023-08" || d.IndexBudgetMB != 700 ||
+		b.IndexUntil != "" || b.IndexFrom != "2023-09" || cc.Index || cc.IndexBudgetMB != 0 || cc.DatesAs != "" || c.MoreServers[2].IndexUntil != "" {
+		t.Fatalf("index keys: %+v %+v %+v", d, b, cc)
+	}
+	if c2, err := Load(write(t, c.Text())); err != nil || !reflect.DeepEqual(c2.DirectSearch, c.DirectSearch) || !reflect.DeepEqual(c2.MoreServers, c.MoreServers) {
+		t.Fatalf("round trip %v\n%+v\n%+v", err, c2.DirectSearch, c.DirectSearch)
+	}
+	if c, err := Load(write(t, "[directsearch]\nhost = news.example.com\nindex = false\n")); err != nil || c.DirectSearch.Index {
+		t.Fatalf("index = false in [directsearch]: %v", err)
+	} else if c2, _ := Load(write(t, c.Text())); c2.DirectSearch.Index {
+		t.Fatal("index = false not written")
 	}
 
 	// written and read again: the same servers

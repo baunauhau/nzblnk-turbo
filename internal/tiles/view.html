@@ -684,21 +684,25 @@ function renderSettings() {
   h += '<div class="sbox"><h3>News servers</h3>';
   if (!S.servers || !S.servers.length) h += '<div class="dim">No news server in the configuration: the index cannot read.</div>';
   else {
+    if (!S.servers.some(s => s.index)) h += '<div class="dim">No server reads for the index (index = false everywhere): the index can only be looked at.</div>';
     h += '<table class="stab"><tr><th>section</th><th>server</th><th>connections</th><th>reads for the index</th><th>request size</th><th>measured here (headers/s)</th></tr>';
     const hints = [];
     for (const s of S.servers) {
       const sp = serverSpeed(s.host), f = v => v ? `~${num(v)}` : '–';
-      const idx = s.first ? 'always (first server)' : s.index ? 'yes' + (s.index_from ? `, from ${esc(s.index_from)}` : '') + (s.index_budget_mb ? `, ${s.index_budget_mb} MB a run` : '') : '<span class="dim">no</span>';
+      const span = s.index_from && s.index_until ? `, ${esc(s.index_from)} to ${esc(s.index_until)}` : s.index_from ? `, from ${esc(s.index_from)}` : s.index_until ? `, up to ${esc(s.index_until)}` : '';
+      const idx = s.index ? 'yes' + span + (s.index_budget_mb ? `, ${s.index_budget_mb} MB a run` : '') + (s.first ? ' <span class="dim">(first: maps, lists the groups)</span>' : '') : '<span class="dim">no</span>';
       h += `<tr><td>${k('[' + s.section + ']')}</td><td>${esc(s.host)}:${s.port}${s.ssl ? ' (TLS)' : ''}</td><td>${s.connections}</td><td>${idx}</td>` +
         `<td>${s.index_chunk ? num(s.index_chunk) : `${num(S.search.default_chunk)} <span class="dim">(default)</span>`}${s.index_plain ? ' · uncompressed' : ''}</td>` +
         `<td>older than 2 years ${f(sp.old)} · newer ${f(sp.new)}</td></tr>`;
-      if ((s.first || s.index) && !s.index_chunk && sp.old && sp.old < 150e3)
+      if (s.index && !s.index_chunk && sp.old && sp.old < 150e3)
         hints.push(`${esc(s.host)} answers old months slowly (~${num(sp.old)} headers/s): ${k('index_chunk = 5000')} in ${k('[' + s.section + ']')} read such a server about 1.8 times as fast in a test.`);
       if (s.index_chunk && s.index_chunk < 5000)
         hints.push(`${k('index_chunk = ' + s.index_chunk)} on ${esc(s.host)}: below about 5,000 a fast server gets slower (more requests, each with its round trip).`);
-      if (!s.first && !s.index)
+      if (s.index_from && s.index_until && s.index_from > s.index_until)
+        hints.push(`${k('index_from')} after ${k('index_until')} in ${k('[' + s.section + ']')}: ${esc(s.host)} reads no month for the index.`);
+      if (!s.index)
         hints.push(`${esc(s.host)} only searches: ${k('index = true')} in ${k('[' + s.section + ']')} lets it read for the index too, on its own connections.`);
-      if (!s.first && s.index && !s.index_from && sp.new && sp.old === 0)
+      if (s.index && !s.index_from && S.servers.filter(o => o.index).length > 1 && sp.new && sp.old === 0)
         hints.push(`${esc(s.host)} has read only newer months so far; if its group overview reaches back only so far, ${k('index_from = YYYY-MM')} keeps older months away from it.`);
     }
     h += '</table>' + hints.map(x => `<div class="hint">${x}</div>`).join('');

@@ -124,11 +124,15 @@ func (r *reader) server(sec string, d *DirectSearch) {
 	r.bool(sec, "index", &d.Index)
 	r.int(sec, "index_budget_mb", &d.IndexBudgetMB)
 	r.str(sec, "index_from", &d.IndexFrom)
+	r.str(sec, "index_until", &d.IndexUntil)
 	r.int(sec, "index_chunk", &d.IndexChunk)
 	r.bool(sec, "index_compress", &d.IndexCompress)
 	r.str(sec, "dates_as", &d.DatesAs)
 	if _, err := time.Parse("2006-01", d.IndexFrom); err != nil {
 		d.IndexFrom = "" // not a month: no preference
+	}
+	if _, err := time.Parse("2006-01", d.IndexUntil); err != nil {
+		d.IndexUntil = ""
 	}
 }
 

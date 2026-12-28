@@ -38,9 +38,10 @@ type settingServer struct {
 	Port        int    `json:"port"`
 	SSL         bool   `json:"ssl"`
 	Connections int    `json:"connections"`
-	First       bool   `json:"first"` // [directsearch]: always reads for the index
-	Index       bool   `json:"index"` // reads for the index (the first one always)
+	First       bool   `json:"first"` // the first server that reads for the index: it maps and lists the groups
+	Index       bool   `json:"index"` // reads for the index
 	IndexFrom   string `json:"index_from,omitempty"`
+	IndexUntil  string `json:"index_until,omitempty"`
 	IndexChunk  int    `json:"index_chunk"`           // 0 = the default
 	Plain       bool   `json:"index_plain,omitempty"` // index_compress = false
 	BudgetMB    int    `json:"index_budget_mb"`
@@ -76,20 +77,16 @@ func (env Env) settingsOf(cfgPath string) settingsView {
 	d := cfg.DirectSearch
 	v.Search = settingsSearch{Hours: d.Hours, ForwardHours: d.ForwardHours, DateCache: d.DateCache, HeaderIndex: d.HeaderIndex,
 		DefaultChunk: tiles.DefaultChunk}
-	server := func(s config.DirectSearch, first bool) settingServer {
-		return settingServer{Section: s.Source, Host: s.Host, Port: s.Port, SSL: s.SSL, Connections: s.Connections, First: first,
-			Index: first || s.Index, IndexFrom: s.IndexFrom, IndexChunk: s.IndexChunk, Plain: !s.IndexCompress, BudgetMB: s.IndexBudgetMB, DatesAs: s.DatesAs}
-	}
-	if d.Host != "" {
-		s := server(d, true)
-		s.Section = "directsearch"
-		s.IndexFrom, s.BudgetMB = "", 0 // the first server reads every month, without a budget
-		v.Servers = append(v.Servers, s)
-	}
-	for _, s := range cfg.MoreServers {
-		if s.Host != "" {
-			v.Servers = append(v.Servers, server(s, false))
+	first := true
+	for _, s := range cfg.Servers() {
+		if s.Host == "" {
+			continue
 		}
+		reads := s.Index
+		v.Servers = append(v.Servers, settingServer{Section: s.Source, Host: s.Host, Port: s.Port, SSL: s.SSL, Connections: s.Connections,
+			First: reads && first, Index: reads, IndexFrom: s.IndexFrom, IndexUntil: s.IndexUntil, IndexChunk: s.IndexChunk,
+			Plain: !s.IndexCompress, BudgetMB: s.IndexBudgetMB, DatesAs: s.DatesAs})
+		first = first && !reads
 	}
 	return v
 }

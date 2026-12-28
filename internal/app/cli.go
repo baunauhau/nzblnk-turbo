@@ -1108,10 +1108,20 @@ func (env Env) indexView(ctx context.Context, cfgPath string, port int, debug bo
 		u.Info("Converted the old header index: %d names of %d groups (%d left out: no date known near them)",
 			rep.Names, rep.Groups, rep.Undated)
 	}
-	// reading from the news server: the first server of the direct search
+	// reading from the news servers: every server section with index on (each the same
+	// keys); the first of them also maps the months and lists the groups
 	var cr *tiles.Crawler
-	if cfg, err := config.Load(cfgPath); err == nil && cfg.DirectSearch.Host != "" {
-		d := cfg.DirectSearch
+	var idx []config.DirectSearch
+	cfg, cfgErr := config.Load(cfgPath)
+	if cfgErr == nil {
+		for _, s := range cfg.Servers() {
+			if s.Index && s.Host != "" {
+				idx = append(idx, s)
+			}
+		}
+	}
+	if len(idx) > 0 {
+		d := idx[0]
 		datesDir := filepath.Join(env.Dirs.Cache, "dates")
 		datesAs := map[string]string{} // host -> the host whose date points it uses
 		for _, s := range cfg.Servers() {
@@ -1126,9 +1136,9 @@ func (env Env) indexView(ctx context.Context, cfgPath string, port int, debug bo
 				return index.OpenDates(datesDir, server, datesAs[server])
 			})
 		cr.Share = env.Dirs.Cache
-		cr.Chunk = d.IndexChunk
-		if !d.IndexCompress {
-			u.Info("The index reads the headers of %s uncompressed (index_compress = false)", d.Host)
+		cr.Chunk, cr.Budget, cr.From, cr.Until = d.IndexChunk, int64(d.IndexBudgetMB)<<20, d.IndexFrom, d.IndexUntil
+		if d.Source != "directsearch" || indexLimits(d) != "" {
+			u.Info("The index reads from %s (%d connections%s)", d.Source, d.Connections, indexLimits(d))
 		}
 		// the servers whose date points are of use here: those configured, and the ones with
 		// the same numbering (dates_as, same-numbering.txt)
@@ -1164,32 +1174,21 @@ func (env Env) indexView(ctx context.Context, cfgPath string, port int, debug bo
 				lg.Info("index start", "version", env.Version, "os", runtime.GOOS, "server", d.Host, "connections", d.Connections, "chunk", d.IndexChunk, "compress", d.IndexCompress)
 			}
 		}
-		// further servers with index = true read as well (reads only; maps where asked)
-		for _, s := range cfg.MoreServers {
-			if s.Index && s.Host != "" {
-				cr.More = append(cr.More, &tiles.Backend{NNTP: nntp.Config{Addr: net.JoinHostPort(s.Host, strconv.Itoa(s.Port)), TLS: s.SSL,
-					User: s.Username, Pass: s.Password, Compress: s.IndexCompress, DialTimeout: 20 * time.Second}, Host: s.Host,
-					MaxConns: s.Connections, Budget: int64(s.IndexBudgetMB) << 20, From: s.IndexFrom, Chunk: s.IndexChunk})
-				budget := "no limit"
-				if s.IndexBudgetMB > 0 {
-					budget = fmt.Sprintf("at most %d MB", s.IndexBudgetMB)
-				}
-				if s.IndexFrom != "" {
-					budget += ", the months from " + s.IndexFrom + " on"
-				}
-				if s.IndexChunk > 0 {
-					budget += fmt.Sprintf(", requests of %d articles", s.IndexChunk)
-				}
-				if !s.IndexCompress {
-					budget += ", headers uncompressed"
-				}
-				u.Info("The index reads from %s too (%d connections, %s)", s.Source, s.Connections, budget)
-			}
+		// the other servers with index on read as well (reads only; maps where asked)
+		for _, s := range idx[1:] {
+			cr.More = append(cr.More, &tiles.Backend{NNTP: nntp.Config{Addr: net.JoinHostPort(s.Host, strconv.Itoa(s.Port)), TLS: s.SSL,
+				User: s.Username, Pass: s.Password, Compress: s.IndexCompress, DialTimeout: 20 * time.Second}, Host: s.Host,
+				MaxConns: s.Connections, Budget: int64(s.IndexBudgetMB) << 20, From: s.IndexFrom, Until: s.IndexUntil, Chunk: s.IndexChunk})
+			u.Info("The index reads from %s too (%d connections%s)", s.Source, s.Connections, indexLimits(s))
 		}
 		// a downloader on the same provider is never paused for hours of reading: the
-		// reads take only the connections it leaves
+		// reads on each server take only the connections it leaves there
 		if dl := downloaderFor(cfg); dl != nil {
-			cr.Others = cachedOthers(ctx, newDownloaderGate(dl, false, logging.Discard()), d.Host, 15*time.Second)
+			gate := newDownloaderGate(dl, false, logging.Discard())
+			cr.Others = cachedOthers(ctx, gate, d.Host, 15*time.Second)
+			for _, b := range cr.More {
+				b.Others = cachedOthers(ctx, gate, b.Host, 15*time.Second)
+			}
 		}
 		// what another program brings (nzblnk-indexer)
 		if env.IndexExtras != nil {
@@ -1233,7 +1232,7 @@ func (env Env) indexView(ctx context.Context, cfgPath string, port int, debug bo
 			}
 		}()
 	} else {
-		u.Warn("No news server in the configuration: the index can only be looked at, not filled")
+		u.Warn("No news server reads for the index (index = true in a server section): the index can only be looked at, not filled")
 	}
 	err := tiles.Serve(ctx, port, tiles.HandlerWith(st, env.Dirs.Cache, cr, quit, env.pageExtras(cfgPath)), func(url string) {
 		u.Info("The index is at %s (closing this window or Ctrl+C ends it)", url)
@@ -1248,6 +1247,29 @@ func (env Env) indexView(ctx context.Context, cfgPath string, port int, debug bo
 		return 1
 	}
 	return 0
+}
+
+// indexLimits: what a server's index keys limit, for the window (", ..." or "").
+func indexLimits(s config.DirectSearch) string {
+	var b strings.Builder
+	if s.IndexBudgetMB > 0 {
+		fmt.Fprintf(&b, ", at most %d MB", s.IndexBudgetMB)
+	}
+	switch {
+	case s.IndexFrom != "" && s.IndexUntil != "":
+		fmt.Fprintf(&b, ", the months %s to %s", s.IndexFrom, s.IndexUntil)
+	case s.IndexFrom != "":
+		fmt.Fprintf(&b, ", the months from %s on", s.IndexFrom)
+	case s.IndexUntil != "":
+		fmt.Fprintf(&b, ", the months up to %s", s.IndexUntil)
+	}
+	if s.IndexChunk > 0 {
+		fmt.Fprintf(&b, ", requests of %d articles", s.IndexChunk)
+	}
+	if !s.IndexCompress {
+		b.WriteString(", headers uncompressed")
+	}
+	return b.String()
 }
 
 // selfUpdate replaces the program with the newest release, if it is newer.

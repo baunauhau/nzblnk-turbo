@@ -890,15 +890,18 @@ Standardwert. Texte in Anführungszeichen, Zahlen und `true`/`false` ohne.
 | `hours`, `forward_hours` | `30`, `12` | Stunden vor bzw. nach dem Datum des Links (der alte Standard 72 und 72 wird einmal auf 30 und 12 umgestellt; andere Werte bleiben) |
 | `date_cache` | `true` | merkt sich, wo in einer Gruppe welcher Tag beginnt |
 | `header_index` | `true` | nimmt die Postnamen, die eine Suche liest, in den lokalen Index auf |
-| `index` | `false` | nur `[directsearch.<name>]`: dieser Server liest auch für den lokalen Index (der erste Server immer) |
+| `index` | `true` in `[directsearch]`, sonst `false` | dieser Server liest für den lokalen Index. Der erste Server mit `index = true` legt außerdem die Monate fest und holt die Gruppenliste |
 | `index_budget_mb` | `0` | höchstens so viele MB liest dieser Server pro Lauf des Index (`0` = ohne Grenze) |
 | `index_from` | – | Monat `JJJJ-MM`: der Index liest die Monate ab diesem auf diesem Server, frühere nie |
-| `index_chunk` | `20000` | Artikel, nach denen der Index diesen Server pro Anfrage fragt; kleiner (`5000`) kann bei einem Server, der alte Monate langsam liefert, viel schneller sein. Wird nicht aus `[directsearch]` übernommen |
-| `index_compress` | `true` | der Index liest die Header dieses Servers komprimiert; `false` liest sie unkomprimiert: etwa 6,5-mal so viele Daten, aber nur die halbe CPU pro Header. Lohnt sich nur bei sehr breiter Leitung nah am Server (Rechenzentrum), wenn die Kerne die Grenze sind. Wird nicht aus `[directsearch]` übernommen |
+| `index_until` | – | Monat `JJJJ-MM`: der Index liest die Monate bis zu diesem auf diesem Server, spätere nie (ein anderer Server liest sie) |
+| `index_chunk` | `20000` | Artikel, nach denen der Index diesen Server pro Anfrage fragt; kleiner (`5000`) kann bei einem Server, der alte Monate langsam liefert, viel schneller sein. |
+| `index_compress` | `true` | der Index liest die Header dieses Servers komprimiert; `false` liest sie unkomprimiert: etwa 6,5-mal so viele Daten, aber nur die halbe CPU pro Header. Lohnt sich nur bei sehr breiter Leitung nah am Server (Rechenzentrum), wenn die Kerne die Grenze sind |
 | `dates_as` | – | Host, dessen Datumspunkte dieser Server nutzt (zwei Hostnamen eines Anbieters mit denselben Artikelnummern). Meist unnötig: der Index erkennt das selbst, an den Artikelbereichen beider Server und an den Datumspunkten (`dates/same-numbering.txt`) |
 
-Ein weiterer Server übernimmt alles außer `host`, `username` und `password` aus
-`[directsearch]`, siehe [Mehrere Server](#mehrere-server).
+Alle Schlüssel gelten in jeder Sektion gleich. Ein weiterer Server übernimmt aus
+`[directsearch]` nur die Verbindung und die Suche (`port`, `ssl`, `connections`, `hours`,
+`forward_hours`, `date_cache`, `header_index`), nie `host`, Zugang, die `index…`-Schlüssel
+und `dates_as`; siehe [Mehrere Server](#mehrere-server).
 
 ## Mehrere Server
 
@@ -911,7 +914,13 @@ Beliebig viele Server sind möglich.
 andere übernimmt sie aus `[directsearch]`: `port`, `ssl`, `connections`, `hours`,
 `forward_hours`, `date_cache`, `header_index`. Was der Server anders
 braucht, schreibst du in seine Sektion. Benutzername und Passwort werden bewusst *nicht*
-übernommen: sie gehören zum jeweiligen Anbieter.
+übernommen: sie gehören zum jeweiligen Anbieter, ebenso die Schlüssel `index…` und `dates_as`.
+
+**Welcher Server liest für den Index?** Jeder mit `index = true`, bei `[directsearch]` ist
+das ohne Angabe so. Die Reihenfolge der Suche ist davon unabhängig: `[directsearch]` kann
+als erster gesucht werden und trotzdem nur alte Monate (`index_until`) oder gar nicht
+(`index = false`) für den Index lesen. Beispiel: ein Anbieter mit langer Vorhaltezeit liest
+bis `index_until = 2023-08`, ein schneller zweiter ab `index_from = 2023-09`.
 
 **In welcher Reihenfolge wird gesucht?** In der von `order` unter `[sources]`. Jeder
 weitere Server muss dort stehen. So entscheidest du selbst, welcher Server zuerst gefragt

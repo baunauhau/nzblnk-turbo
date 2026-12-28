@@ -122,7 +122,7 @@ forward_hours = %d
 # index): faster next time
 date_cache = %s
 header_index = %s
-%s`, q(c.General.Target), c.General.SuccessWait, c.General.ErrorWait, b(c.General.Debug), b(c.General.FoundLog), b(c.General.PauseDownloader),
+%s%s`, q(c.General.Target), c.General.SuccessWait, c.General.ErrorWait, b(c.General.Debug), b(c.General.FoundLog), b(c.General.PauseDownloader),
 		b(c.General.ChooseCategory), c.General.ChooseSeconds, c.General.DateSeconds,
 		q(c.Folder.Path), b(c.Folder.CategoryFolder), b(c.Folder.PasswordInName),
 		q(c.SABnzbd.Host), c.SABnzbd.Port, b(c.SABnzbd.SSL), b(c.SABnzbd.SkipCheck), q(c.SABnzbd.APIKey),
@@ -137,7 +137,7 @@ header_index = %s
 		q(c.DirectSearch.Host), c.DirectSearch.Port, b(c.DirectSearch.SSL), q(c.DirectSearch.Username), q(c.DirectSearch.Password),
 		c.DirectSearch.Connections, c.DirectSearch.Hours, c.DirectSearch.ForwardHours,
 		b(c.DirectSearch.DateCache), b(c.DirectSearch.HeaderIndex),
-		c.moreServersText())
+		c.DirectSearch.indexText(true), c.moreServersText())
 }
 
 // categoriesText: the categories, or commented examples when there are none.
@@ -177,18 +177,41 @@ func (c Config) moreServersText() string {
 			q(d.Host), d.Port, d.SSL, q(d.Username), q(d.Password), d.Connections)
 		fmt.Fprintf(&b, "hours = %d\nforward_hours = %d\ndate_cache = %t\nheader_index = %t\n",
 			d.Hours, d.ForwardHours, d.DateCache, d.HeaderIndex)
-		if d.Index {
-			fmt.Fprintf(&b, "index = true\nindex_budget_mb = %d\n", d.IndexBudgetMB)
-			if d.IndexFrom != "" {
-				fmt.Fprintf(&b, "index_from = %s\n", d.IndexFrom)
-			}
-			if d.IndexChunk > 0 {
-				fmt.Fprintf(&b, "index_chunk = %d\n", d.IndexChunk)
-			}
-			if !d.IndexCompress {
-				b.WriteString("index_compress = false\n")
-			}
+		b.WriteString(d.indexText(false))
+	}
+	return b.String()
+}
+
+// indexText: the server's index keys (each server's own, the same in every section); main:
+// it is [directsearch], where index is on unless it says otherwise.
+func (d DirectSearch) indexText(main bool) string {
+	var b strings.Builder
+	if !d.Index {
+		if main {
+			b.WriteString("index = false\n")
 		}
+	} else {
+		if !main {
+			b.WriteString("index = true\n")
+		}
+		if d.IndexBudgetMB > 0 || !main {
+			fmt.Fprintf(&b, "index_budget_mb = %d\n", d.IndexBudgetMB)
+		}
+		if d.IndexFrom != "" {
+			fmt.Fprintf(&b, "index_from = %s\n", d.IndexFrom)
+		}
+		if d.IndexUntil != "" {
+			fmt.Fprintf(&b, "index_until = %s\n", d.IndexUntil)
+		}
+		if d.IndexChunk > 0 {
+			fmt.Fprintf(&b, "index_chunk = %d\n", d.IndexChunk)
+		}
+		if !d.IndexCompress {
+			b.WriteString("index_compress = false\n")
+		}
+	}
+	if d.DatesAs != "" {
+		fmt.Fprintf(&b, "dates_as = \"%s\"\n", d.DatesAs)
 	}
 	return b.String()
 }

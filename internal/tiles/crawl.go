@@ -125,6 +125,9 @@ type Backend struct {
 	// From (YYYY-MM, "" = none): reads of the months from this one on run on this server
 	// (while its budget lasts), earlier ones never: its overview reaches back only so far
 	From string
+	// Until (YYYY-MM, "" = none): reads of the months after this one never run on this
+	// server (another one reads them)
+	Until string
 	// Chunk: the articles one request of a read asks for (0 = 20,000); some servers answer
 	// smaller requests much faster when they fetch old months from slow storage
 	Chunk int
@@ -166,7 +169,10 @@ type Crawler struct {
 	// MaxConns: the most connections a job may use (the plan's limit for this program)
 	MaxConns int
 	Chunk    int // as Backend.Chunk, for the first server
-	Now      func() time.Time
+	// Budget, From, Until: as in Backend, for the first server
+	Budget      int64
+	From, Until string
+	Now         func() time.Time
 	// Share, if set, is the cache folder where searches from links mark themselves (package
 	// share): while one runs on Host, jobs use only YieldConns connections
 	Share      string
@@ -371,7 +377,16 @@ func (c *Crawler) Add(s JobSpec) ([]Job, error) {
 	if s.Kind == KindDays {
 		add(&Job{Kind: KindDays, Group: s.Group, Month: s.Span, Server: s.Server})
 	}
+	var left []Job
 	for _, cj := range crawl {
+		if c.readable(cj.Month) {
+			left = append(left, cj)
+		}
+	}
+	if len(crawl) > 0 && len(left) == 0 {
+		return nil, errors.New("no server reads these months for the index (index_from, index_until)")
+	}
+	for _, cj := range left {
 		kind := KindCrawl
 		if s.Kind == KindCheck {
 			kind = s.Kind
@@ -745,6 +760,9 @@ func (c *Crawler) LoadQueue() int {
 		if x.Group == "" || !validKind(x.Kind) && c.extraOf(x.Kind) == nil {
 			continue
 		}
+		if readLane(x.Kind) && !c.readable(x.Month) {
+			continue // no server reads the month any more
+		}
 		if x.Server != "" && c.extraOf(x.Kind) == nil && (c.backendOf(x.Server) == nil || readLane(x.Kind)) {
 			x.Server = "" // a read runs on any server; a server no longer set up: the first one
 		}
@@ -793,7 +811,8 @@ func (c *Crawler) backends() []*Backend {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.all == nil {
-		first := &Backend{NNTP: c.NNTP, Host: c.Host, MaxConns: c.MaxConns, Chunk: c.Chunk, Others: c.Others, primary: true, conns: &c.conns, wake: c.wake}
+		first := &Backend{NNTP: c.NNTP, Host: c.Host, MaxConns: c.MaxConns, Chunk: c.Chunk, Others: c.Others, Budget: c.Budget,
+			From: c.From, Until: c.Until, primary: true, conns: &c.conns, wake: c.wake}
 		c.all = append([]*Backend{first}, c.More...)
 		for _, b := range c.all {
 			b.NNTP.Counter = &b.read
@@ -1018,16 +1037,31 @@ func (c *Crawler) preferred(j *Job, b *Backend) bool {
 	if !readLane(j.Kind) {
 		return true
 	}
-	if b.From != "" && j.Month < b.From {
+	if !b.reads(j.Month) {
 		return false
 	}
 	var best *Backend
 	for _, o := range c.all {
-		if o.From != "" && j.Month >= o.From && !o.over() && (best == nil || o.From > best.From) {
+		if o.From != "" && o.reads(j.Month) && !o.over() && (best == nil || o.From > best.From) {
 			best = o
 		}
 	}
 	return best == nil || best == b || c.reading(best)
+}
+
+// reads: the server may read the month (index_from, index_until).
+func (b *Backend) reads(month string) bool {
+	return (b.From == "" || month >= b.From) && (b.Until == "" || month <= b.Until)
+}
+
+// readable: some server may read the month. After backends.
+func (c *Crawler) readable(month string) bool {
+	for _, b := range c.all {
+		if b.reads(month) {
+			return true
+		}
+	}
+	return false
 }
 
 // reading: the server's read lane runs a job now. Under c.mu.

@@ -35,4 +35,11 @@ func TestSettingsNoSecrets(t *testing.T) {
 		s.First || !s.Index || s.IndexFrom != "2023-09" || s.IndexChunk != 0 || s.Section != "directsearch.second" {
 		t.Fatalf("servers %+v", v.Servers)
 	}
+	// the main server leaves the index: the first one that reads maps (and shows so)
+	os.WriteFile(cfg, []byte("[directsearch]\nhost = \"news.example.com\"\nindex = false\n"+
+		"[directsearch.second]\nhost = \"other.example.com\"\nindex = true\nindex_until = 2023-08\n"), 0o600)
+	v = env.settingsOf(cfg)
+	if f, s := v.Servers[0], v.Servers[1]; f.First || f.Index || !s.First || !s.Index || s.IndexUntil != "2023-08" {
+		t.Fatalf("servers %+v", v.Servers)
+	}
 }
