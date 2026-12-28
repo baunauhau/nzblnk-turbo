@@ -1506,8 +1506,30 @@ func (c *Crawler) crawl(ctx context.Context, pl *pool.Pool, dc search.DateCache,
 	var ranges []nntp.Range
 	var owner []int
 	pending := map[int]int{}
-	var empty uint64
+	var empty, gone uint64
+	// older: this server has no article from before t (its oldest article, probed at the
+	// group's start, is dated at or after t). A day that ends so is older than the server
+	// keeps: it is not read here (a read found only the first article of the group and
+	// marked the day as read, empty), another server may have it. A day that only starts
+	// so is read (the first day of a new group is whole), and the note says so.
+	var oldest time.Time
+	var partly uint64
+	older := func(t time.Time) bool {
+		b, ok := at[t]
+		if ok && b.Low.Article <= info.First && !b.Low.Date.IsZero() && !b.Low.Date.Before(t) {
+			oldest = b.Low.Date
+			return true
+		}
+		return false
+	}
 	for _, d := range want {
+		if older(day(d + 1)) {
+			gone |= 1 << (d - 1)
+			continue
+		}
+		if older(day(d)) {
+			partly |= 1 << (d - 1)
+		}
 		a0, a1 := from(day(d)), upto(day(d+1))
 		if a1 < a0 {
 			empty |= 1 << (d - 1)
@@ -1518,6 +1540,17 @@ func (c *Crawler) crawl(ctx context.Context, pl *pool.Pool, dc search.DateCache,
 			owner = append(owner, d)
 			pending[d]++
 		}
+	}
+	// the note on days older than the server keeps (not read), or begun before it (read)
+	goneNote := ""
+	if gone != 0 {
+		goneNote += fmt.Sprintf("; %s: older than this server keeps (its oldest article is from %s), not read", dayList(gone), oldest.UTC().Format("2006-01-02 15:04"))
+	}
+	if partly != 0 {
+		goneNote += fmt.Sprintf("; %s: begins before this server's oldest article (%s)", dayList(partly), oldest.UTC().Format("2006-01-02 15:04"))
+	}
+	if len(ranges) == 0 && empty == 0 && gone != 0 {
+		return strings.TrimPrefix(goneNote, "; "), nil
 	}
 	var total int64
 	for _, r := range ranges {
@@ -1592,7 +1625,7 @@ func (c *Crawler) crawl(ctx context.Context, pl *pool.Pool, dc search.DateCache,
 	if putErr != nil {
 		return "", putErr
 	}
-	return fmt.Sprintf("%s: %d names (%d seen once, in the first part of a file) from %s articles", dayList(done|empty), kept, ones, short(int(p.read.Load()))), nil
+	return fmt.Sprintf("%s: %d names (%d seen once, in the first part of a file) from %s articles", dayList(done|empty), kept, ones, short(int(p.read.Load()))) + goneNote, nil
 }
 
 // slotPoints: a date point for each slot of the date cache (index.SlotHours) the lines

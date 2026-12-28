@@ -1071,3 +1071,36 @@ func runCrawler(t *testing.T, ctx context.Context, cr *Crawler) {
 		}
 	})
 }
+
+// TestCrawlOlderThanServer: a month before the group's oldest article on the server (it
+// keeps no older ones) is not marked read: another server may have it. The first day of
+// the group, begun before its oldest article, is read and the note says so.
+func TestCrawlOlderThanServer(t *testing.T) {
+	cr, st := crawlServer(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	runCrawler(t, ctx, cr)
+	if _, err := cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016-07"}); err != nil {
+		t.Fatal(err)
+	}
+	j := waitJobs(t, cr)[0]
+	if j.State != StateDone || !strings.Contains(j.Note, "days 1-31: older than this server keeps (its oldest article is from 2016-08-01 ") || j.Read != 0 {
+		t.Fatalf("%+v", j)
+	}
+	if d := DaysRead(st, "alt.binaries.test", "2016-07"); d != 0 {
+		t.Fatalf("days %b marked read", d)
+	}
+	if have, _ := st.Shared(); len(have) != 0 {
+		t.Fatalf("offered to the network: %+v", have)
+	}
+	if _, err := cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: "2016-08-01"}); err != nil {
+		t.Fatal(err)
+	}
+	j = waitJobs(t, cr)[1]
+	if j.State != StateDone || j.Read == 0 || !strings.Contains(j.Note, "day 1: begins before this server's oldest article") {
+		t.Fatalf("%+v", j)
+	}
+	if d := DaysRead(st, "alt.binaries.test", "2016-08"); d != 1 {
+		t.Fatalf("days %b", d)
+	}
+}
