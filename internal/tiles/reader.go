@@ -141,6 +141,9 @@ func readChunks(ctx context.Context, pl *pool.Pool, group string, ranges []nntp.
 			if len(todo) > 0 {
 				pt := todo[0]
 				todo = todo[1:]
+				if len(todo) == 0 {
+					p.atTail() // the next job may start
+				}
 				pt.copies++
 				if pt.start.IsZero() {
 					pt.start = time.Now()

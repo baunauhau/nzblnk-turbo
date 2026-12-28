@@ -149,3 +149,48 @@ func TestLargestGroups(t *testing.T) {
 		t.Fatalf("from the file: %+v", l)
 	}
 }
+
+// TestOverlap: when the parts of a read are all handed out, the next read starts while
+// its last requests run; both end done.
+func TestOverlap(t *testing.T) {
+	cr, _, _ := crawlServer2(t, testkit.Faults{DelayFor: func(_, cmd string, first, last int) time.Duration {
+		if cmd == "XOVER" {
+			return 300 * time.Millisecond
+		}
+		return 0
+	}})
+	for _, d := range []string{"2016-08-03", "2016-08-04"} {
+		if _, err := cr.Add(JobSpec{Kind: KindCrawl, Group: "alt.binaries.test", Span: d}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go cr.Run(ctx)
+	most := 0
+	deadline := time.Now().Add(60 * time.Second)
+	for time.Now().Before(deadline) {
+		running, over := 0, 0
+		for _, j := range cr.Jobs() {
+			switch j.State {
+			case StateRunning:
+				running++
+			case StateDone, StateFailed, StateCancelled:
+				over++
+			}
+		}
+		most = max(most, running)
+		if over == 2 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	for _, j := range cr.Jobs() {
+		if j.State != StateDone {
+			t.Fatalf("%+v", j)
+		}
+	}
+	if most < 2 {
+		t.Fatal("the second read did not start before the first ended")
+	}
+}

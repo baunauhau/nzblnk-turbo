@@ -200,8 +200,18 @@ type Crawler struct {
 type progress struct {
 	read, total, names atomic.Int64
 	lines              *atomic.Int64 // the crawler's count of all lines read (nil: none)
-	yielding           atomic.Bool
-	limited            atomic.Int32
+	// tail, if set, is closed when the job's parts are all handed out (atTail)
+	tail     chan struct{}
+	tailOnce sync.Once
+	yielding atomic.Bool
+	limited  atomic.Int32
+}
+
+// atTail: the job hands out no more parts; its last requests run.
+func (p *progress) atTail() {
+	if p.tail != nil {
+		p.tailOnce.Do(func() { close(p.tail) })
+	}
 }
 
 // NewCrawler returns a crawler; Run must be started for jobs to run.
@@ -853,88 +863,116 @@ func (c *Crawler) runOn(ctx context.Context, b *Backend, lane int) {
 	c.pools[pl] = b.Host
 	c.mu.Unlock()
 	defer func() { c.mu.Lock(); delete(c.pools, pl); c.mu.Unlock() }()
-	for {
-		j := c.next(b, lane)
-		if j == nil {
-			pl.DropIdle()
-			select {
-			case <-ctx.Done():
-				return
-			case <-b.wake:
-				continue
-			case <-time.After(5 * time.Second): // a budget, another server's job ending
-				continue
-			}
-		}
-		// a pause, a cancel or the end of the index stops the job (no new requests); the
-		// requests running get drainGrace to end, so their connections stay usable (a cut
-		// one is still counted by the server for a while: the next job got refused)
-		jctx, cancel := context.WithCancel(ctx)
-		hctx, hard := context.WithCancel(context.WithoutCancel(ctx))
-		stopDrain := context.AfterFunc(jctx, func() { time.AfterFunc(drainGrace, hard) })
-		jctx = withHard(jctx, hctx)
-		p := &progress{lines: &c.lines}
-		c.mu.Lock()
-		c.cancels[j.ID] = cancel
-		c.live[j.ID] = p
-		c.mu.Unlock()
+	// a read whose parts are all handed out (its last requests running, connections
+	// coming free) lets the next job start: it finds its articles while the first ends,
+	// and its requests take the connections the first gives back (one overlap at a time)
+	active, tailed := 0, false
+	var tail chan struct{} // the newest job's, nil once it came
+	ended := make(chan struct{}, 2)
+	busy := func(on bool) {
 		if lane == laneDates {
-			b.datesBusy.Store(true)
+			b.datesBusy.Store(on)
 		} else {
-			b.readBusy.Store(true)
-		}
-		c.log().Info("job start", "id", j.ID, "kind", j.Kind, "group", j.Group, "month", j.Month, "day", j.Day,
-			"again", j.Again, "server", b.Host, "lane", laneName(lane))
-		s0 := pl.Stats()
-		note, err := c.run(jctx, b, j, p, pl, lane)
-		stopDrain()
-		hard()
-		if lane == laneDates {
-			b.datesBusy.Store(false)
-		} else {
-			b.readBusy.Store(false)
-		}
-		if err != nil && jctx.Err() != nil {
-			err = context.Canceled // a cancel cuts connections: their errors mean the cancel
-		}
-		cancel()
-		c.mu.Lock()
-		j.Read, j.Total, j.Names = p.read.Load(), p.total.Load(), p.names.Load()
-		delete(c.live, j.ID)
-		delete(c.cancels, j.ID)
-		j.Ended, j.Note = c.now(), note
-		switch {
-		case j.pausing && errors.Is(err, context.Canceled):
-			j.State, j.pausing, j.Ended = StatePaused, false, time.Time{}
-			if readLane(j.Kind) {
-				j.Server = "" // a read runs on whichever server is free when it goes on
-			}
-			j.Note = "paused: the days done are in the index"
-			if j.overBudget {
-				j.State, j.overBudget = StateQueued, false // another server goes on with it
-				j.Note = fmt.Sprintf("%s read its budget: the days done are in the index", b.Host)
-			}
-		case err == nil:
-			j.State = StateDone
-		case errors.Is(err, context.Canceled):
-			j.State = StateCancelled
-		default:
-			j.State, j.Error = StateFailed, err.Error()
-		}
-		s1 := pl.Stats() // (logins, cut connections and refusals of this job)
-		c.log().Info("job end", "id", j.ID, "state", j.State, "server", b.Host, "read", j.Read, "total", j.Total,
-			"names", j.Names, "took", c.now().Sub(j.Started).Round(time.Second), "note", note, "err", err,
-			"dials", s1.Dials-s0.Dials, "cut", s1.Discarded-s0.Discarded, "refused", s1.Refused-s0.Refused,
-			"refused_settling", s1.Settling-s0.Settling)
-		if ctx.Err() == nil { // (the index ending: the file keeps the job, to run again)
-			c.saveQueue()
-		}
-		c.mu.Unlock()
-		c.signal()
-		if ctx.Err() != nil {
-			return
+			b.readBusy.Store(on)
 		}
 	}
+	for {
+		if ctx.Err() == nil && (active == 0 || active == 1 && tailed && lane == laneRead) {
+			if j := c.next(b, lane); j != nil {
+				p := &progress{lines: &c.lines, tail: make(chan struct{})}
+				active, tailed, tail = active+1, false, p.tail
+				busy(true)
+				go func() {
+					c.runJob(ctx, b, lane, pl, j, p)
+					ended <- struct{}{}
+				}()
+				continue
+			}
+		}
+		if active == 0 {
+			if ctx.Err() != nil {
+				return
+			}
+			pl.DropIdle()
+		}
+		select {
+		case <-ctx.Done():
+			if active == 0 {
+				return
+			}
+			<-ended // (the jobs end with ctx)
+			active--
+		case <-ended:
+			// the other one, if any, started first: its parts were all handed out
+			active--
+			tailed = active > 0
+			if active == 0 {
+				busy(false)
+			}
+		case <-tail:
+			tail, tailed = nil, true
+		case <-b.wake:
+		case <-time.After(5 * time.Second): // a budget, another server's job ending
+		}
+	}
+}
+
+// runJob runs one job of the lane on the server's pool and notes how it ended.
+func (c *Crawler) runJob(ctx context.Context, b *Backend, lane int, pl *pool.Pool, j *Job, p *progress) {
+	// a pause, a cancel or the end of the index stops the job (no new requests); the
+	// requests running get drainGrace to end, so their connections stay usable (a cut
+	// one is still counted by the server for a while: the next job got refused)
+	jctx, cancel := context.WithCancel(ctx)
+	hctx, hard := context.WithCancel(context.WithoutCancel(ctx))
+	stopDrain := context.AfterFunc(jctx, func() { time.AfterFunc(drainGrace, hard) })
+	jctx = withHard(jctx, hctx)
+	c.mu.Lock()
+	c.cancels[j.ID] = cancel
+	c.live[j.ID] = p
+	c.mu.Unlock()
+	c.log().Info("job start", "id", j.ID, "kind", j.Kind, "group", j.Group, "month", j.Month, "day", j.Day,
+		"again", j.Again, "server", b.Host, "lane", laneName(lane))
+	s0 := pl.Stats()
+	note, err := c.run(jctx, b, j, p, pl, lane)
+	stopDrain()
+	hard()
+	if err != nil && jctx.Err() != nil {
+		err = context.Canceled // a cancel cuts connections: their errors mean the cancel
+	}
+	cancel()
+	c.mu.Lock()
+	j.Read, j.Total, j.Names = p.read.Load(), p.total.Load(), p.names.Load()
+	delete(c.live, j.ID)
+	delete(c.cancels, j.ID)
+	j.Ended, j.Note = c.now(), note
+	switch {
+	case j.pausing && errors.Is(err, context.Canceled):
+		j.State, j.pausing, j.Ended = StatePaused, false, time.Time{}
+		if readLane(j.Kind) {
+			j.Server = "" // a read runs on whichever server is free when it goes on
+		}
+		j.Note = "paused: the days done are in the index"
+		if j.overBudget {
+			j.State, j.overBudget = StateQueued, false // another server goes on with it
+			j.Note = fmt.Sprintf("%s read its budget: the days done are in the index", b.Host)
+		}
+	case err == nil:
+		j.State = StateDone
+	case errors.Is(err, context.Canceled):
+		j.State = StateCancelled
+	default:
+		j.State, j.Error = StateFailed, err.Error()
+	}
+	s1 := pl.Stats() // (logins, cut connections and refusals of this job)
+	c.log().Info("job end", "id", j.ID, "state", j.State, "server", b.Host, "read", j.Read, "total", j.Total,
+		"names", j.Names, "took", c.now().Sub(j.Started).Round(time.Second), "note", note, "err", err,
+		"dials", s1.Dials-s0.Dials, "cut", s1.Discarded-s0.Discarded, "refused", s1.Refused-s0.Refused,
+		"refused_settling", s1.Settling-s0.Settling)
+	if ctx.Err() == nil { // (the index ending: the file keeps the job, to run again)
+		c.saveQueue()
+	}
+	c.mu.Unlock()
+	c.signal()
 }
 
 // preferred: a read of a month that a server with From covers runs there (while its
