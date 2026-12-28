@@ -349,9 +349,11 @@ func (s *Store) Tiles() ([]TileInfo, error) {
 }
 
 // emptyMark: a shard that marks days read where the server had no article (no names,
-// no articles). Compact leaves them apart, so the days stay told apart.
+// no articles). Compact leaves them apart, so the days stay told apart. Only a read knows
+// that: days copied from another index carry no article count, and a batch of them can
+// have no name kept although the days had articles (a small group of obfuscated posts).
 func emptyMark(sf shardFile) bool {
-	return sf.header.Days != 0 && sf.header.Articles == 0 && sf.n == 0
+	return sf.header.Days != 0 && sf.header.Articles == 0 && sf.n == 0 && sf.header.Source != PeerSource
 }
 
 // Hit is where and when a name of a header was seen.

@@ -219,6 +219,16 @@ func TestEmptyDays(t *testing.T) {
 	if ts[0].Days != 0b1111 || ts[0].EmptyDays != 0b11 || ts[0].Shards != 2 {
 		t.Fatalf("%+v", ts[0])
 	}
+	// days copied from another index without a name kept are copied days, not empty ones
+	st.Put(Shard{Header: Header{Group: g, Month: "2016-09", HashBits: MaxHashBits, Days: 0b11110000, Source: PeerSource}})
+	st.Put(Shard{Header: Header{Group: g, Month: "2016-09", HashBits: MaxHashBits, Days: 0b1111, Source: PeerSource},
+		Records: []Record{{Hash: 3, Minute: 5}}})
+	ts, _ = st.Tiles()
+	for _, ti := range ts {
+		if ti.Month == "2016-09" && (ti.Days != 0b11111111 || ti.EmptyDays != 0 || ti.PeerDays != 0b11111111) {
+			t.Fatalf("%+v", ti)
+		}
+	}
 }
 
 // TestLargestGroupsPool: with the jobs running, the groups are asked on a connection of
