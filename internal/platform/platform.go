@@ -20,7 +20,10 @@ var ErrTranslocated = errors.New("macOS runs this app from a temporary copy, bec
 
 // OtherHandler: another app (not a copy of this one) opens nzblnk links; TakeOver makes
 // this one their handler, and the other app stays as it is.
-type OtherHandler struct{ App string }
+type OtherHandler struct {
+	App  string
+	Note string // what setting up did before (the app's starter renewed)
+}
 
 func (e *OtherHandler) Error() string {
 	return fmt.Sprintf("macOS opens nzblnk links with %s, another app", e.App)

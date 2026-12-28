@@ -778,7 +778,9 @@ func (env Env) install(cfgPath string, debug bool) int {
 			u.Info("Kept: nzblnk links still open %s. Run the install again to change that.", other.App)
 			return 1
 		}
-		msg, err = env.sys().TakeOver(env.Dirs, exe)
+		if msg, err = env.sys().TakeOver(env.Dirs, exe); err == nil {
+			msg += other.Note
+		}
 	}
 	if err != nil {
 		u.Error("Registering failed: %v", err)

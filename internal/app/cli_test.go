@@ -946,7 +946,7 @@ func TestInstallOtherHandler(t *testing.T) {
 		took := ""
 		s := (&fakeSys{}).sys()
 		s.Register = func(platform.Dirs, string, ...string) (string, error) {
-			return "", &platform.OtherHandler{App: "/Users/x/Build/Other Downloader.app"}
+			return "", &platform.OtherHandler{App: "/Users/x/Build/Other Downloader.app", Note: " (the app's starter renewed)"}
 		}
 		s.TakeOver = func(_ platform.Dirs, exe string) (string, error) {
 			took = exe
@@ -958,7 +958,7 @@ func TestInstallOtherHandler(t *testing.T) {
 		if u.confirmed != 1 || !strings.Contains(text, "Other Downloader.app stays installed") {
 			t.Fatalf("yes=%v: not asked\n%s", yes, text)
 		}
-		if yes && (code != 0 || took != env.Exe || !strings.Contains(text, "now open nzblnk-turbo: /Applications/nzblnk-turbo.app")) {
+		if yes && (code != 0 || took != env.Exe || !strings.Contains(text, "now open nzblnk-turbo: /Applications/nzblnk-turbo.app (the app's starter renewed)")) {
 			t.Fatalf("yes: %d %q\n%s", code, took, text)
 		}
 		if !yes && (code != 1 || took != "" || !strings.Contains(text, "Kept: nzblnk links still open")) {

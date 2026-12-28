@@ -54,7 +54,7 @@ func Register(d Dirs, exe string, args ...string) (string, error) {
 	// pick another one: then links would not open this app. Another app altogether (one
 	// that also handles nzblnk links) is named: TakeOver asks macOS to use this one.
 	if h := waitHandler(func(h string) bool { return h == bundle }); h != "" && h != bundle && !sameApp(h, bundle) {
-		return "", &OtherHandler{App: h}
+		return "", &OtherHandler{App: h, Note: note}
 	} else if h != "" && h != bundle {
 		return "", fmt.Errorf("macOS opens nzblnk links with %s, not with %s. Delete that copy (and empty the Trash, "+
 			"eject a mounted nzblnk-turbo disk image), then run the install again", h, bundle)
