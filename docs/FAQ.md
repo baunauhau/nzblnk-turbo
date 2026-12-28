@@ -898,6 +898,7 @@ Standardwert. Texte in Anführungszeichen, Zahlen und `true`/`false` ohne.
 | `index_budget_mb` | `0` | höchstens so viele MB liest dieser Server pro Lauf des Index (`0` = ohne Grenze) |
 | `index_from` | – | Monat `JJJJ-MM`: der Index liest die Monate ab diesem auf diesem Server, frühere nie |
 | `index_chunk` | `20000` | Artikel, nach denen der Index diesen Server pro Anfrage fragt; kleiner (`5000`) kann bei einem Server, der alte Monate langsam liefert, viel schneller sein. Wird nicht aus `[directsearch]` übernommen |
+| `index_compress` | `true` | der Index liest die Header dieses Servers komprimiert; `false` liest sie unkomprimiert: etwa 6,5-mal so viele Daten, aber nur die halbe CPU pro Header. Lohnt sich nur bei sehr breiter Leitung nah am Server (Rechenzentrum), wenn die Kerne die Grenze sind. Wird nicht aus `[directsearch]` übernommen |
 | `dates_as` | – | Host, dessen Datumspunkte dieser Server nutzt (zwei Hostnamen eines Anbieters mit denselben Artikelnummern). Meist unnötig: der Index erkennt das selbst, an den Artikelbereichen beider Server und an den Datumspunkten (`dates/same-numbering.txt`) |
 
 Ein weiterer Server übernimmt alles außer `host`, `username` und `password` aus

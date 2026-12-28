@@ -232,8 +232,8 @@ func TestMoreServers(t *testing.T) {
 	}
 
 	// reading for the index: a server's own choice, never from [directsearch]
-	c, err = Load(write(t, "[directsearch]\nhost = news.example.com\nindex = true\nindex_budget_mb = 5\nindex_chunk = 3000\n"+
-		"[directsearch.b]\nhost = b.example.com\n[directsearch.a]\nhost = a.example.com\nindex = true\nindex_budget_mb = 2000\nindex_from = 2023-09\nindex_chunk = 5000\n"+
+	c, err = Load(write(t, "[directsearch]\nhost = news.example.com\nindex = true\nindex_budget_mb = 5\nindex_chunk = 3000\nindex_compress = false\n"+
+		"[directsearch.b]\nhost = b.example.com\n[directsearch.a]\nhost = a.example.com\nindex = true\nindex_budget_mb = 2000\nindex_from = 2023-09\nindex_chunk = 5000\nindex_compress = false\n"+
 		"[directsearch.c]\nhost = c.example.com\nindex = true\nindex_from = soon\n"))
 	if err != nil {
 		t.Fatal(err)
@@ -244,6 +244,12 @@ func TestMoreServers(t *testing.T) {
 	}
 	if b, a := c.MoreServers[0], c.MoreServers[1]; c.DirectSearch.IndexChunk != 3000 || b.IndexChunk != 0 || a.IndexChunk != 5000 {
 		t.Fatalf("index_chunk: main %d b %d a %d", c.DirectSearch.IndexChunk, b.IndexChunk, a.IndexChunk)
+	}
+	if b, a := c.MoreServers[0], c.MoreServers[1]; c.DirectSearch.IndexCompress || !b.IndexCompress || a.IndexCompress {
+		t.Fatalf("index_compress: main %v b %v a %v", c.DirectSearch.IndexCompress, b.IndexCompress, a.IndexCompress)
+	}
+	if d, _ := Load(write(t, "[directsearch]\nhost = news.example.com\n")); !d.DirectSearch.IndexCompress {
+		t.Fatal("index_compress is on by default")
 	}
 
 	// written and read again: the same servers

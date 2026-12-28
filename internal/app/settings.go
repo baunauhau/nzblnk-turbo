@@ -41,7 +41,8 @@ type settingServer struct {
 	First       bool   `json:"first"` // [directsearch]: always reads for the index
 	Index       bool   `json:"index"` // reads for the index (the first one always)
 	IndexFrom   string `json:"index_from,omitempty"`
-	IndexChunk  int    `json:"index_chunk"` // 0 = the default
+	IndexChunk  int    `json:"index_chunk"`           // 0 = the default
+	Plain       bool   `json:"index_plain,omitempty"` // index_compress = false
 	BudgetMB    int    `json:"index_budget_mb"`
 	DatesAs     string `json:"dates_as,omitempty"`
 }
@@ -77,7 +78,7 @@ func (env Env) settingsOf(cfgPath string) settingsView {
 		DefaultChunk: tiles.DefaultChunk}
 	server := func(s config.DirectSearch, first bool) settingServer {
 		return settingServer{Section: s.Source, Host: s.Host, Port: s.Port, SSL: s.SSL, Connections: s.Connections, First: first,
-			Index: first || s.Index, IndexFrom: s.IndexFrom, IndexChunk: s.IndexChunk, BudgetMB: s.IndexBudgetMB, DatesAs: s.DatesAs}
+			Index: first || s.Index, IndexFrom: s.IndexFrom, IndexChunk: s.IndexChunk, Plain: !s.IndexCompress, BudgetMB: s.IndexBudgetMB, DatesAs: s.DatesAs}
 	}
 	if d.Host != "" {
 		s := server(d, true)

@@ -881,6 +881,7 @@ numbers and `true`/`false` without.
 | `index_budget_mb` | `0` | the most MB this server reads for the index in one run of it (`0` = no limit) |
 | `index_from` | – | month `YYYY-MM`: the index reads the months from this one on on this server, earlier ones never |
 | `index_chunk` | `20000` | articles one request of the index asks this server for; smaller (`5000`) can be much faster on a server that answers old months slowly. Not taken over from `[directsearch]` |
+| `index_compress` | `true` | the index reads this server's headers compressed; `false` reads them plain: about 6.5 times the data but half the CPU a header. Worth it only on a very wide line next to the server (a data centre) when the cores are the limit. Not taken over from `[directsearch]` |
 | `dates_as` | – | host whose date points this server uses (two host names of one provider with the same article numbers). Mostly not needed: the index finds out by itself, from the article ranges of both servers and from the date points (`dates/same-numbering.txt`) |
 
 A further server takes everything but `host`, `username` and `password` from

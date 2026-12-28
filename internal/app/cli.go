@@ -1121,12 +1121,15 @@ func (env Env) indexView(ctx context.Context, cfgPath string, port int, debug bo
 			}
 		}
 		cr = tiles.NewCrawler(st, nntp.Config{Addr: net.JoinHostPort(d.Host, strconv.Itoa(d.Port)), TLS: d.SSL,
-			User: d.Username, Pass: d.Password, Compress: true, DialTimeout: 20 * time.Second}, d.Host, d.Connections,
+			User: d.Username, Pass: d.Password, Compress: d.IndexCompress, DialTimeout: 20 * time.Second}, d.Host, d.Connections,
 			func(server string) search.DateCache {
 				return index.OpenDates(datesDir, server, datesAs[server])
 			})
 		cr.Share = env.Dirs.Cache
 		cr.Chunk = d.IndexChunk
+		if !d.IndexCompress {
+			u.Info("The index reads the headers of %s uncompressed (index_compress = false)", d.Host)
+		}
 		// the servers whose date points are of use here: those configured, and the ones with
 		// the same numbering (dates_as, same-numbering.txt)
 		mine := []string{}
@@ -1158,14 +1161,14 @@ func (env Env) indexView(ctx context.Context, cfgPath string, port int, debug bo
 				defer closeLog()
 				cr.Log = lg
 				u.Info("Log of the index: %s", path)
-				lg.Info("index start", "version", env.Version, "os", runtime.GOOS, "server", d.Host, "connections", d.Connections, "chunk", d.IndexChunk)
+				lg.Info("index start", "version", env.Version, "os", runtime.GOOS, "server", d.Host, "connections", d.Connections, "chunk", d.IndexChunk, "compress", d.IndexCompress)
 			}
 		}
 		// further servers with index = true read as well (reads only; maps where asked)
 		for _, s := range cfg.MoreServers {
 			if s.Index && s.Host != "" {
 				cr.More = append(cr.More, &tiles.Backend{NNTP: nntp.Config{Addr: net.JoinHostPort(s.Host, strconv.Itoa(s.Port)), TLS: s.SSL,
-					User: s.Username, Pass: s.Password, Compress: true, DialTimeout: 20 * time.Second}, Host: s.Host,
+					User: s.Username, Pass: s.Password, Compress: s.IndexCompress, DialTimeout: 20 * time.Second}, Host: s.Host,
 					MaxConns: s.Connections, Budget: int64(s.IndexBudgetMB) << 20, From: s.IndexFrom, Chunk: s.IndexChunk})
 				budget := "no limit"
 				if s.IndexBudgetMB > 0 {
@@ -1176,6 +1179,9 @@ func (env Env) indexView(ctx context.Context, cfgPath string, port int, debug bo
 				}
 				if s.IndexChunk > 0 {
 					budget += fmt.Sprintf(", requests of %d articles", s.IndexChunk)
+				}
+				if !s.IndexCompress {
+					budget += ", headers uncompressed"
 				}
 				u.Info("The index reads from %s too (%d connections, %s)", s.Source, s.Connections, budget)
 			}

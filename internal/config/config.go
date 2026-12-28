@@ -155,6 +155,10 @@ type DirectSearch struct {
 	// IndexChunk: the articles one request of the index asks for on this server (0 = the
 	// default, 20,000); some servers answer old months faster in smaller requests
 	IndexChunk int
+	// IndexCompress: the index reads this server's headers compressed (default); false =
+	// plain, about 6.5 times the bytes but half the CPU a header: for a wide line next to
+	// the server, when the cores are the limit
+	IndexCompress bool
 	// DatesAs: the host whose date points this server uses (two host names of one
 	// provider with the same article numbers); "" = its own
 	DatesAs string
@@ -203,7 +207,7 @@ func Default() Config {
 		Check:   Check{MaxMissingSegmentsPercent: 1, MaxMissingFiles: 1, Merge: true},
 		Sources: []string{"nzbindex", "binsearch", "directsearch"},
 		DirectSearch: DirectSearch{Source: "directsearch", Port: 563, SSL: true, Connections: 20, Hours: 30, ForwardHours: 12,
-			DateCache: true, HeaderIndex: true},
+			DateCache: true, HeaderIndex: true, IndexCompress: true},
 	}
 }
 
@@ -308,6 +312,7 @@ func Load(path string) (Config, error) {
 		s := c.DirectSearch
 		s.Source, s.Host, s.Username, s.Password = sec, "", "", ""
 		s.Index, s.IndexBudgetMB, s.IndexFrom, s.IndexChunk, s.DatesAs = false, 0, "", 0, "" // the server's own choice
+		s.IndexCompress = true
 		r.server(sec, &s)
 		c.MoreServers = append(c.MoreServers, s)
 	}

@@ -185,6 +185,9 @@ func (c Config) moreServersText() string {
 			if d.IndexChunk > 0 {
 				fmt.Fprintf(&b, "index_chunk = %d\n", d.IndexChunk)
 			}
+			if !d.IndexCompress {
+				b.WriteString("index_compress = false\n")
+			}
 		}
 	}
 	return b.String()

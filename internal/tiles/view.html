@@ -693,7 +693,7 @@ function renderSettings() {
       const sp = serverSpeed(s.host), f = v => v ? `~${num(v)}` : '–';
       const idx = s.first ? 'always (first server)' : s.index ? 'yes' + (s.index_from ? `, from ${esc(s.index_from)}` : '') + (s.index_budget_mb ? `, ${s.index_budget_mb} MB a run` : '') : '<span class="dim">no</span>';
       h += `<tr><td>${k('[' + s.section + ']')}</td><td>${esc(s.host)}:${s.port}${s.ssl ? ' (TLS)' : ''}</td><td>${s.connections}</td><td>${idx}</td>` +
-        `<td>${s.index_chunk ? num(s.index_chunk) : `${num(S.search.default_chunk)} <span class="dim">(default)</span>`}</td>` +
+        `<td>${s.index_chunk ? num(s.index_chunk) : `${num(S.search.default_chunk)} <span class="dim">(default)</span>`}${s.index_plain ? ' · uncompressed' : ''}</td>` +
         `<td>older than 2 years ${f(sp.old)} · newer ${f(sp.new)}</td></tr>`;
       if ((s.first || s.index) && !s.index_chunk && sp.old && sp.old < 150e3)
         hints.push(`${esc(s.host)} answers old months slowly (~${num(sp.old)} headers/s): ${k('index_chunk = 5000')} in ${k('[' + s.section + ']')} read such a server about 1.8 times as fast in a test.`);
