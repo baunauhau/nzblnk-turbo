@@ -321,6 +321,51 @@ func (c *Conn) Group(name string) (GroupInfo, error) {
 	return g, nil
 }
 
+// Active lists the groups that match pattern (a wildmat such as "alt.binaries.*"; ""
+// = all) with their article ranges (LIST ACTIVE). Count is the size of the range.
+func (c *Conn) Active(ctx context.Context, pattern string) (out []GroupInfo, err error) {
+	defer c.abortOnDone(ctx, &err)()
+	q := "LIST ACTIVE"
+	if pattern != "" {
+		q += " " + pattern
+	}
+	c.nc.SetDeadline(time.Now().Add(4 * c.timeout))
+	defer c.nc.SetDeadline(time.Time{})
+	if err := c.send(q); err != nil {
+		return nil, err
+	}
+	code, line, err := c.status()
+	if err != nil {
+		return nil, err
+	}
+	if code != 215 {
+		return nil, &ProtocolError{code, line}
+	}
+	add := func(l []byte) error {
+		f := strings.Fields(string(l)) // name high low status
+		if len(f) < 3 {
+			return nil
+		}
+		hi, err1 := strconv.Atoi(f[1])
+		lo, err2 := strconv.Atoi(f[2])
+		if err1 != nil || err2 != nil {
+			return nil
+		}
+		g := GroupInfo{Name: f[0], First: lo, Last: hi}
+		if hi >= lo {
+			g.Count = hi - lo + 1
+		}
+		out = append(out, g)
+		return nil
+	}
+	if strings.Contains(line, "[COMPRESS=GZIP]") {
+		err = c.readCompressed(add)
+	} else {
+		err = c.readPlain(add)
+	}
+	return out, err
+}
+
 // CurrentGroup is the group selected last ("" = none).
 func (c *Conn) CurrentGroup() string { return c.group }
 

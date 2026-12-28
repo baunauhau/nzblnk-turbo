@@ -337,3 +337,16 @@ func TestRepeatedSumNewline(t *testing.T) {
 		t.Fatalf("%d %v", code, err)
 	}
 }
+
+func TestActive(t *testing.T) {
+	s := testkit.Start(t, testkit.Options{User: "u", Pass: "p", MaxConns: 2, Groups: []testkit.Group{
+		{Name: "alt.binaries.a", First: 10, Last: 99}, {Name: "alt.binaries.b", First: 5, Last: 4}, {Name: "comp.lang.go", First: 1, Last: 2}, kitGroup()}})
+	c := dial(t, s, false)
+	gs, err := c.Active(context.Background(), "alt.binaries.*")
+	if err != nil || len(gs) != 3 || gs[0] != (GroupInfo{Name: "alt.binaries.a", Count: 90, First: 10, Last: 99}) || gs[1].Count != 0 {
+		t.Fatalf("%+v %v", gs, err)
+	}
+	if _, err := c.Group("alt.binaries.a"); err != nil { // the connection goes on
+		t.Fatal(err)
+	}
+}

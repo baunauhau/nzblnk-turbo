@@ -9,6 +9,7 @@ import (
 	"hash/crc32"
 	"io"
 	"net"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -305,6 +306,21 @@ func (x *session) handle(cmd string, args []string) bool {
 		default:
 			x.reply("500 unknown feature")
 		}
+	case "LIST":
+		if len(args) == 0 || !strings.EqualFold(args[0], "ACTIVE") || len(args) > 2 {
+			x.reply("501 syntax")
+			return true
+		}
+		x.reply("215 list of newsgroups follows")
+		for _, g := range x.s.opts.Groups {
+			if len(args) == 2 {
+				if ok, _ := path.Match(args[1], g.Name); !ok {
+					continue
+				}
+			}
+			x.reply("%s %d %d y", g.Name, g.Last, g.First)
+		}
+		x.reply(".")
 	case "GROUP":
 		if len(args) != 1 {
 			x.reply("501 syntax")
