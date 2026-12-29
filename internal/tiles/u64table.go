@@ -34,6 +34,14 @@ func (t *u64table[V]) init(hint int) {
 	t.zv = z
 }
 
+// reset removes all keys and keeps the table's size (growing it again from a small one
+// rehashes every key many times).
+func (t *u64table[V]) reset() {
+	clear(t.e)
+	var z V
+	t.n, t.zero, t.zv = 0, false, z
+}
+
 // home: the first slot for k (Fibonacci hashing: the high bits of a product).
 func (t *u64table[V]) home(k uint64) int { return int((k * 0x9E3779B97F4A7C15) >> t.shift) }
 

@@ -26,6 +26,11 @@ func TestU64table(t *testing.T) {
 				*v += int64(step)
 				ref[k] += int64(step)
 			case 2:
+				if rnd.Intn(5000) == 0 {
+					tb.reset()
+					clear(ref)
+					break
+				}
 				tb.del(k)
 				delete(ref, k)
 			case 3:

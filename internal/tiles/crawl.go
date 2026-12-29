@@ -1806,7 +1806,7 @@ func (x *names) addLocked(hs []uint64, date int64, single bool) {
 		*k = keptName(first, added) // added here: a single article, seen once
 	}
 	if x.seen.len() >= x.window {
-		x.seen.init(0) // names seen once in a whole window are dropped
+		x.seen.reset() // names seen once in a whole window are dropped
 	}
 }
 
