@@ -17,12 +17,13 @@ import (
 
 // fake is a FetchFunc with per-range behaviour.
 type fake struct {
-	missing  func(n int) bool                     // article does not exist
-	hangAt   func(first, last int, call int) int  // hang after this article (-1 = no hang)
-	failAt   func(first, last int, call int) bool // fail at once, nothing read
-	errAfter func(first, last int, call int) int  // fail after this article (-1 = no)
-	delay    func(first, last int) time.Duration  // per request
-	calls    sync.Map                             // "first-last" -> *atomic.Int64
+	missing  func(n int) bool                              // article does not exist
+	hangAt   func(first, last int, call int) int           // hang after this article (-1 = no hang)
+	failAt   func(first, last int, call int) bool          // fail at once, nothing read
+	errAfter func(first, last int, call int) int           // fail after this article (-1 = no)
+	delay    func(first, last int) time.Duration           // per request
+	slow     func(first, last int, call int) time.Duration // per line
+	calls    sync.Map                                      // "first-last" -> *atomic.Int64
 	requests atomic.Int64
 }
 
@@ -52,6 +53,15 @@ func (f *fake) fetch(ctx context.Context, first, last int, line func(int, []byte
 			continue
 		}
 		line(n, []byte(fmt.Sprintf("subject %d", n)))
+		if f.slow != nil {
+			if d := f.slow(first, last, call); d > 0 {
+				select {
+				case <-time.After(d):
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+		}
 		if n == hang {
 			<-ctx.Done()
 			return ctx.Err()
@@ -605,4 +615,68 @@ func TestScanRankFocusesOnHit(t *testing.T) {
 		t.Fatalf("lines read until complete: %d with the re-sort (focus %d), %d without", with.Lines, with.Focus, without.Lines)
 	}
 	t.Logf("lines read until complete: %d with the re-sort, %d without", with.Lines, without.Lines)
+}
+
+// TestScanSlowTail: at the end, a chunk that keeps getting lines but slowly (never silent
+// long enough for a copy by HedgeAfter) gets a copy on a free connection.
+func TestScanSlowTail(t *testing.T) {
+	f := &fake{slow: func(first, last, call int) time.Duration {
+		if last == 8000 && call == 1 {
+			return 10 * time.Millisecond // 1,000 lines: 10 s
+		}
+		return 0
+	}}
+	f.delay = func(int, int) time.Duration { return 20 * time.Millisecond }
+	o := ScanOptions{First: 1, Last: 8000, Chunk: 1000, Workers: 4, HedgeAfter: 5 * time.Second, IdleHedge: 50 * time.Millisecond}
+	t0 := time.Now()
+	st := run(t, o, f)
+	if d := time.Since(t0); d > 3*time.Second || st.Hedges == 0 {
+		t.Fatalf("slow chunk not taken over: %s, %+v", d, st)
+	}
+}
+
+// TestScanSide: side work goes before new chunks; a scan stopped by its sink still lets a
+// side job that runs end, and returns after it.
+func TestScanSide(t *testing.T) {
+	f := &fake{delay: func(int, int) time.Duration { return 5 * time.Millisecond }}
+	var mu sync.Mutex
+	jobs, started, ended := 3, 0, 0
+	var order []string
+	o := ScanOptions{First: 1, Last: 100_000, Chunk: 1000, Workers: 2, Center: 1}
+	o.Side = func() func(context.Context) {
+		mu.Lock()
+		defer mu.Unlock()
+		if jobs == 0 {
+			return nil
+		}
+		jobs--
+		started++
+		order = append(order, "side")
+		return func(ctx context.Context) {
+			select {
+			case <-time.After(200 * time.Millisecond):
+			case <-ctx.Done():
+				return
+			}
+			mu.Lock()
+			ended++
+			mu.Unlock()
+		}
+	}
+	st, err := Scan(context.Background(), o, f.fetch, func(n int, _ []byte) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		if n%1000 == 1 {
+			order = append(order, "chunk")
+		}
+		return n == 2500 // stops while side jobs run
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if err != nil || !st.Stopped || st.Side != started || ended != started {
+		t.Fatalf("err %v, stats %+v, side jobs started %d, ended %d", err, st, started, ended)
+	}
+	if len(order) == 0 || order[0] != "side" {
+		t.Fatalf("order %v", order)
+	}
 }
