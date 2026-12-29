@@ -3,9 +3,11 @@ package search
 import (
 	"context"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/baunauhau/nzblnk-turbo/internal/match"
 	"github.com/baunauhau/nzblnk-turbo/internal/nntp"
 	"github.com/baunauhau/nzblnk-turbo/internal/nzb"
 	"github.com/baunauhau/nzblnk-turbo/internal/pool"
@@ -98,6 +100,72 @@ func TestHitRanges(t *testing.T) {
 		}
 	}
 }
+
+// TestSearchLoadsEarly: the files of a post lie far apart; once the first is complete, its
+// overview lines are read while the scan looks for the others. The NZB is the whole post.
+func TestSearchLoadsEarly(t *testing.T) {
+	g := testkit.Group{Name: "alt.binaries.test", First: 1, Last: 600_000, Article: func(n int) testkit.Article {
+		a := testkit.DefaultArticle(n)
+		for file, at := range []int{300_000, 330_000, 360_000} {
+			if k := n - at; k >= 0 && k%5 == 0 && k/5 < 20 {
+				a.Subject = fmt.Sprintf(`Far Apart Post [%d/3] - "far.part%d.rar" yEnc (%d/20)`, file+1, file+1, k/5+1)
+			}
+		}
+		return a
+	}}
+	s := testkit.Start(t, testkit.Options{MaxConns: 4, Groups: []testkit.Group{g},
+		Faults: testkit.Faults{DelayFor: func(_, cmd string, _, _ int) time.Duration {
+			if cmd == "XHDR" {
+				return 20 * time.Millisecond
+			}
+			return 0
+		}}})
+	p := pool.New(pool.Config{NNTP: nntp.Config{Addr: s.Addr(), Compress: true}, MaxConns: 4})
+	defer p.Close()
+	w := &loadWatch{}
+	res, err := Search(context.Background(), p, Request{Group: g.Name, Header: "Far Apart Post", First: 1, Last: 600_000,
+		Center: 300_000, Workers: 4, StopWhenComplete: true, Watch: w, scan: ScanOptions{Chunk: 2500}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.NZBs) != 1 || res.NZBs[0].Segments != 60 || !nzb.Complete(res.NZBs[0]) {
+		t.Fatalf("NZBs %d, %+v", len(res.NZBs), res)
+	}
+	if res.EarlyRanges == 0 || res.Subjects.Side == 0 {
+		t.Fatalf("nothing loaded early: %+v", res)
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.queued == 0 || w.read < res.EarlyRanges {
+		t.Fatalf("watch: %d ranges queued, %d read", w.queued, w.read)
+	}
+}
+
+type loadWatch struct {
+	nopWatch
+	mu           sync.Mutex
+	queued, read int
+}
+
+func (w *loadWatch) LoadQueued(string, int, int) { w.mu.Lock(); w.queued++; w.mu.Unlock() }
+func (w *loadWatch) LoadRead(string, int, int)   { w.mu.Lock(); w.read++; w.mu.Unlock() }
+
+// nopWatch is a Watcher that does nothing (tests embed it and keep what they look at).
+type nopWatch struct{}
+
+func (nopWatch) DatesStart(string, int, int, []time.Time, []DatePoint) {}
+func (nopWatch) DateProbe(string, int)                                 {}
+func (nopWatch) DateAnswer(string, int, time.Time)                     {}
+func (nopWatch) DatesDone(string, []Bracket, error)                    {}
+func (nopWatch) ScanStart(string, int, int, int, [2]int)               {}
+func (nopWatch) ScanSample(string, int, int, int)                      {}
+func (nopWatch) ScanRead(string, int, int)                             {}
+func (nopWatch) ScanHit(string, int)                                   {}
+func (nopWatch) ScanPost(string, []match.FileProgress, int)            {}
+func (nopWatch) ScanNote(string, string)                               {}
+func (nopWatch) ScanDone(string, error)                                {}
+func (nopWatch) LoadQueued(string, int, int)                           {}
+func (nopWatch) LoadRead(string, int, int)                             {}
 
 // TestSearchUncounted: a post whose subjects name no file count ([n/N]) is taken as found
 // once its files are complete and the articles around them hold no other file; the scan

@@ -2,9 +2,10 @@ package search
 
 import (
 	"context"
-	"fmt"
 	"math"
 	"sort"
+	"strconv"
+	"sync"
 	"time"
 
 	"github.com/Tensai75/nzbparser"
@@ -66,6 +67,13 @@ type Result struct {
 	SubjectTime    time.Duration
 	OverviewTime   time.Duration
 	OverviewRanges int
+	// EarlyRanges, EarlyLines: overview ranges (and their lines) read while the subject scan
+	// still ran, for files already complete
+	EarlyRanges, EarlyLines int
+	// Uncounted: the post names no file count ([n/N]); the scan ended once all its files
+	// were complete and the articles around them held no other (UncountedFiles)
+	Uncounted      bool
+	UncountedFiles int
 	// what the scan read before the first hit and before the post was complete (lines of
 	// the outward scan; probes not counted), when, and where the hits lie: how good the
 	// order of the search was, apart from how fast the server answered
@@ -74,10 +82,6 @@ type Result struct {
 	HitLow, HitHigh             int
 	// Matched: every hit (article -> subject), Known included
 	Matched map[int]string
-	// Uncounted: the post names no file count ([n/N]); the scan ended once all its files
-	// were complete and the articles around them held no other (UncountedFiles)
-	Uncounted      bool
-	UncountedFiles int
 }
 
 // Overview ranges: a new range starts after a gap of more than overviewGap articles or
@@ -130,6 +134,80 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (res Result, err err
 		o.Probe = m.Match
 	}
 	w := req.Watch
+	// The post's details (the overview lines of its articles: message-ids, sizes) are read
+	// while the scan goes on: once a file is complete, a free connection reads the ranges
+	// of its articles before a new chunk (ScanOptions.Side). The builder takes every line of
+	// the post in them, also of files the scan has not got to yet; what no early range
+	// held is read after the scan.
+	b := nzb.NewBuilder(req.Group, req.Header)
+	ov := PoolOverview(p, req.Group, req.Stall)
+	var dmu sync.Mutex      // the fields below; taken inside the scan's lock, never the other way round
+	added := map[int]bool{} // articles whose overview line the builder has
+	var covered [][2]int    // ranges read or being read early
+	var queue [][2]int      // early ranges not started yet
+	files := map[string]*fileHits{}
+	early := func(n int, subject string) { // a hit (under dmu): its file complete?
+		s := match.ParseSubject(subject)
+		if s.TotalSegments == 0 {
+			return
+		}
+		k := s.Header + "\x00" + s.Filename + "\x00" + strconv.Itoa(s.File)
+		f := files[k]
+		if f == nil {
+			f = &fileHits{segs: map[int]bool{}}
+			files[k] = f
+		}
+		f.arts, f.segs[s.Segment] = append(f.arts, n), true
+		if f.queued || len(f.segs) < s.TotalSegments {
+			return
+		}
+		f.queued = true
+		rest := map[int]string{}
+		for _, a := range f.arts {
+			if !inRanges(covered, a) {
+				rest[a] = ""
+			}
+		}
+		if len(rest) == 0 {
+			return
+		}
+		for _, r := range hitRanges(rest) {
+			queue, covered = append(queue, r), append(covered, r)
+			if w != nil {
+				w.LoadQueued(req.Group, r[0], r[1])
+			}
+		}
+	}
+	detailSink := func(n int, line []byte) { // an overview line (takes dmu)
+		dmu.Lock()
+		defer dmu.Unlock()
+		if !added[n] && b.Add(string(line)) {
+			added[n] = true
+		}
+	}
+	o.Side = func() func(context.Context) {
+		dmu.Lock()
+		defer dmu.Unlock()
+		if len(queue) == 0 {
+			return nil
+		}
+		r := queue[0]
+		queue = queue[1:]
+		return func(ctx context.Context) {
+			lines := 0
+			err := ov(ctx, r[0], r[1], func(n int, line []byte) { lines++; detailSink(n, line) })
+			dmu.Lock()
+			res.EarlyRanges++
+			res.EarlyLines += lines
+			dmu.Unlock()
+			if err == nil && w != nil {
+				w.LoadRead(req.Group, r[0], r[1])
+			}
+		}
+	}
+	for n, subj := range req.Known {
+		early(n, subj)
+	}
 	var shown time.Time // the files last shown
 	post := func(force bool) {
 		if w != nil && (force || time.Since(shown) > 100*time.Millisecond) {
@@ -138,8 +216,7 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (res Result, err err
 			w.ScanPost(req.Group, files, total)
 		}
 	}
-	// what the scan has read (OnChunk and the sink run under the scan's lock), for a post
-	// without a file count
+	// what the scan has read (under the scan's lock), for a post without a file count
 	var readSpans [][2]int
 	if req.Skip[1] > 0 {
 		readSpans = addRange(readSpans, req.Skip[0], req.Skip[1])
@@ -159,7 +236,7 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (res Result, err err
 	}
 	// uncountedDone: all files of a post without a file count are complete, and the
 	// articles around them have been read
-	_, uncountedReady := seen.Uncounted()
+	uncountedReady := false
 	uncountedDone := func() bool {
 		if !uncountedReady || hitMin == 0 {
 			return false
@@ -200,6 +277,9 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (res Result, err err
 		hitMin, hitMax = minPos(hitMin, n), max(hitMax, n)
 		seen.Add(hits[n])
 		_, uncountedReady = seen.Uncounted()
+		dmu.Lock()
+		early(n, hits[n])
+		dmu.Unlock()
 		complete := seen.Complete()
 		if res.ReadToFirst == 0 {
 			res.ReadToFirst, res.FirstAfter, res.HitLow, res.HitHigh = read, time.Since(t0), n, n
@@ -223,46 +303,38 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (res Result, err err
 		return res, err
 	}
 
-	ranges := hitRanges(hits)
-	res.OverviewRanges = len(ranges)
-	if w != nil {
-		w.ScanNote(req.Group, fmt.Sprintf("details of %d hits", len(hits)))
-	}
-	b := nzb.NewBuilder(req.Group, req.Header)
-	o = req.scan
-	o.Ranges, o.Workers = ranges, req.Workers
-	t1 := time.Now()
-	res.Overviews, err = Scan(ctx, o, PoolOverview(p, req.Group, req.Stall), func(n int, line []byte) bool {
-		if _, ok := hits[n]; ok {
-			b.Add(string(line))
+	// the details the early ranges did not hold (the scan has ended: no side job runs)
+	missing := map[int]string{}
+	for n, subj := range hits {
+		if !added[n] {
+			missing[n] = subj
 		}
-		return false
-	})
+	}
+	t1 := time.Now()
+	if len(missing) > 0 {
+		ranges := hitRanges(missing)
+		res.OverviewRanges = len(ranges)
+		if w != nil {
+			for _, r := range ranges {
+				w.LoadQueued(req.Group, r[0], r[1])
+			}
+		}
+		o = req.scan
+		o.Ranges, o.Workers = ranges, req.Workers
+		if w != nil {
+			o.OnChunk = func(a, b int) { w.LoadRead(req.Group, a, b) }
+		}
+		res.Overviews, err = Scan(ctx, o, ov, func(n int, line []byte) bool {
+			detailSink(n, line)
+			return false
+		})
+	}
 	res.OverviewTime = time.Since(t1)
 	if err != nil {
 		return res, err
 	}
 	res.NZBs = b.NZBs()
 	return res, nil
-}
-
-// hitRanges groups the hit articles into ranges for the overview requests.
-func hitRanges(hits map[int]string) [][2]int {
-	nums := make([]int, 0, len(hits))
-	for n := range hits {
-		nums = append(nums, n)
-	}
-	sort.Ints(nums)
-	var out [][2]int
-	lo, prev := nums[0], nums[0]
-	for _, n := range nums[1:] {
-		if n-prev > overviewGap || n-lo >= overviewSpan {
-			out = append(out, [2]int{lo, prev})
-			lo = n
-		}
-		prev = n
-	}
-	return append(out, [2]int{lo, prev})
 }
 
 func uncountedFiles(c *match.Completeness) int {
@@ -294,4 +366,39 @@ func addRange(rs [][2]int, a, b int) [][2]int {
 	copy(rs[i+1:], rs[i:])
 	rs[i] = [2]int{a, b}
 	return rs
+}
+
+// fileHits: the hits of one file of the post, for the early overview reads.
+type fileHits struct {
+	arts   []int
+	segs   map[int]bool
+	queued bool
+}
+
+func inRanges(rs [][2]int, n int) bool {
+	for _, r := range rs {
+		if n >= r[0] && n <= r[1] {
+			return true
+		}
+	}
+	return false
+}
+
+// hitRanges groups the hit articles into ranges for the overview requests.
+func hitRanges(hits map[int]string) [][2]int {
+	nums := make([]int, 0, len(hits))
+	for n := range hits {
+		nums = append(nums, n)
+	}
+	sort.Ints(nums)
+	var out [][2]int
+	lo, prev := nums[0], nums[0]
+	for _, n := range nums[1:] {
+		if n-prev > overviewGap || n-lo >= overviewSpan {
+			out = append(out, [2]int{lo, prev})
+			lo = n
+		}
+		prev = n
+	}
+	return append(out, [2]int{lo, prev})
 }

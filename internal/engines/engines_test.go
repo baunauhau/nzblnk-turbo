@@ -344,3 +344,51 @@ func TestEasynews(t *testing.T) {
 		t.Fatalf("login: %v", err)
 	}
 }
+
+// TestDirectNotKept: a window that reaches back to the group's first article says so:
+// the server keeps nothing older there; one that covers the whole group says that too.
+func TestDirectNotKept(t *testing.T) {
+	base := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	g := testkit.Group{Name: "alt.binaries.test", First: 1, Last: 100_000, Article: func(n int) testkit.Article {
+		a := testkit.DefaultArticle(n)
+		a.Date = base.Add(time.Duration(n) * 10 * time.Second) // 11.6 days
+		return a
+	}}
+	s := testkit.Start(t, testkit.Options{Groups: []testkit.Group{g}, MaxConns: 8})
+	p := pool.New(pool.Config{NNTP: nntp.Config{Addr: s.Addr()}, MaxConns: 8})
+	defer p.Close()
+	d := &Direct{Pool: p, Workers: 8, Hours: 48, Forward: 24, NoDate: 72, DateMinSpan: 500}
+	q := Query{Header: "Older Post", Groups: []string{g.Name}, Date: base.Add(-24 * time.Hour), Exact: true}
+	_, err := d.Search(context.Background(), q)
+	var nk *NotKept
+	if !errors.Is(err, ErrNotFound) || !errors.As(err, &nk) || nk.Whole || len(nk.Oldest) != 1 ||
+		nk.Oldest[0].Sub(base).Abs() > 2*time.Hour {
+		t.Fatalf("%v %+v", err, nk)
+	}
+	if !strings.Contains(nk.Text(), "only from about 01.12.2026 on") {
+		t.Fatal(nk.Text())
+	}
+	d.Hours, d.Forward = 24*30, 24*30 // the whole group
+	if _, err = d.Search(context.Background(), q); !errors.As(err, &nk) || !nk.Whole {
+		t.Fatalf("%v %+v", err, nk)
+	}
+	q.Date = base.Add(5 * 24 * time.Hour) // in the middle: nothing to say
+	d.Hours, d.Forward = 24, 24
+	if _, err = d.Search(context.Background(), q); !errors.Is(err, ErrNotFound) || errors.As(err, &nk) {
+		t.Fatalf("%v", err)
+	}
+}
+
+// TestWindowSeenExact: around a minute from the local index the window is SeenMargin.
+func TestWindowSeenExact(t *testing.T) {
+	at := time.Date(2026, 12, 6, 18, 26, 0, 0, time.UTC)
+	q := Query{Date: at, Exact: true, PostFrom: at, PostTo: at, Seen: true}
+	from, to, c := Window(q, 30, 12, 72, at.Add(24*time.Hour))
+	if !from.Equal(at.Add(-SeenMargin)) || !to.Equal(at.Add(SeenMargin)) || !c.Equal(at) || !q.seenExact() {
+		t.Fatalf("%v %v %v", from, to, c)
+	}
+	q.PostTo = at.Add(2 * time.Hour) // with slack: as before
+	if from, _, _ = Window(q, 30, 12, 72, at.Add(24*time.Hour)); !from.Equal(at.Add(-PostMargin)) || q.seenExact() {
+		t.Fatalf("%v", from)
+	}
+}

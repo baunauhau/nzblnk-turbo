@@ -342,6 +342,8 @@ func (a *App) run(ctx context.Context, l link.Link, rec *stats.Record) (Result, 
 			b.SourceDone(e.Name(), result, found)
 		}
 	}
+	// the servers whose window reached back to the oldest articles they keep (by engine)
+	notKept := map[string]*engines.NotKept{}
 	// try runs one engine; done: a complete NZB; widen: a time window without a complete post
 	try := func(e engines.Engine) (done, widen bool) {
 		w, windowed := e.(engines.Windowed)
@@ -373,6 +375,14 @@ func (a *App) run(ctx context.Context, l link.Link, rec *stats.Record) (Result, 
 				a.UI.Info("%s: nothing found", e.Name())
 				shown(e, "nothing found", false)
 				note("nothing found")
+				var nk *engines.NotKept
+				if errors.As(err, &nk) {
+					notKept[e.Name()] = nk
+					a.UI.Info("%s: %s", e.Name(), nk.Text())
+					log.Info("not kept", "engine", e.Name(), "groups", nk.Groups, "oldest", nk.Oldest, "whole", nk.Whole)
+					// a whole group read: a wider window holds nothing more
+					return false, windowed && !nk.Whole
+				}
 				return false, windowed
 			}
 			if ctx.Err() != nil { // cancelled: said once, at the end
@@ -453,6 +463,9 @@ func (a *App) run(ctx context.Context, l link.Link, rec *stats.Record) (Result, 
 		}
 	}
 	if best == nil {
+		if msg := notKeptAnywhere(a.Engines, notKept); msg != "" {
+			a.UI.Warn("%s", msg)
+		}
 		return Result{}, ErrNothingFound
 	}
 	if !best.Check.Acceptable {
@@ -495,4 +508,50 @@ func (a *App) run(ctx context.Context, l link.Link, rec *stats.Record) (Result, 
 	}
 	log.Info("delivered", "target", a.Target.Name(), "engine", best.Engine)
 	return *best, nil
+}
+
+// notKeptAnywhere: when every server searched (the direct searches) read back to the
+// oldest articles it keeps in a group of the link, the post is probably older than any of
+// them keeps: a line that says so ("" otherwise).
+func notKeptAnywhere(list []engines.Engine, nk map[string]*engines.NotKept) string {
+	servers := 0
+	for _, e := range list {
+		if w, ok := e.(engines.Windowed); ok && w.TimeWindow() {
+			servers++
+		}
+	}
+	if servers == 0 || len(nk) < servers {
+		return ""
+	}
+	// the groups every server reached the start of, with the oldest date any of them keeps
+	oldest := map[string]time.Time{}
+	count := map[string]int{}
+	for _, k := range nk {
+		for i, g := range k.Groups {
+			count[g]++
+			if d := k.Oldest[i]; !d.IsZero() && (oldest[g].IsZero() || d.Before(oldest[g])) {
+				oldest[g] = d
+			}
+		}
+	}
+	var parts []string
+	for g, n := range count {
+		if n < servers {
+			continue
+		}
+		if d := oldest[g]; !d.IsZero() {
+			parts = append(parts, fmt.Sprintf("%s from before %s", g, d.Format("02.01.2006")))
+		} else {
+			parts = append(parts, g+" from before the window")
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	slices.Sort(parts)
+	who := "The server keeps nothing of "
+	if servers > 1 {
+		who = fmt.Sprintf("None of the %d servers keeps anything of ", servers)
+	}
+	return who + strings.Join(parts, ", ") + ": the post is probably older than what is kept"
 }
