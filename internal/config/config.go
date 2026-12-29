@@ -164,6 +164,10 @@ type DirectSearch struct {
 	// plain, about 6.5 times the bytes but half the CPU a header: for a wide line next to
 	// the server, when the cores are the limit
 	IndexCompress bool
+	// IndexRenewMinutes (0 = never): the index closes a connection to this server after
+	// about this many minutes and opens a new one (some servers serve a connection slower
+	// the longer it is in use)
+	IndexRenewMinutes int
 	// DatesAs: the host whose date points this server uses (two host names of one
 	// provider with the same article numbers); "" = its own
 	DatesAs string
@@ -317,6 +321,7 @@ func Load(path string) (Config, error) {
 		s := c.DirectSearch
 		s.Source, s.Host, s.Username, s.Password = sec, "", "", ""
 		s.Index, s.IndexBudgetMB, s.IndexFrom, s.IndexUntil, s.IndexChunk, s.DatesAs = false, 0, "", "", 0, "" // the server's own choice
+		s.IndexRenewMinutes = 0
 		s.IndexCompress = true
 		r.server(sec, &s)
 		c.MoreServers = append(c.MoreServers, s)

@@ -3,6 +3,7 @@ package pool
 import (
 	"context"
 	"errors"
+	"math/rand/v2"
 	"sync"
 	"time"
 
@@ -29,6 +30,10 @@ type Config struct {
 	// for a moment (measured: up to 2 s). Its place stays taken for this long, so that a
 	// new connection is not refused at once. 0 = given free at once.
 	AbortGrace time.Duration
+	// MaxAge (0 = none): a connection older than this (each a little more or less, so they
+	// do not all go at once) is closed with QUIT when it comes back, and a new one takes its
+	// place. Some servers serve a connection slower the longer it is in use.
+	MaxAge time.Duration
 }
 
 // Stats are counters for logs and tests.
@@ -36,6 +41,8 @@ type Stats struct {
 	Open, Idle, Limit         int
 	Dials, Refused, Discarded int
 	Pings                     int
+	// Renewed: connections closed for MaxAge (and replaced by new ones)
+	Renewed int
 	// Lowest: the fewest connections the server allowed after a refusal (0 = no refusal)
 	Lowest int
 	// Settling: refusals shortly after own cut connections, which the server still
@@ -58,6 +65,7 @@ type Pool struct {
 	stats   Stats
 	stop    chan struct{}
 	done    chan struct{}
+	expires map[*nntp.Conn]time.Time // with MaxAge: when a connection is renewed
 }
 
 type idleConn struct {
@@ -79,7 +87,8 @@ func New(cfg Config) *Pool {
 	if cfg.RefusedWait == 0 {
 		cfg.RefusedWait = 30 * time.Second
 	}
-	p := &Pool{cfg: cfg, limit: cfg.MaxConns, changed: make(chan struct{}), stop: make(chan struct{}), done: make(chan struct{})}
+	p := &Pool{cfg: cfg, limit: cfg.MaxConns, changed: make(chan struct{}), stop: make(chan struct{}), done: make(chan struct{}),
+		expires: map[*nntp.Conn]time.Time{}}
 	go p.janitor()
 	return p
 }
@@ -87,6 +96,9 @@ func New(cfg Config) *Pool {
 // signal wakes every waiting Get; the caller holds mu.
 // settleTime: a refusal this soon after an own cut connection counts as Settling.
 const settleTime = 10 * time.Second
+
+// renewGrace: a connection closed for MaxAge leaves its place free this much later.
+const renewGrace = time.Second
 
 func (p *Pool) signal() {
 	close(p.changed)
@@ -120,6 +132,13 @@ func (p *Pool) Get(ctx context.Context, group string) (*nntp.Conn, error) {
 			p.mu.Unlock()
 			c, err := p.dial(ctx, group)
 			if err == nil {
+				if p.cfg.MaxAge > 0 {
+					// between 3/4 and 5/4 of MaxAge
+					age := p.cfg.MaxAge*3/4 + time.Duration(rand.Int64N(int64(p.cfg.MaxAge)/2+1))
+					p.mu.Lock()
+					p.expires[c] = time.Now().Add(age)
+					p.mu.Unlock()
+				}
 				return c, nil
 			}
 			p.mu.Lock()
@@ -233,10 +252,24 @@ func (p *Pool) Put(c *nntp.Conn) {
 	}
 	p.mu.Lock()
 	if p.closed || p.open > p.limit { // over the lowered limit: give it back to the server
+		delete(p.expires, c)
 		p.open--
 		p.signal()
 		p.mu.Unlock()
 		c.Close()
+		return
+	}
+	if at, ok := p.expires[c]; ok && time.Now().After(at) {
+		// old enough: goodbye, and its place free a moment later (the server may still
+		// count it for a moment), for a new connection
+		delete(p.expires, c)
+		p.stats.Renewed++
+		p.lastCut = time.Now()
+		p.mu.Unlock()
+		go func() {
+			c.Close()
+			time.AfterFunc(max(p.cfg.AbortGrace, renewGrace), p.release)
+		}()
 		return
 	}
 	p.idle = append(p.idle, idleConn{c, time.Now()})
@@ -249,6 +282,7 @@ func (p *Pool) Put(c *nntp.Conn) {
 func (p *Pool) Discard(c *nntp.Conn) {
 	c.Abort()
 	p.mu.Lock()
+	delete(p.expires, c)
 	p.stats.Discarded++
 	p.lastCut = time.Now()
 	p.mu.Unlock()
@@ -286,6 +320,7 @@ func (p *Pool) SetMax(n int) {
 	var drop []*nntp.Conn
 	for p.open > p.limit && len(p.idle) > 0 {
 		drop = append(drop, p.idle[0].c)
+		delete(p.expires, p.idle[0].c)
 		p.idle = p.idle[1:]
 		p.open--
 	}
@@ -341,6 +376,9 @@ func (p *Pool) DropIdle() {
 	idle := p.idle
 	p.idle = nil
 	p.open -= len(idle)
+	for _, ic := range idle {
+		delete(p.expires, ic.c)
+	}
 	if len(idle) > 0 {
 		p.signal()
 	}
@@ -367,6 +405,7 @@ func (p *Pool) janitor() {
 		for _, ic := range p.idle {
 			if time.Since(ic.since) > p.cfg.IdleClose {
 				old = append(old, ic.c)
+				delete(p.expires, ic.c)
 				p.open--
 			} else {
 				keep = append(keep, ic)

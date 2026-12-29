@@ -253,11 +253,14 @@ func TestMoreServers(t *testing.T) {
 	}
 	// every section the same keys: [directsearch] may leave the index or read only some
 	// months, a further server reads the rest; none of it is inherited
-	c, err = Load(write(t, "[directsearch]\nhost = news.example.com\nindex = true\nindex_until = 2023-08\nindex_budget_mb = 700\ndates_as = alt.example.com\n"+
+	c, err = Load(write(t, "[directsearch]\nhost = news.example.com\nindex = true\nindex_until = 2023-08\nindex_budget_mb = 700\ndates_as = alt.example.com\nindex_renew_minutes = 3\n"+
 		"[directsearch.b]\nhost = b.example.com\nindex = true\nindex_from = 2023-09\n[directsearch.c]\nhost = c.example.com\n"+
 		"[directsearch.d]\nhost = d.example.com\nindex = true\nindex_until = soon\n"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if d, b := c.DirectSearch, c.MoreServers[0]; d.IndexRenewMinutes != 3 || b.IndexRenewMinutes != 0 {
+		t.Fatalf("index_renew_minutes: %d %d", d.IndexRenewMinutes, b.IndexRenewMinutes)
 	}
 	if d, b, cc := c.DirectSearch, c.MoreServers[0], c.MoreServers[1]; !d.Index || d.IndexUntil != "2023-08" || d.IndexBudgetMB != 700 ||
 		b.IndexUntil != "" || b.IndexFrom != "2023-09" || cc.Index || cc.IndexBudgetMB != 0 || cc.DatesAs != "" || c.MoreServers[2].IndexUntil != "" {

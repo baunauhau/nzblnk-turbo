@@ -896,6 +896,7 @@ Standardwert. Texte in Anführungszeichen, Zahlen und `true`/`false` ohne.
 | `index_until` | – | Monat `JJJJ-MM`: der Index liest die Monate bis zu diesem auf diesem Server, spätere nie (ein anderer Server liest sie) |
 | `index_chunk` | `20000` | Artikel, nach denen der Index diesen Server pro Anfrage fragt; kleiner (`5000`) kann bei einem Server, der alte Monate langsam liefert, viel schneller sein. |
 | `index_compress` | `true` | der Index liest die Header dieses Servers komprimiert; `false` liest sie unkomprimiert: etwa 6,5-mal so viele Daten, aber nur die halbe CPU pro Header. Lohnt sich nur bei sehr breiter Leitung nah am Server (Rechenzentrum), wenn die Kerne die Grenze sind |
+| `index_renew_minutes` | `0` | der Index schließt eine Verbindung zu diesem Server nach etwa so vielen Minuten und öffnet eine neue (`0` = nie). Manche Server liefern auf einer Verbindung immer langsamer, je länger sie läuft; mit `3` war ein solcher Server in einem Test fast doppelt so schnell |
 | `dates_as` | – | Host, dessen Datumspunkte dieser Server nutzt (zwei Hostnamen eines Anbieters mit denselben Artikelnummern). Meist unnötig: der Index erkennt das selbst, an den Artikelbereichen beider Server und an den Datumspunkten (`dates/same-numbering.txt`) |
 
 Alle Schlüssel gelten in jeder Sektion gleich. Ein weiterer Server übernimmt aus

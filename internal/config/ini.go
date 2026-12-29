@@ -127,6 +127,8 @@ func (r *reader) server(sec string, d *DirectSearch) {
 	r.str(sec, "index_until", &d.IndexUntil)
 	r.int(sec, "index_chunk", &d.IndexChunk)
 	r.bool(sec, "index_compress", &d.IndexCompress)
+	r.int(sec, "index_renew_minutes", &d.IndexRenewMinutes)
+	d.IndexRenewMinutes = max(0, d.IndexRenewMinutes)
 	r.str(sec, "dates_as", &d.DatesAs)
 	if _, err := time.Parse("2006-01", d.IndexFrom); err != nil {
 		d.IndexFrom = "" // not a month: no preference

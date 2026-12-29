@@ -44,6 +44,7 @@ type settingServer struct {
 	IndexUntil  string `json:"index_until,omitempty"`
 	IndexChunk  int    `json:"index_chunk"`           // 0 = the default
 	Plain       bool   `json:"index_plain,omitempty"` // index_compress = false
+	RenewMin    int    `json:"index_renew_minutes,omitempty"`
 	BudgetMB    int    `json:"index_budget_mb"`
 	DatesAs     string `json:"dates_as,omitempty"`
 }
@@ -85,7 +86,7 @@ func (env Env) settingsOf(cfgPath string) settingsView {
 		reads := s.Index
 		v.Servers = append(v.Servers, settingServer{Section: s.Source, Host: s.Host, Port: s.Port, SSL: s.SSL, Connections: s.Connections,
 			First: reads && first, Index: reads, IndexFrom: s.IndexFrom, IndexUntil: s.IndexUntil, IndexChunk: s.IndexChunk,
-			Plain: !s.IndexCompress, BudgetMB: s.IndexBudgetMB, DatesAs: s.DatesAs})
+			Plain: !s.IndexCompress, RenewMin: s.IndexRenewMinutes, BudgetMB: s.IndexBudgetMB, DatesAs: s.DatesAs})
 		first = first && !reads
 	}
 	return v

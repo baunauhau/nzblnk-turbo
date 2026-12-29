@@ -128,6 +128,9 @@ type Backend struct {
 	// Until (YYYY-MM, "" = none): reads of the months after this one never run on this
 	// server (another one reads them)
 	Until string
+	// Renew (0 = never): a connection about this old is closed and a new one opened (some
+	// servers serve a connection slower the longer it is in use)
+	Renew time.Duration
 	// Chunk: the articles one request of a read asks for (0 = 20,000); some servers answer
 	// smaller requests much faster when they fetch old months from slow storage
 	Chunk int
@@ -169,9 +172,10 @@ type Crawler struct {
 	// MaxConns: the most connections a job may use (the plan's limit for this program)
 	MaxConns int
 	Chunk    int // as Backend.Chunk, for the first server
-	// Budget, From, Until: as in Backend, for the first server
+	// Budget, From, Until, Renew: as in Backend, for the first server
 	Budget      int64
 	From, Until string
+	Renew       time.Duration
 	Now         func() time.Time
 	// Share, if set, is the cache folder where searches from links mark themselves (package
 	// share): while one runs on Host, jobs use only YieldConns connections
@@ -812,7 +816,7 @@ func (c *Crawler) backends() []*Backend {
 	defer c.mu.Unlock()
 	if c.all == nil {
 		first := &Backend{NNTP: c.NNTP, Host: c.Host, MaxConns: c.MaxConns, Chunk: c.Chunk, Others: c.Others, Budget: c.Budget,
-			From: c.From, Until: c.Until, primary: true, conns: &c.conns, wake: c.wake}
+			From: c.From, Until: c.Until, Renew: c.Renew, primary: true, conns: &c.conns, wake: c.wake}
 		c.all = append([]*Backend{first}, c.More...)
 		for _, b := range c.all {
 			b.NNTP.Counter = &b.read
@@ -912,7 +916,7 @@ func (c *Crawler) runOn(ctx context.Context, b *Backend, lane int) {
 	// connections are kept between the requests and jobs (each new one is a login, which
 	// some servers count against an account when many come); they are given up when no job
 	// is left, and lowering the limit (a search from a link) closes the idle ones at once
-	pl := pool.New(pool.Config{MaxConns: max(1, most), IdleClose: time.Minute, NNTP: b.NNTP})
+	pl := pool.New(pool.Config{MaxConns: max(1, most), IdleClose: time.Minute, NNTP: b.NNTP, MaxAge: b.Renew})
 	defer pl.Close()
 	c.mu.Lock()
 	c.pools[pl] = b.Host
@@ -1022,7 +1026,7 @@ func (c *Crawler) runJob(ctx context.Context, b *Backend, lane int, pl *pool.Poo
 	c.log().Info("job end", "id", j.ID, "state", j.State, "server", b.Host, "read", j.Read, "total", j.Total,
 		"names", j.Names, "took", c.now().Sub(j.Started).Round(time.Second), "note", note, "err", err,
 		"dials", s1.Dials-s0.Dials, "cut", s1.Discarded-s0.Discarded, "refused", s1.Refused-s0.Refused,
-		"refused_settling", s1.Settling-s0.Settling)
+		"refused_settling", s1.Settling-s0.Settling, "renewed", s1.Renewed-s0.Renewed)
 	if ctx.Err() == nil { // (the index ending: the file keeps the job, to run again)
 		c.saveQueue()
 	}

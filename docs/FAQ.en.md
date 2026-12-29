@@ -880,6 +880,7 @@ numbers and `true`/`false` without.
 | `index_until` | – | month `YYYY-MM`: the index reads the months up to this one on this server, later ones never (another server reads them) |
 | `index_chunk` | `20000` | articles one request of the index asks this server for; smaller (`5000`) can be much faster on a server that answers old months slowly. |
 | `index_compress` | `true` | the index reads this server's headers compressed; `false` reads them plain: about 6.5 times the data but half the CPU a header. Worth it only on a very wide line next to the server (a data centre) when the cores are the limit |
+| `index_renew_minutes` | `0` | the index closes a connection to this server after about this many minutes and opens a new one (`0` = never). Some servers serve a connection slower the longer it runs; with `3` such a server was nearly twice as fast in a test |
 | `dates_as` | – | host whose date points this server uses (two host names of one provider with the same article numbers). Mostly not needed: the index finds out by itself, from the article ranges of both servers and from the date points (`dates/same-numbering.txt`) |
 
 Every key means the same in every section. A further server takes from `[directsearch]`

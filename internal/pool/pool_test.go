@@ -408,3 +408,31 @@ func TestDropIdle(t *testing.T) {
 		t.Fatalf("%+v", st)
 	}
 }
+
+// TestMaxAge: a connection older than its age is closed with QUIT when it comes back and
+// a new one is dialled in its place; a younger one is kept. The server's limit is never
+// exceeded (the old place is given free only after it left).
+func TestMaxAge(t *testing.T) {
+	p, s := newPool(t, 2, 2, testkit.Faults{}, func(c *Config) { c.MaxAge = 2 * time.Second })
+	a := get(t, p, "alt.binaries.a")
+	p.Put(a)
+	if b := get(t, p, "alt.binaries.a"); b != a {
+		t.Fatal("a young connection was not reused")
+	} else {
+		p.Put(b)
+	}
+	time.Sleep(2600 * time.Millisecond) // older than 5/4 of MaxAge
+	c := get(t, p, "alt.binaries.a")
+	p.Put(c) // old: closed now
+	d := get(t, p, "alt.binaries.a")
+	if d == a {
+		t.Fatal("an old connection was handed out again")
+	}
+	e := get(t, p, "alt.binaries.a") // both places in use: the old one's was given free
+	p.Put(d)
+	p.Put(e)
+	st := p.Stats()
+	if st.Renewed != 1 || st.Dials != 3 || st.Refused != 0 || s.Count("QUIT") != 1 {
+		t.Fatalf("stats %+v, QUIT %d", st, s.Count("QUIT"))
+	}
+}

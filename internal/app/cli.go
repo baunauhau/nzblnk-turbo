@@ -1137,6 +1137,7 @@ func (env Env) indexView(ctx context.Context, cfgPath string, port int, debug bo
 			})
 		cr.Share = env.Dirs.Cache
 		cr.Chunk, cr.Budget, cr.From, cr.Until = d.IndexChunk, int64(d.IndexBudgetMB)<<20, d.IndexFrom, d.IndexUntil
+		cr.Renew = time.Duration(d.IndexRenewMinutes) * time.Minute
 		if d.Source != "directsearch" || indexLimits(d) != "" {
 			u.Info("The index reads from %s (%d connections%s)", d.Source, d.Connections, indexLimits(d))
 		}
@@ -1178,7 +1179,8 @@ func (env Env) indexView(ctx context.Context, cfgPath string, port int, debug bo
 		for _, s := range idx[1:] {
 			cr.More = append(cr.More, &tiles.Backend{NNTP: nntp.Config{Addr: net.JoinHostPort(s.Host, strconv.Itoa(s.Port)), TLS: s.SSL,
 				User: s.Username, Pass: s.Password, Compress: s.IndexCompress, DialTimeout: 20 * time.Second}, Host: s.Host,
-				MaxConns: s.Connections, Budget: int64(s.IndexBudgetMB) << 20, From: s.IndexFrom, Until: s.IndexUntil, Chunk: s.IndexChunk})
+				MaxConns: s.Connections, Budget: int64(s.IndexBudgetMB) << 20, From: s.IndexFrom, Until: s.IndexUntil, Chunk: s.IndexChunk,
+				Renew: time.Duration(s.IndexRenewMinutes) * time.Minute})
 			u.Info("The index reads from %s too (%d connections%s)", s.Source, s.Connections, indexLimits(s))
 		}
 		// a downloader on the same provider is never paused for hours of reading: the
@@ -1268,6 +1270,9 @@ func indexLimits(s config.DirectSearch) string {
 	}
 	if !s.IndexCompress {
 		b.WriteString(", headers uncompressed")
+	}
+	if s.IndexRenewMinutes > 0 {
+		fmt.Fprintf(&b, ", new connections every ~%d min", s.IndexRenewMinutes)
 	}
 	return b.String()
 }

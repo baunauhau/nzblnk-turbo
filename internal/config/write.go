@@ -209,6 +209,9 @@ func (d DirectSearch) indexText(main bool) string {
 		if !d.IndexCompress {
 			b.WriteString("index_compress = false\n")
 		}
+		if d.IndexRenewMinutes > 0 {
+			fmt.Fprintf(&b, "index_renew_minutes = %d\n", d.IndexRenewMinutes)
+		}
 	}
 	if d.DatesAs != "" {
 		fmt.Fprintf(&b, "dates_as = \"%s\"\n", d.DatesAs)
