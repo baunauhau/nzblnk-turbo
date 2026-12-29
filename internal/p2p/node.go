@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/baunauhau/nzblnk-turbo/internal/search"
@@ -38,6 +39,9 @@ type Node struct {
 	// are asked every QueueEvery (0 = 10 s)
 	Queue      func() []tiles.Have
 	QueueEvery time.Duration
+
+	// in, out: bytes received from and sent to the others (since the start)
+	in, out atomic.Int64
 
 	mu    sync.Mutex
 	conns map[*conn]bool
@@ -147,7 +151,29 @@ func (n *Node) setDial(a, why string) {
 }
 
 // serve runs one connection: hello, then what the other side has, again every minute.
+// Traffic returns the bytes received from and sent to the others since the start.
+func (n *Node) Traffic() (in, out int64) { return n.in.Load(), n.out.Load() }
+
+// countConn counts the bytes of a connection into its node's totals.
+type countConn struct {
+	net.Conn
+	n *Node
+}
+
+func (c countConn) Read(p []byte) (int, error) {
+	k, err := c.Conn.Read(p)
+	c.n.in.Add(int64(k))
+	return k, err
+}
+
+func (c countConn) Write(p []byte) (int, error) {
+	k, err := c.Conn.Write(p)
+	c.n.out.Add(int64(k))
+	return k, err
+}
+
 func (n *Node) serve(ctx context.Context, nc net.Conn, addr string, out bool) {
+	nc = countConn{nc, n}
 	hctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	var opts []Option
 	if n.Dates != "" {

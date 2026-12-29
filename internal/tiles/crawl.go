@@ -185,6 +185,9 @@ type Crawler struct {
 	// provider now; jobs leave them free: at most MaxConns minus these, at least one.
 	// Asked about once a second: it should answer from a cache.
 	Others func() int
+	// Network (optional): the bytes received from and sent to the other computers of the
+	// network (the index's network), for the throughput display
+	Network func() (in, out int64)
 	// Hedge: when a part is given a second copy and when a copy that gets no lines is
 	// given up (zero: defaults)
 	Hedge Hedge
@@ -683,11 +686,20 @@ type Stats struct {
 	CPU     float64 `json:"cpu"`     // CPU seconds of the program (0 = not known here)
 	Cores   int     `json:"cores"`
 	Held    bool    `json:"held"`
+	// NetIn, NetOut: bytes received from and sent to the network's other computers
+	// (only with a network)
+	NetIn  int64 `json:"net_in"`
+	NetOut int64 `json:"net_out"`
+	Net    bool  `json:"net,omitempty"`
 }
 
 // Stats returns the counters.
 func (c *Crawler) Stats() Stats {
 	s := Stats{At: c.now().UnixMilli(), Lines: c.lines.Load(), CPU: cpuSeconds(), Cores: runtime.NumCPU(), Held: c.hold.Load()}
+	if c.Network != nil {
+		s.NetIn, s.NetOut = c.Network()
+		s.Net = true
+	}
 	for _, b := range c.backends() {
 		s.Bytes += b.Read()
 		s.Allowed += int(b.conns.Load())

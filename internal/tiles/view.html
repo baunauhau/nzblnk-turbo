@@ -87,6 +87,10 @@ const X = Object.assign({
   legendFills() { return ''; }, legendFrames() { return ''; },
   monthTip() { return ''; },     // (g, m, counts, today): more text for a month's tip
   top() { return ''; },          // more lines at the top
+  sample() { return {}; },       // (s, last, dt): more values of a throughput sample (from /api/stats)
+  stats() { return ''; },        // (s, avg): more of the bar of figures
+  tput() { return ''; },         // (s, avg): more of the throughput tab's first line
+  tputTip() { return ''; },      // (sample): more of a throughput point's tip
   allGroups() {},                // (span): buttons for all groups, into #xall
   yearAllRows() { return ''; }, yearAllNote() { return ''; }, yearRows() { return ''; },
   groupRows() { return ''; }, monthRows() { return ''; }, monthNote() { return ''; }, frameNote() { return ''; },
@@ -588,7 +592,7 @@ async function pollStats() {
   if (lastStat && s.at > lastStat.at) {
     const dt = (s.at - lastStat.at) / 1000;
     ST.push({t: s.at, l: Math.max(0, (s.lines - lastStat.lines) / dt), b: Math.max(0, (s.bytes - lastStat.bytes) / dt),
-      c: s.cpu && lastStat.cpu ? 100 * (s.cpu - lastStat.cpu) / dt / Math.max(1, s.cores) : null});
+      c: s.cpu && lastStat.cpu ? 100 * (s.cpu - lastStat.cpu) / dt / Math.max(1, s.cores) : null, ...X.sample(s, lastStat, dt)});
     if (ST.length > 300) ST.shift();
   }
   lastStat = s;
@@ -600,7 +604,7 @@ async function pollStats() {
     sp.map((x, i) => `${(120 * (i + 60 - sp.length) / 59).toFixed(1)},${(16 - 14 * x.l / mx).toFixed(1)}`).join(' ') + '"/></svg>' : '';
   $('stats').innerHTML = V && !V.crawl ? '<span class="dim">no news server: no jobs</span>' :
     `<span title="headers read per second, last 10 s"><b>${rateNum(avg('l'))}</b> <span class="dim">headers/s</span></span>` +
-    `<span><b>${(avg('b') / 1048576).toFixed(1)}</b> <span class="dim">MiB/s in</span></span>` +
+    `<span title="from the news servers"><b>${(avg('b') / 1048576).toFixed(1)}</b> <span class="dim">MiB/s in</span></span>` + X.stats(s, avg) +
     `<span title="connections open now / the jobs may use"><b>${s.open}</b><span class="dim">/${s.allowed} connections</span></span>` +
     (c !== null ? `<span title="CPU of the program, of all ${s.cores} cores"><b>${c.toFixed(0)} %</b> <span class="dim">CPU</span></span>` : '') + spark +
     `<button id="hold" class="${held ? 'held' : ''}" title="${held ? 'starts the jobs again' : 'pauses every job (the days done are kept) and starts none until resumed; it stays so after a restart'}">${held ? '▶ resume all jobs' : PAUSEICON + ' pause all jobs'}</button>`;
@@ -620,7 +624,7 @@ function renderTput() {
   let g = '';
   for (const v of [0, top / 2, top]) g += `<line x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="#262626"/><text x="${L - 6}" y="${y(v) + 3}" fill="#777" font-size="10" text-anchor="end">${rateNum(v)}</text>`;
   for (const [t, l] of [[now - SPAN, '10 min ago'], [now - SPAN / 2, '5 min'], [now, 'now']]) g += `<text x="${x(t)}" y="${H - 4}" fill="#777" font-size="10" text-anchor="${t === now ? 'end' : t === now - SPAN ? 'start' : 'middle'}">${l}</text>`;
-  el.innerHTML = `<b>throughput</b>  <span class="dim">headers read per second, the last 10 minutes</span>   now <b>${rateNum(avg('l'))}</b>/s · ${(avg('b') / 1048576).toFixed(1)} MiB/s · peak ${rateNum(peak)}/s` +
+  el.innerHTML = `<b>throughput</b>  <span class="dim">headers read per second, the last 10 minutes</span>   now <b>${rateNum(avg('l'))}</b>/s · ${(avg('b') / 1048576).toFixed(1)} MiB/s · peak ${rateNum(peak)}/s` + (lastStat ? X.tput(lastStat, avg) : '') +
     `<svg id="tsvg" width="${W}" height="${H}" style="display:block;margin-top:6px" role="img" aria-label="headers per second, the last 10 minutes">${g}` +
     (pts ? `<polyline fill="none" stroke="${COL.g}" stroke-width="2" stroke-linejoin="round" points="${pts}"/>` : '') +
     `<line id="tx" y1="${T}" y2="${H - B}" stroke="#666" style="display:none"/><rect x="${L}" y="0" width="${W - L}" height="${H}" fill="transparent"/></svg>`;
@@ -631,7 +635,7 @@ function renderTput() {
     for (const p of ST) if (!best || Math.abs(p.t - t) < Math.abs(best.t - t)) best = p;
     if (!best) return;
     cross.setAttribute('x1', x(best.t)); cross.setAttribute('x2', x(best.t)); cross.style.display = '';
-    showTip(e, `${new Date(best.t).toLocaleTimeString()}  ${rateNum(best.l)} headers/s · ${(best.b / 1048576).toFixed(1)} MiB/s` + (best.c !== null ? ` · CPU ${best.c.toFixed(0)} %` : ''));
+    showTip(e, `${new Date(best.t).toLocaleTimeString()}  ${rateNum(best.l)} headers/s · ${(best.b / 1048576).toFixed(1)} MiB/s` + (best.c !== null ? ` · CPU ${best.c.toFixed(0)} %` : '') + X.tputTip(best));
   };
   svg.onmouseleave = () => { cross.style.display = 'none'; tip.style.display = 'none'; };
 }

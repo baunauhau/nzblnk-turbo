@@ -44,7 +44,22 @@ window.XHOOKS = (() => {
   }
   const allMonths = () => [...Array(V.months).keys()];
   setInterval(() => { if (V && V.network && Date.now() - lastLoad > 15000) load(); }, 5000); // the others connect and change
+  // throughput of the network: bytes from the others (ni) and to them (no) a second
+  const mib = v => (v / 1048576).toFixed(v > 0 && v < 104858 ? 2 : 1);
+  const netRates = (avg) => `↓ ${mib(avg('ni'))} ↑ ${mib(avg('no'))} MiB/s`;
   return {
+    sample(s, last, dt) {
+      return s.net ? {ni: Math.max(0, (s.net_in - (last.net_in || 0)) / dt), no: Math.max(0, (s.net_out - (last.net_out || 0)) / dt)} : {};
+    },
+    stats(s, avg) {
+      return s.net ? `<span title="the network: from the other computers / to them, last 10 s"><span class="dim">network</span> <b>${netRates(avg)}</b></span>` : '';
+    },
+    tput(s, avg) {
+      return s.net ? `   <span class="dim">network</span> ${netRates(avg)} <span class="dim">(since the start ↓ ${size(s.net_in)} ↑ ${size(s.net_out)})</span>` : '';
+    },
+    tputTip(p) {
+      return p.ni !== undefined ? ` · network ↓ ${mib(p.ni)} ↑ ${mib(p.no)} MiB/s` : '';
+    },
     // b: on the network, not here; a day being taken from it is empty again (with its frame)
     states: {b: {full: NCOL.b, part: NCOL.bd, what: 'on the network, not here'}},
     kinds: ['fetch', 'netdates'],

@@ -39,6 +39,12 @@ func TestNodesBothWays(t *testing.T) {
 	go home.Run(ctx)
 	k := TileKey{Group: group, Month: month}
 	waitFor(t, "both know", func() bool { return srv.Have()[k].Days == 1<<2|1<<3 && home.Have()[k].Days == 1<<9 })
+	// the traffic is counted both ways, on both sides: what one sent, the other received
+	waitFor(t, "traffic counted", func() bool {
+		si, so := srv.Traffic()
+		hi, ho := home.Traffic()
+		return si > 0 && so > 0 && hi > 0 && ho > 0
+	})
 	if ps := srv.Peers(); len(ps) != 1 || ps[0].Name != "home" || ps[0].Out || !ps[0].Up {
 		t.Fatalf("%+v", ps)
 	}
