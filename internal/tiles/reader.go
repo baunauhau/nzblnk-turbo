@@ -24,6 +24,9 @@ type Hedge struct {
 	Times float64       // and not before this many times the usual time of a part (default 3)
 	Stall time.Duration // a copy without a line for this long is given up and the part read again (default 60 s)
 	Tries int           // reads of a part before the job fails (default 4)
+	// Depth: parts asked for at once on a connection (default 2), so the server works on
+	// the next while the answer to the current one arrives. Copies of slow parts go alone.
+	Depth int
 }
 
 func (c *Crawler) hedge() Hedge {
@@ -40,6 +43,9 @@ func (c *Crawler) hedge() Hedge {
 	if h.Tries <= 0 {
 		h.Tries = 4
 	}
+	if h.Depth <= 0 {
+		h.Depth = 2
+	}
 	return h
 }
 
@@ -50,8 +56,15 @@ type part struct {
 	copies   int
 	tries    int
 	start    time.Time
-	cancels  []context.CancelFunc
+	cancels  []copyCancel // of the copies reading it
 	finished bool
+}
+
+// copyCancel cuts the connection of one read (by its id): a part read to its end cuts the
+// other copies, not the connection that read it, which may still be reading another part
+type copyCancel struct {
+	id uint64
+	fn context.CancelFunc
 }
 
 type seenLine struct {
@@ -96,6 +109,7 @@ func readChunks(ctx context.Context, pl *pool.Pool, group string, ranges []nntp.
 	left := len(todo)
 	var took []time.Duration
 	var failed error
+	var readID uint64
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	stop := make(chan struct{})
@@ -126,8 +140,23 @@ func readChunks(ctx context.Context, pl *pool.Pool, group string, ranges []nntp.
 		sort.Slice(d, func(i, j int) bool { return d[i] < d[j] })
 		return d[len(d)/2]
 	}
-	// pick returns a part to read, or nil when the job is over
-	pick := func(w int) *part {
+	// take hands out the next new part (under mu)
+	take := func() *part {
+		pt := todo[0]
+		todo = todo[1:]
+		if len(todo) == 0 {
+			p.atTail() // the next job may start
+		}
+		pt.copies++
+		if pt.start.IsZero() {
+			pt.start = time.Now()
+		}
+		running[pt] = true
+		return pt
+	}
+	// pick returns the parts to read (up to h.Depth new ones, or one copy of a slow part),
+	// or nil when the job is over
+	pick := func(w int) []*part {
 		mu.Lock()
 		defer mu.Unlock()
 		for {
@@ -139,17 +168,11 @@ func readChunks(ctx context.Context, pl *pool.Pool, group string, ranges []nntp.
 				continue
 			}
 			if len(todo) > 0 {
-				pt := todo[0]
-				todo = todo[1:]
-				if len(todo) == 0 {
-					p.atTail() // the next job may start
+				pts := []*part{take()}
+				for len(pts) < h.Depth && len(todo) > 0 {
+					pts = append(pts, take())
 				}
-				pt.copies++
-				if pt.start.IsZero() {
-					pt.start = time.Now()
-				}
-				running[pt] = true
-				return pt
+				return pts
 			}
 			wait := max(h.After, time.Duration(h.Times*float64(usual())))
 			var slow *part
@@ -160,19 +183,23 @@ func readChunks(ctx context.Context, pl *pool.Pool, group string, ranges []nntp.
 			}
 			if slow != nil {
 				slow.copies++
-				return slow
+				return []*part{slow}
 			}
 			cond.Wait()
 		}
 	}
-	read := func(pt *part, w int) {
+	read := func(pts []*part, w int) {
 		// a stopped job (ctx) takes no new part, but the request running goes on to its end
 		// (until hardOf(ctx) ends): its connection then goes back to the pool for the next
 		// job, rather than being cut and still counted by the server for a while
 		cctx, cancel := context.WithCancel(hardOf(ctx))
 		defer cancel()
 		mu.Lock()
-		pt.cancels = append(pt.cancels, cancel)
+		readID++
+		id := readID
+		for _, pt := range pts {
+			pt.cancels = append(pt.cancels, copyCancel{id, cancel})
+		}
 		slot[w], yielded[w] = cancel, false
 		mu.Unlock()
 		// lines seen: the watch notes when the count last moved (no clock per line: at a
@@ -199,42 +226,80 @@ func readChunks(ctx context.Context, pl *pool.Pool, group string, ranges []nntp.
 				}
 			}
 		}()
-		var lines []seenLine
-		n := int64(0)
-		// the progress of the part (the most any copy read), shared by all readers: every
-		// 256 lines and at the end, not per line
-		reported := int64(0)
-		report := func() {
-			for d := pt.done.Load(); n > d; d = pt.done.Load() {
-				if pt.done.CompareAndSwap(d, n) {
-					p.read.Add(n - d)
+		// what was read of each part
+		type got struct {
+			lines []seenLine
+			n     int64
+			// the progress of the part (the most any copy read), shared by all readers:
+			// every 256 lines and at the end, not per line
+			reported int64
+		}
+		gots := make([]got, len(pts))
+		report := func(i int) {
+			g, pt := &gots[i], pts[i]
+			for d := pt.done.Load(); g.n > d; d = pt.done.Load() {
+				if pt.done.CompareAndSwap(d, g.n) {
+					p.read.Add(g.n - d)
 					break
 				}
 			}
 			if p.lines != nil { // every line read counts here (also of a copy that loses)
-				p.lines.Add(n - reported)
-				reported = n
+				p.lines.Add(g.n - g.reported)
+				g.reported = g.n
 			}
+		}
+		ranges := make([]nntp.Range, len(pts))
+		for i, pt := range pts {
+			ranges[i] = pt.r
+		}
+		// a part read to its end counts at once (before the others asked for with it), so a
+		// cut or failure later on the connection costs it nothing
+		mine := make([]bool, len(pts))
+		finish := func(i int) {
+			pt := pts[i]
+			report(i)
+			mu.Lock()
+			won := !pt.finished
+			if won {
+				pt.finished, mine[i] = true, true
+				left--
+				delete(running, pt)
+				took = append(took, time.Since(pt.start))
+				for _, c := range pt.cancels {
+					if c.id != id {
+						c.fn()
+					}
+				}
+				cond.Broadcast()
+			}
+			mu.Unlock()
+			if won {
+				commit(pt.owner, gots[i].lines, gots[i].n)
+			}
+			gots[i].lines = nil
 		}
 		var names nameCache
 		conn, err := pl.Get(cctx, group)
 		if err == nil {
-			err = conn.OverviewPipelined(cctx, []nntp.Range{pt.r}, func(_, _ int, line []byte) error {
+			err = conn.OverviewEach(cctx, ranges, func(i, _ int, line []byte) error {
 				seen.Add(1)
+				g := &gots[i]
 				// the line is read in place (no copy): nothing of it is kept but the hashes
 				// (the name cache copies its keys)
 				if len(line) > 0 {
 					if o, err := nzb.ParseOverview(unsafe.String(&line[0], len(line))); err == nil {
-						lines = append(lines, seenLine{names.hashes(o.Subject), index.FirstSegment(o.Subject), o.Date, o.Number})
+						g.lines = append(g.lines, seenLine{names.hashes(o.Subject), index.FirstSegment(o.Subject), o.Date, o.Number})
 					}
 				}
-				n++
-				if n&255 == 0 {
-					report()
+				g.n++
+				if g.n&255 == 0 {
+					report(i)
 				}
 				return nil
-			})
-			report()
+			}, finish)
+			for i := range pts {
+				report(i)
+			}
 			if err == nil && w < int(limit.Load()) {
 				pl.Put(conn)
 			} else {
@@ -248,50 +313,48 @@ func readChunks(ctx context.Context, pl *pool.Pool, group string, ranges []nntp.
 		mu.Lock()
 		gaveWay := yielded[w]
 		slot[w], yielded[w] = nil, false
-		pt.copies--
-		won := false
-		switch {
-		case pt.finished:
-		case err != nil && gaveWay && ctx.Err() == nil:
-			if pt.copies == 0 { // read again later, first of all; not a failure
+		// a copy of one of the parts won elsewhere and cut the connection: the others were
+		// cut with it, which is no failure of theirs
+		cut := false
+		for i, pt := range pts {
+			cut = cut || pt.finished && !mine[i]
+		}
+		for _, pt := range pts {
+			pt.copies--
+			switch {
+			case pt.finished:
+			case err != nil && (gaveWay || cut) && ctx.Err() == nil:
+				if pt.copies == 0 { // read again later, first of all; not a failure
+					delete(running, pt)
+					p.read.Add(-pt.done.Swap(0))
+					pt.start, pt.cancels = time.Time{}, nil
+					todo = append([]*part{pt}, todo...)
+				}
+			case err == nil: // (not reached: done came for each part)
+				failed = errors.New("a part ended without its end")
+			case ctx.Err() != nil:
+			case pt.copies == 0:
 				delete(running, pt)
-				p.read.Add(-pt.done.Swap(0))
-				pt.start, pt.cancels = time.Time{}, nil
-				todo = append([]*part{pt}, todo...)
-			}
-		case err == nil:
-			pt.finished, won = true, true
-			left--
-			delete(running, pt)
-			took = append(took, time.Since(pt.start))
-			for _, cf := range pt.cancels {
-				cf()
-			}
-		case ctx.Err() != nil:
-		case pt.copies == 0:
-			delete(running, pt)
-			pt.tries++
-			if pt.tries >= h.Tries {
-				failed = err
-			} else {
-				p.read.Add(-pt.done.Swap(0))
-				pt.start, pt.cancels = time.Time{}, nil
-				todo = append(todo, pt)
+				pt.tries++
+				if pt.tries >= h.Tries {
+					failed = err
+				} else {
+					p.read.Add(-pt.done.Swap(0))
+					pt.start, pt.cancels = time.Time{}, nil
+					todo = append(todo, pt)
+				}
 			}
 		}
 		cond.Broadcast()
 		mu.Unlock()
-		if won {
-			commit(pt.owner, lines, n)
-		}
 	}
 	var wg sync.WaitGroup
 	for w := 0; w < workers; w++ {
 		wg.Add(1)
 		go func(w int) {
 			defer wg.Done()
-			for pt := pick(w); pt != nil; pt = pick(w) {
-				read(pt, w)
+			for pts := pick(w); pts != nil; pts = pick(w) {
+				read(pts, w)
 			}
 		}(w)
 	}

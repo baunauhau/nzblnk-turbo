@@ -56,15 +56,21 @@ func (c *Conn) HeadersPipelined(ctx context.Context, ranges []Range, fn func(i, 
 	return c.pipelined(ctx, "XHDR Subject", ranges, func(i, num int, line []byte) error {
 		_, rest, _ := bytes.Cut(line, []byte{' '})
 		return fn(i, num, rest)
-	})
+	}, nil)
 }
 
 // OverviewPipelined is HeadersPipelined for XOVER; fn gets whole lines.
 func (c *Conn) OverviewPipelined(ctx context.Context, ranges []Range, fn func(i, num int, line []byte) error) error {
-	return c.pipelined(ctx, "XOVER", ranges, fn)
+	return c.pipelined(ctx, "XOVER", ranges, fn, nil)
 }
 
-func (c *Conn) pipelined(ctx context.Context, cmd string, ranges []Range, fn func(int, int, []byte) error) (err error) {
+// OverviewEach is OverviewPipelined that calls done(i) as soon as range i has been read
+// completely (cut answers completed included), before the call returns.
+func (c *Conn) OverviewEach(ctx context.Context, ranges []Range, fn func(i, num int, line []byte) error, done func(i int)) error {
+	return c.pipelined(ctx, "XOVER", ranges, fn, done)
+}
+
+func (c *Conn) pipelined(ctx context.Context, cmd string, ranges []Range, fn func(int, int, []byte) error, done func(int)) (err error) {
 	defer c.abortOnDone(ctx, &err)()
 	wire, xz := c.wire(cmd)
 	var cmds []string
@@ -85,10 +91,17 @@ func (c *Conn) pipelined(ctx context.Context, cmd string, ranges []Range, fn fun
 	}
 	var cut []rest
 	var cbErr error
+	finish := func(i int) {
+		if done != nil && cbErr == nil {
+			done(i)
+		}
+	}
 	for i, r := range ranges {
 		if r.First > r.Last {
+			finish(i)
 			continue
 		}
+		cuts := len(cut)
 		seen := r.First - 1
 		err := c.readAnswer(xz, func(line []byte) error {
 			n, ok := leadingNumber(line)
@@ -117,14 +130,20 @@ func (c *Conn) pipelined(ctx context.Context, cmd string, ranges []Range, fn fun
 		case err != nil:
 			return err
 		}
+		if len(cut) == cuts {
+			finish(i)
+		}
 	}
 	if cbErr != nil {
 		return cbErr
 	}
-	for _, r := range cut {
+	for k, r := range cut {
 		i := r.i
 		if err := c.ranged(ctx, cmd, r.a, r.b, func(n int, line []byte) error { return fn(i, n, line) }); err != nil {
 			return err
+		}
+		if k+1 == len(cut) || cut[k+1].i != i {
+			finish(i)
 		}
 	}
 	return nil
