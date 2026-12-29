@@ -379,12 +379,13 @@ func TestDirectNotKept(t *testing.T) {
 	}
 }
 
-// TestWindowSeenExact: around a minute from the local index the window is SeenMargin.
+// TestWindowSeenExact: from a minute of the local index the window is SeenBefore before it
+// and PostMargin after it.
 func TestWindowSeenExact(t *testing.T) {
 	at := time.Date(2026, 12, 6, 18, 26, 0, 0, time.UTC)
 	q := Query{Date: at, Exact: true, PostFrom: at, PostTo: at, Seen: true}
 	from, to, c := Window(q, 30, 12, 72, at.Add(24*time.Hour))
-	if !from.Equal(at.Add(-SeenMargin)) || !to.Equal(at.Add(SeenMargin)) || !c.Equal(at) || !q.seenExact() {
+	if !from.Equal(at.Add(-SeenBefore)) || !to.Equal(at.Add(PostMargin)) || !c.Equal(at) || !q.seenExact() {
 		t.Fatalf("%v %v %v", from, to, c)
 	}
 	q.PostTo = at.Add(2 * time.Hour) // with slack: as before
