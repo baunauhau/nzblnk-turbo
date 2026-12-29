@@ -104,6 +104,20 @@ browser; the browser asks once whether it may open nzblnk-turbo.
 **Which version is running?** The first line of every search names it, for example
 "nzblnk-turbo v1.1.2".
 
+**Many links at once?** Put them in a text file, a plain list or a forum post copied as it
+is (BBCode or HTML do no harm), and give the file instead of a link:
+
+```bash
+nzblnk-turbo links.txt
+nzblnk-turbo --file links.list     # a file with another ending
+```
+
+Every nzblnk link in the file is searched in turn, each once, with the other options of
+the command line (for example `--dry-run`). A link that fails does not stop the rest; at
+the end it says how many were found. On Windows you can also drop the .txt file on
+nzblnk-turbo.exe or on a shortcut to it. On macOS it works in the Terminal; dropping a
+file on the app does not yet.
+
 **macOS: links open an old version.** macOS remembers every copy of the app it has seen:
 in the Trash, on a mounted disk image, in Downloads. Which one gets the links is up to
 macOS. To fix it: delete old copies, empty the Trash, eject disk images, then open the app

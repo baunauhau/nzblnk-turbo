@@ -106,6 +106,21 @@ Browser anklicken; der Browser fragt einmal, ob er nzblnk-turbo öffnen darf.
 
 **Welche Version läuft?** Die erste Zeile jeder Suche nennt sie, z. B. „nzblnk-turbo v1.1.2“.
 
+**Viele Links auf einmal?** In eine Textdatei schreiben, als reine Liste oder als
+kopierten Forenbeitrag (BBCode oder HTML stören nicht), und die Datei statt eines Links
+angeben:
+
+```bash
+nzblnk-turbo links.txt
+nzblnk-turbo --file links.list     # eine Datei mit anderer Endung
+```
+
+Jeder nzblnk-Link der Datei wird nacheinander gesucht, jeder einmal, mit den übrigen
+Optionen der Kommandozeile (z. B. `--dry-run`). Schlägt ein Link fehl, geht es mit dem
+nächsten weiter; am Ende steht, wie viele gefunden wurden. Unter Windows kannst du die
+.txt-Datei auch auf nzblnk-turbo.exe oder eine Verknüpfung dazu ziehen. Unter macOS geht
+es im Terminal; eine Datei auf die App ziehen geht noch nicht.
+
 **macOS: Links öffnen eine alte Version.** macOS merkt sich jede Kopie der App, die es
 einmal gesehen hat: im Papierkorb, auf einem eingehängten Disk-Image, in Downloads.
 Welche die Links bekommt, entscheidet macOS. Hilfe: alte Kopien löschen, den Papierkorb
