@@ -142,6 +142,12 @@ type ScanOptions struct {
 	sideMax                     int
 	eager                       int           // EagerCopies of the overview read after the scan (-1 = none)
 	stall                       time.Duration // Request.Stall when not set (time-scaled replays)
+	// xover: when a scan chunk is read as whole overview lines (Search; "" = never,
+	// "scanhit" after the first hit of the scan, "hit" after the first hit of a probe or
+	// the scan, "near" only near hits, "all" always); chunkFetch: the fetch of chunks
+	// (Scan; nil = the fetch given)
+	xover      string
+	chunkFetch FetchFunc
 }
 
 // TraceReq is one request of a scan (ScanOptions.Trace).
@@ -770,7 +776,11 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 			sent := time.Now()
 			var firstAt time.Time
 			lines := 0
-			err := fetch(cctx, from, c.last, func(n int, v []byte) {
+			cf := fetch
+			if opts.chunkFetch != nil {
+				cf = opts.chunkFetch
+			}
+			err := cf(cctx, from, c.last, func(n int, v []byte) {
 				mu.Lock()
 				defer mu.Unlock()
 				if n >= from && n <= c.last {

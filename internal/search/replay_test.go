@@ -70,8 +70,8 @@ func TestReplay(t *testing.T) {
 			}
 			sort.Slice(runs, func(i, j int) bool { return runs[i].total < runs[j].total })
 			m := runs[len(runs)/2]
-			fmt.Printf("   %-8s total %6.1f s (min %6.1f max %6.1f)  subjects %6.1f  overview %5.1f  early %4d ranges  late %4d ranges  lines %8d  %s\n",
-				v.name, m.total, runs[0].total, runs[len(runs)-1].total, m.subjects, m.overview, m.early, m.late, m.lines, m.result)
+			fmt.Printf("   %-8s total %6.1f s (min %6.1f max %6.1f)  subjects %6.1f  overview %5.1f  early %4d ranges  late %4d ranges  xover %4d chunks  lines %8d  %s\n",
+				v.name, m.total, runs[0].total, runs[len(runs)-1].total, m.subjects, m.overview, m.early, m.late, m.xover, m.lines, m.result)
 			sums[v.name] += m.total
 			worst[v.name] = math.Max(worst[v.name], m.total)
 		}
@@ -95,6 +95,11 @@ func replayVariants() []replayVariant {
 		{"copies", func(o *ScanOptions, _ int) { o.noSide = true }},
 		{"copsplit", func(o *ScanOptions, _ int) { o.noSide, o.split = true, true }},
 		{"copearly", func(o *ScanOptions, w int) { o.sideMax = max(1, w/4) }}, // the default
+		// scan chunks read as overview lines (ScanOptions.xover) on top of the default
+		{"xscanhit", func(o *ScanOptions, w int) { o.sideMax, o.xover = max(1, w/4), "scanhit" }},
+		{"xhit", func(o *ScanOptions, w int) { o.sideMax, o.xover = max(1, w/4), "hit" }},
+		{"xnear", func(o *ScanOptions, w int) { o.sideMax, o.xover = max(1, w/4), "near" }},
+		{"xall", func(o *ScanOptions, w int) { o.sideMax, o.xover = max(1, w/4), "all" }},
 	}
 }
 
@@ -156,7 +161,7 @@ func (c *replayCase) hits() (n int) {
 
 type replayRun struct {
 	total, subjects, overview float64 // real seconds (scaled back)
-	early, late, lines        int
+	early, late, lines, xover int
 	result                    string
 }
 
@@ -181,6 +186,18 @@ func (g *replayGroup) dateAt(n int) time.Time {
 // replayDead: the share of requests the server leaves unanswered (NZBL_REPLAY_DEAD, in
 // per mille; default 35)
 var replayDead = float64(envInt("NZBL_REPLAY_DEAD", 35)) / 1000
+
+// replayXover: an overview request costs this many percent of a subject request of the
+// same size (NZBL_REPLAY_XOVER; measured live 29.12.2026 with 40 connections and 2,500
+// lines: about the same, so 100); "old" = the earlier model (overviewQ, measured with 10
+// connections, apart from the subject requests).
+var replayXover = func() float64 {
+	v := os.Getenv("NZBL_REPLAY_XOVER")
+	if v == "old" {
+		return -1
+	}
+	return float64(envInt("NZBL_REPLAY_XOVER", 100)) / 100
+}()
 
 // overviewQ: quantiles 10/50/90/99/100 of an overview request of about 1,000 lines.
 var overviewQ = []float64{0.25, 0.85, 3.2, 6.0, 7.5}
@@ -235,6 +252,10 @@ func (c *replayCase) run(t *testing.T, v replayVariant, scale float64, seed int6
 				s = quantile(q, u) * math.Max(0.4, lines/2500)
 			}
 		case "XOVER":
+			if replayXover > 0 {
+				s = quantile(q, u) * math.Max(0.4, lines/2500) * replayXover
+				break
+			}
 			// measured live 29.12.2026 (fresh ranges, 10 connections, 30 requests per size):
 			// mostly a fixed time with a long tail, a little more for more lines
 			s = quantile(overviewQ, u) * (0.7 + lines/2500)
@@ -281,6 +302,7 @@ func (c *replayCase) run(t *testing.T, v replayVariant, scale float64, seed int6
 		r.early += gr.EarlyRanges
 		r.late += gr.OverviewRanges
 		r.lines += gr.Subjects.Lines
+		r.xover += gr.ScanXover
 	}
 	best := ""
 	for _, n := range res.NZBs {

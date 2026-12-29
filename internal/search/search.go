@@ -1,6 +1,7 @@
 package search
 
 import (
+	"bytes"
 	"context"
 	"math"
 	"slices"
@@ -67,6 +68,8 @@ type Result struct {
 	SubjectTime    time.Duration
 	OverviewTime   time.Duration
 	OverviewRanges int
+	// ScanXover: scan chunks read as overview lines (ScanOptions.xover, replays only)
+	ScanXover int
 	// EarlyRanges, EarlyLines: overview ranges (and their lines) read while the subject scan
 	// still ran, for files already complete
 	EarlyRanges, EarlyLines int
@@ -173,7 +176,9 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (res Result, err err
 		sideMax = max(1, req.Workers/4)
 	}
 	unq := map[int]string{} // hits in no early range yet (under the scan's lock)
-	var planned time.Time   // (under the scan's lock)
+	var xs xoverState
+	nearHit := xs.add
+	var planned time.Time // (under the scan's lock)
 	settled := func(a, b int) bool {
 		lo, hi := max(req.First, a-overviewGap), min(req.Last, b+overviewGap)
 		i := sort.Search(len(readSpans), func(i int) bool { return readSpans[i][1] >= hi })
@@ -279,6 +284,20 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (res Result, err err
 		o.OnProbe = func(a, b, hit int) { w.ScanSample(req.Group, a, b, hit) }
 		defer func() { post(true); w.ScanDone(req.Group, err) }()
 	}
+	if o.xover != "" {
+		o.chunkFetch = xoverChunks(o.xover, PoolHeaders(p, req.Group, req.Stall), ov, m, detailSink, &res.ScanXover, &xs)
+		if o.xover == "hit" || o.xover == "near" {
+			prev := o.OnProbe
+			o.OnProbe = func(a, b, hit int) {
+				if hit > 0 {
+					nearHit(hit)
+				}
+				if prev != nil {
+					prev(a, b, hit)
+				}
+			}
+		}
+	}
 	t0 := time.Now()
 	read := 0
 	st, err := Scan(ctx, o, PoolHeaders(p, req.Group, req.Stall), func(n int, subject []byte) bool {
@@ -295,9 +314,17 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (res Result, err err
 		}
 		hits[n] = string(subject)
 		hitMin, hitMax = minPos(hitMin, n), max(hitMax, n)
+		if o.xover != "" {
+			nearHit(n)
+		}
 		seen.Add(hits[n])
 		_, uncountedReady = seen.Uncounted()
-		unq[n] = ""
+		dmu.Lock()
+		have := added[n]
+		dmu.Unlock()
+		if !have {
+			unq[n] = ""
+		}
 		complete := seen.Complete()
 		if res.ReadToFirst == 0 {
 			res.ReadToFirst, res.FirstAfter, res.HitLow, res.HitHigh = read, time.Since(t0), n, n
@@ -433,4 +460,59 @@ func hitRanges(hits map[int]string) [][2]int {
 		prev = n
 	}
 	return append(out, [2]int{lo, prev})
+}
+
+// xoverState: the hits a scan read as overview lines goes by (ScanOptions.xover).
+type xoverState struct {
+	mu     sync.Mutex
+	lo, hi int // the hits seen (0 = none)
+}
+
+func (x *xoverState) add(n int) {
+	x.mu.Lock()
+	x.lo, x.hi = minPos(x.lo, n), max(x.hi, n)
+	x.mu.Unlock()
+}
+
+// xoverNear: how far from a hit a chunk is still read as overview lines ("near")
+const xoverNear = 10_000
+
+// xoverChunks is the fetch of scan chunks that reads a chunk as whole overview lines once
+// the mode says so: the subjects go to the scan, the lines of hits to the NZB at once, so
+// their ranges need no second read.
+func xoverChunks(mode string, hdr, ov FetchFunc, m *match.Matcher, detail func(int, []byte), count *int, xs *xoverState) FetchFunc {
+	var cmu sync.Mutex
+	return func(ctx context.Context, first, last int, line func(int, []byte)) error {
+		xs.mu.Lock()
+		lo, hi := xs.lo, xs.hi
+		xs.mu.Unlock()
+		use := false
+		switch mode {
+		case "all":
+			use = true
+		case "hit", "scanhit":
+			use = lo > 0
+		case "near":
+			use = lo > 0 && last >= lo-xoverNear && first <= hi+xoverNear
+		}
+		if !use {
+			return hdr(ctx, first, last, line)
+		}
+		cmu.Lock()
+		*count++
+		cmu.Unlock()
+		return ov(ctx, first, last, func(n int, l []byte) {
+			subj := l
+			if i := bytes.IndexByte(subj, '\t'); i >= 0 {
+				subj = subj[i+1:]
+				if j := bytes.IndexByte(subj, '\t'); j >= 0 {
+					subj = subj[:j]
+				}
+			}
+			if m.Match(subj) {
+				detail(n, l)
+			}
+			line(n, subj)
+		})
+	}
 }

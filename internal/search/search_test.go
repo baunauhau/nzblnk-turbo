@@ -206,3 +206,37 @@ func TestSplitRanges(t *testing.T) {
 		t.Fatalf("not n: %v", got)
 	}
 }
+
+// TestSearchXoverModes: scan chunks read as overview lines (ScanOptions.xover, replay
+// variants) build the same NZB; the hits they read need no overview read afterwards.
+func TestSearchXoverModes(t *testing.T) {
+	g := postGroup()
+	s := testkit.Start(t, testkit.Options{MaxConns: 8, Groups: []testkit.Group{g}, Faults: testkit.Faults{Compress4K: true}})
+	p := pool.New(pool.Config{NNTP: nntp.Config{Addr: s.Addr(), Compress: true}, MaxConns: 8})
+	defer p.Close()
+	for _, mode := range []string{"", "scanhit", "hit", "near", "all"} {
+		t.Run("mode="+mode, func(t *testing.T) {
+			res, err := Search(context.Background(), p, Request{
+				Group: g.Name, Header: "Hörbuch Sammlung – 2023", First: 1, Last: 600_000, Center: 280_000,
+				Workers: 8, StopWhenComplete: true, Stall: 5 * time.Second, ProbeSpacing: 20_000,
+				scan: ScanOptions{HedgeAfter: 100 * time.Millisecond, IdleHedge: 50 * time.Millisecond, Chunk: 2500, xover: mode},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(res.NZBs) != 1 || res.NZBs[0].Segments != 60 || res.NZBs[0].Files.Len() != 3 || !nzb.Complete(res.NZBs[0]) {
+				t.Fatalf("NZBs %d, %+v", len(res.NZBs), res)
+			}
+			switch mode {
+			case "":
+				if res.ScanXover != 0 {
+					t.Fatalf("%d chunks as overview", res.ScanXover)
+				}
+			case "all":
+				if res.ScanXover == 0 || res.OverviewRanges != 0 || res.EarlyRanges != 0 {
+					t.Fatalf("all: %d chunks as overview, %d ranges after, %d early", res.ScanXover, res.OverviewRanges, res.EarlyRanges)
+				}
+			} // (the other modes switch after a hit: whether a chunk is still left then depends on timing)
+		})
+	}
+}
