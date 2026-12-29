@@ -29,7 +29,7 @@ button:disabled{color:#666;border-color:#333;cursor:default}
 .tab{padding:5px 14px;cursor:pointer;color:#aaa;border:1px solid transparent;border-bottom:none;margin-bottom:-1px;background:none;font:inherit}
 .tab.on{color:#eee;border-color:var(--rule);background:var(--bg)}
 #stats{margin-left:auto;display:flex;gap:14px;align-items:center;padding:3px 0;flex-wrap:wrap} #stats b{color:#eee;font-weight:normal}
-#hold.held{color:#111;background:var(--part);border-color:var(--part)}
+#hold.held,.hold.held{color:#111;background:var(--part);border-color:var(--part)}
 #glist{max-height:64vh;overflow:auto;border:1px solid var(--rule);margin-top:10px}
 .ghead{position:sticky;top:0;background:var(--bg);display:flex;padding:4px 8px;border-bottom:1px solid var(--rule);z-index:2;color:#888}
 .grow{display:flex;align-items:center;padding:2px 8px;height:16px}
@@ -558,9 +558,9 @@ function renderJobs() {
   if ($('pane-jobs').style.display === 'none') return;
   const btn = (attr, label, title = '') => `<button ${attr}${title ? ` title="${esc(title)}"` : ''}>${label}</button>`;
   let h = '<div class="jh">' +
-    btn(`data-q="${held ? 'release' : 'hold'}"`, held ? '▶ resume all jobs' : '❚❚ pause all jobs', 'pauses every job (the days done are kept) and starts none until resumed; it stays so after a restart') + ' ' +
+    btn(`data-q="${allHeld() ? 'release' : 'hold'}"`, allHeld() ? '▶ resume all jobs' : '❚❚ pause all jobs', 'pauses every job (the days done are kept) and starts none until resumed; it stays so after a restart') + ' ' +
     btn('data-q="clear"', `clear finished (${over.length})`) + ' ' + btn('data-q="cancel-waiting"', `cancel waiting (${waiting.length})`) + ' ' +
-    btn('data-cancel="0"', 'cancel all') + '  <span class="dim">each day is written to the index when it is done: a pause or cancel keeps the days done</span></div>';
+    btn('data-cancel="0"', 'cancel all') + (lanes.length ? '  ' + lanes.map(laneBtn).join(' ') : '') + '  <span class="dim">each day is written to the index when it is done: a pause or cancel keeps the days done</span></div>';
   const table = (title, jobs, cells) => jobs.length ? `<table class="jt"><thead><tr><th>${title} (${jobs.length})</th><th></th><th></th></tr></thead><tbody>` +
     jobs.map(j => `<tr><td>${jobWhat(j)}</td><td>${cells(j)[0]}</td><td>${cells(j)[1]}</td></tr>`).join('') + '</tbody></table>' : '';
   h += table('running', running, j => [jobProgress(j) + (j.limited ? `  <span class="part" title="The server refused more connections; the job goes on with fewer and tries again.">server allows only ${j.limited} now</span>` : ''),
@@ -579,11 +579,21 @@ function renderJobs() {
   el.querySelectorAll('button[data-cancel]').forEach(b => b.onclick = async () => { await post(`api/jobs/${b.dataset.cancel}/cancel`, {}); pollJobs(); });
   el.querySelectorAll('button[data-up]').forEach(b => b.onclick = async () => { await post(`api/jobs/${b.dataset.up}/up`, {}); pollJobs(); });
   el.querySelectorAll('button[data-q]').forEach(b => b.onclick = async () => { await post(`api/queue/${b.dataset.q}`, {}); pollStats(); pollJobs(); });
+  laneClicks(el);
   el.querySelectorAll('button[data-again]').forEach(b => b.onclick = async () => { if (await post('api/jobs', JSON.parse(b.dataset.again))) pollJobs(); });
 }
 // ---- throughput: the counters every 2 s; the bar shows the last 10 s, the jobs tab the
 // last 10 minutes
 let ST = [], lastStat = null, held = false;
+// lanes: with job kinds of an extra program, each lane (the news servers, the extra's own)
+// pauses apart; heldLanes: those paused now
+let lanes = [], heldLanes = [];
+const laneLabel = l => l === 'news' ? 'news server' : l;
+const allHeld = () => lanes.length ? lanes.every(l => heldLanes.includes(l)) : held;
+const laneBtn = l => { const h = heldLanes.includes(l);
+  return `<button class="hold${h ? ' held' : ''}" data-lane="${esc(l)}" title="${h ? 'starts its jobs again' : `pauses the jobs of the ${esc(laneLabel(l))} (what they did is kept) and starts none until resumed; it stays so after a restart`}">${h ? '▶ ' : PAUSEICON + ' '}${esc(laneLabel(l))}</button>`; };
+const laneClicks = el => el.querySelectorAll('button[data-lane]').forEach(b => b.onclick = async () => {
+  await post(`api/queue/${heldLanes.includes(b.dataset.lane) ? 'release' : 'hold'}?lane=${encodeURIComponent(b.dataset.lane)}`, {}); await pollStats(); pollJobs(); });
 const PAUSEICON = '<svg width="8" height="9" viewBox="0 0 8 9" aria-hidden="true"><rect x="0" y="0" width="3" height="9" fill="currentColor"/><rect x="5" y="0" width="3" height="9" fill="currentColor"/></svg>';
 const rateNum = a => a >= 1e6 ? `${(a / 1e6).toFixed(2)} M` : a >= 1e3 ? `${(a / 1e3).toFixed(0)} k` : `${Math.round(a)}`;
 async function pollStats() {
@@ -597,6 +607,7 @@ async function pollStats() {
   }
   lastStat = s;
   held = s.held;
+  lanes = s.lanes || [], heldLanes = s.held_lanes || [];
   const last = ST.slice(-5), avg = k => last.length ? last.reduce((n, x) => n + (x[k] || 0), 0) / last.length : 0;
   const c = last.length && last[last.length - 1].c !== null ? avg('c') : null;
   const sp = ST.slice(-60), mx = Math.max(1, ...sp.map(x => x.l));
@@ -607,8 +618,10 @@ async function pollStats() {
     `<span title="from the news servers"><b>${(avg('b') / 1048576).toFixed(1)}</b> <span class="dim">MiB/s in</span></span>` + X.stats(s, avg) +
     `<span title="connections open now / the jobs may use"><b>${s.open}</b><span class="dim">/${s.allowed} connections</span></span>` +
     (c !== null ? `<span title="CPU of the program, of all ${s.cores} cores"><b>${c.toFixed(0)} %</b> <span class="dim">CPU</span></span>` : '') + spark +
-    `<button id="hold" class="${held ? 'held' : ''}" title="${held ? 'starts the jobs again' : 'pauses every job (the days done are kept) and starts none until resumed; it stays so after a restart'}">${held ? '▶ resume all jobs' : PAUSEICON + ' pause all jobs'}</button>`;
+    (lanes.length ? '<span class="dim">pause</span> ' + lanes.map(laneBtn).join(' ') :
+    `<button id="hold" class="${held ? 'held' : ''}" title="${held ? 'starts the jobs again' : 'pauses every job (the days done are kept) and starts none until resumed; it stays so after a restart'}">${held ? '▶ resume all jobs' : PAUSEICON + ' pause all jobs'}</button>`);
   if ($('hold')) $('hold').onclick = async () => { await post(`api/queue/${held ? 'release' : 'hold'}`, {}); await pollStats(); pollJobs(); };
+  laneClicks($('stats'));
   renderTput();
 }
 // niceTop: a round number at or above v for the axis

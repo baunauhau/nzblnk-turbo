@@ -39,6 +39,8 @@ type Node struct {
 	// are asked every QueueEvery (0 = 10 s)
 	Queue      func() []tiles.Have
 	QueueEvery time.Duration
+	// Paused (optional): while true, the others get no days or date points from here
+	Paused func() bool
 
 	// in, out: bytes received from and sent to the others (since the start)
 	in, out atomic.Int64
@@ -181,6 +183,9 @@ func (n *Node) serve(ctx context.Context, nc net.Conn, addr string, out bool) {
 	}
 	if n.Queue != nil {
 		opts = append(opts, WithQueue(n.Queue))
+	}
+	if n.Paused != nil {
+		opts = append(opts, WithPaused(n.Paused))
 	}
 	p, err := Open(hctx, nc, n.Store, n.Name, n.Key, opts...)
 	cancel()

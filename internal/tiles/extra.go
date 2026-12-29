@@ -115,7 +115,8 @@ func (c *Crawler) extraWake() <-chan struct{} { return c.extraCh }
 func (c *Crawler) nextExtra(x Extra) *Job {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.hold.Load() {
+	c.oldHold()
+	if c.laneHeld(x.Name()) {
 		return nil
 	}
 	for _, forced := range []bool{true, false} {

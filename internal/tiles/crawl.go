@@ -218,7 +218,9 @@ type Crawler struct {
 	points  map[string][]search.DatePoint // dates found by a running map, for the view
 	extraCh chan struct{}                 // wakes the lanes of Extras
 	pools   map[*pool.Pool]string         // the pools open now, by server (Stats)
-	hold    atomic.Bool                   // Hold: no job starts
+	hold    atomic.Bool                   // Hold: no job of the news servers starts
+	holdX   map[string]bool               // HoldLane: no job of these Extras starts (under mu)
+	holdAll bool                          // the hold file of an older version: Extras held too
 	lines   atomic.Int64                  // overview lines read in this run (Stats)
 }
 
@@ -243,7 +245,7 @@ func (p *progress) atTail() {
 func NewCrawler(st *Store, cfg nntp.Config, host string, maxConns int, dates func(string) search.DateCache) *Crawler {
 	c := &Crawler{Store: st, NNTP: cfg, Host: host, MaxConns: maxConns, Dates: dates, wake: make(chan struct{}, 1),
 		cancels: map[int]context.CancelFunc{}, live: map[int]*progress{}, points: map[string][]search.DatePoint{},
-		extraCh: make(chan struct{}, 1), pools: map[*pool.Pool]string{}}
+		extraCh: make(chan struct{}, 1), pools: map[*pool.Pool]string{}, holdX: map[string]bool{}}
 	c.conns.Store(int32(maxConns)) // all of them: a search from a link still gets its own (share)
 	return c
 }
@@ -560,13 +562,47 @@ func (c *Crawler) Cancel(id int) {
 	c.saveQueue()
 }
 
+// LaneNews names the jobs of the crawler's own kinds (they read the news servers) for
+// HoldLane; an Extra's jobs go by its Name.
+const LaneNews = "news"
+
+// laneName: the lane of a job's kind for HoldLane.
+func (c *Crawler) laneName(kind string) string {
+	if x := c.extraOf(kind); x != nil {
+		return x.Name()
+	}
+	return LaneNews
+}
+
+// Lanes: LaneNews, then the names of the Extras.
+func (c *Crawler) Lanes() []string {
+	out := []string{LaneNews}
+	for _, x := range c.Extras {
+		out = append(out, x.Name())
+	}
+	return out
+}
+
 // Hold stops the whole queue: running jobs are paused (the days read are kept) and no job
 // starts until Release. It outlasts a restart of the index.
-func (c *Crawler) Hold() {
+func (c *Crawler) Hold() { c.HoldLane("") }
+
+// Release lets the whole queue run again.
+func (c *Crawler) Release() { c.ReleaseLane("") }
+
+// HoldLane stops the jobs of one lane (LaneNews or an Extra's name; "" = all): running
+// ones are paused (what they did is kept) and none starts until ReleaseLane. It outlasts
+// a restart of the index.
+func (c *Crawler) HoldLane(lane string) {
 	c.mu.Lock()
-	c.hold.Store(true)
+	c.oldHold()
+	for _, l := range c.Lanes() {
+		if lane == "" || lane == l {
+			c.setHeld(l, true)
+		}
+	}
 	for _, j := range c.jobs {
-		if j.State == StateRunning {
+		if j.State == StateRunning && c.laneHeld(c.laneName(j.Kind)) {
 			j.pausing, j.held = true, true
 			if f := c.cancels[j.ID]; f != nil {
 				f()
@@ -574,19 +610,22 @@ func (c *Crawler) Hold() {
 		}
 	}
 	c.saveQueue()
+	c.saveHold()
 	c.mu.Unlock()
-	if c.QueueFile != "" {
-		os.WriteFile(c.QueueFile+".hold", []byte("held\n"), 0o644)
-	}
 }
 
-// Release lets the queue run again; the jobs Hold paused are queued again (those paused
-// one by one stay paused).
-func (c *Crawler) Release() {
+// ReleaseLane lets the jobs of a lane run again ("" = all); the jobs its HoldLane paused
+// are queued again (those paused one by one stay paused).
+func (c *Crawler) ReleaseLane(lane string) {
 	c.mu.Lock()
-	c.hold.Store(false)
+	c.oldHold()
+	for _, l := range c.Lanes() {
+		if lane == "" || lane == l {
+			c.setHeld(l, false)
+		}
+	}
 	for _, j := range c.jobs {
-		if j.held {
+		if j.held && !c.laneHeld(c.laneName(j.Kind)) {
 			j.held = false
 			if j.State == StatePaused {
 				j.State, j.Note = StateQueued, ""
@@ -594,14 +633,88 @@ func (c *Crawler) Release() {
 		}
 	}
 	c.saveQueue()
+	c.saveHold()
 	c.mu.Unlock()
-	if c.QueueFile != "" {
-		os.Remove(c.QueueFile + ".hold")
-	}
 	c.signal()
 }
 
-// Held: the queue is held (Hold).
+// oldHold: the hold file of an older version held every lane; the Extras are known now
+// (they come after LoadQueue). Under mu.
+func (c *Crawler) oldHold() {
+	if !c.holdAll || len(c.Extras) == 0 {
+		return
+	}
+	c.holdAll = false
+	for _, x := range c.Extras {
+		c.setHeld(x.Name(), true)
+	}
+}
+
+// setHeld and laneHeld: under mu (the news lane's flag is read without it too).
+func (c *Crawler) setHeld(lane string, on bool) {
+	if lane == LaneNews {
+		c.hold.Store(on)
+		return
+	}
+	if c.holdX == nil {
+		c.holdX = map[string]bool{}
+	}
+	if on {
+		c.holdX[lane] = true
+	} else {
+		delete(c.holdX, lane)
+	}
+}
+
+func (c *Crawler) laneHeld(lane string) bool {
+	if lane == LaneNews {
+		return c.hold.Load()
+	}
+	return c.holdX[lane] || c.holdAll
+}
+
+// HeldLanes: the lanes held now.
+func (c *Crawler) HeldLanes() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []string
+	for _, l := range c.Lanes() {
+		if c.laneHeld(l) {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// LaneHeld: the jobs of a lane are held.
+func (c *Crawler) LaneHeld(lane string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.laneHeld(lane)
+}
+
+// saveHold keeps the lanes held in QueueFile+".hold", one a line (under mu). The file of
+// older versions says "held": all lanes.
+func (c *Crawler) saveHold() {
+	if c.QueueFile == "" {
+		return
+	}
+	var held []string
+	if c.hold.Load() {
+		held = append(held, LaneNews)
+	}
+	for l := range c.holdX {
+		held = append(held, l)
+	}
+	if len(held) == 0 {
+		os.Remove(c.QueueFile + ".hold")
+		return
+	}
+	sort.Strings(held)
+	os.WriteFile(c.QueueFile+".hold", []byte(strings.Join(held, "\n")+"\n"), 0o644)
+}
+
+// Held: the jobs of the news servers are held (Hold or HoldLane(LaneNews)).
 func (c *Crawler) Held() bool { return c.hold.Load() }
 
 // MoveUp moves a waiting job (queued or paused) before the waiting job ahead of it.
@@ -685,7 +798,10 @@ type Stats struct {
 	Allowed int     `json:"allowed"` // connections the jobs may use
 	CPU     float64 `json:"cpu"`     // CPU seconds of the program (0 = not known here)
 	Cores   int     `json:"cores"`
-	Held    bool    `json:"held"`
+	Held    bool    `json:"held"` // the jobs of the news servers are held
+	// Lanes: LaneNews and the Extras' names, when there are Extras; HeldLanes: those held
+	Lanes     []string `json:"lanes,omitempty"`
+	HeldLanes []string `json:"held_lanes,omitempty"`
 	// NetIn, NetOut: bytes received from and sent to the network's other computers
 	// (only with a network)
 	NetIn  int64 `json:"net_in"`
@@ -696,6 +812,9 @@ type Stats struct {
 // Stats returns the counters.
 func (c *Crawler) Stats() Stats {
 	s := Stats{At: c.now().UnixMilli(), Lines: c.lines.Load(), CPU: cpuSeconds(), Cores: runtime.NumCPU(), Held: c.hold.Load()}
+	if len(c.Extras) > 0 {
+		s.Lanes, s.HeldLanes = c.Lanes(), c.HeldLanes()
+	}
 	if c.Network != nil {
 		s.NetIn, s.NetOut = c.Network()
 		s.Net = true
@@ -757,8 +876,18 @@ func (c *Crawler) LoadQueue() int {
 	if c.QueueFile == "" {
 		return 0
 	}
-	if _, err := os.Stat(c.QueueFile + ".hold"); err == nil {
-		c.hold.Store(true) // held when the index ended: still held
+	if b, err := os.ReadFile(c.QueueFile + ".hold"); err == nil {
+		// held when the index ended: still held ("held" of older versions: all lanes)
+		c.mu.Lock()
+		for _, l := range strings.Fields(string(b)) {
+			if l == "held" {
+				c.hold.Store(true)
+				c.holdAll = true
+				continue
+			}
+			c.setHeld(l, true)
+		}
+		c.mu.Unlock()
 	}
 	b, err := os.ReadFile(c.QueueFile)
 	if err != nil {

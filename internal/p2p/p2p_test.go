@@ -10,6 +10,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -412,5 +413,37 @@ func TestQueueShared(t *testing.T) {
 		if q, err := f.Queue(); err != nil || len(q) != 0 {
 			t.Fatalf("%+v %v", q, err)
 		}
+	}
+}
+
+// TestPausedHandsOutNothing: a side whose network is paused says what it has, but gives
+// no days until it runs again.
+func TestPausedHandsOutNothing(t *testing.T) {
+	var paused atomic.Bool
+	paused.Store(true)
+	a, b := net.Pipe()
+	var far *Peer
+	var ferr error
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		far, ferr = Open(context.Background(), a, peerA(t), "test-peer", "k", WithPaused(paused.Load))
+	}()
+	near, err := Open(context.Background(), b, nil, "near", "k")
+	wg.Wait()
+	if err != nil || ferr != nil {
+		t.Fatal(err, ferr)
+	}
+	t.Cleanup(func() { near.Close(); far.Close() })
+	if have, err := near.Have(); err != nil || len(have) == 0 {
+		t.Fatalf("have %v, %v", have, err)
+	}
+	if got, _, err := getDays(context.Background(), near, group, month, 1<<3, 8); got != 0 || err == nil || !strings.Contains(err.Error(), "paused") {
+		t.Fatalf("paused: days %b, %v", got, err)
+	}
+	paused.Store(false)
+	if got, recs, err := getDays(context.Background(), near, group, month, 1<<3, 8); got != 1<<3 || err != nil || len(recs) == 0 {
+		t.Fatalf("running again: days %b, %d names, %v", got, len(recs), err)
 	}
 }

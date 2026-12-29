@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/baunauhau/nzblnk-turbo/internal/nntp"
 	"github.com/baunauhau/nzblnk-turbo/internal/testkit"
 )
 
@@ -315,5 +316,62 @@ func TestQueuedReads(t *testing.T) {
 	q := cr.QueuedReads()
 	if len(q) != 2 || q[0].Month != "2016-07" || q[0].Days != AllDays("2016-07") || q[1].Month != "2016-08" || q[1].Days != 1<<2 {
 		t.Fatalf("%+v", q)
+	}
+}
+
+// TestHoldLanes: the news servers and an extra's jobs pause apart, also after a restart;
+// the hold file of an older version holds both.
+func TestHoldLanes(t *testing.T) {
+	queue := filepath.Join(t.TempDir(), "index-queue.json")
+	mk := func() *Crawler {
+		c := NewCrawler(nil, nntp.Config{}, "", 1, nil)
+		c.QueueFile = queue
+		return c
+	}
+	cr := mk()
+	cr.Extras = []Extra{pageExtra{}}
+	cr.jobs = []*Job{{ID: 1, Kind: "test", State: StateQueued}}
+	cr.HoldLane("test")
+	if !cr.LaneHeld("test") || cr.Held() || cr.nextExtra(pageExtra{}) != nil {
+		t.Fatalf("test lane: held %v, news held %v", cr.LaneHeld("test"), cr.Held())
+	}
+	if s := cr.Stats(); len(s.Lanes) != 2 || len(s.HeldLanes) != 1 || s.HeldLanes[0] != "test" || s.Held {
+		t.Fatalf("stats %+v", s)
+	}
+	cr.HoldLane(LaneNews)
+	cr.ReleaseLane("test")
+	if !cr.Held() || cr.LaneHeld("test") {
+		t.Fatal("releasing the extra's lane released the news servers, or not itself")
+	}
+	if j := cr.nextExtra(pageExtra{}); j == nil || j.ID != 1 {
+		t.Fatal("the extra's job does not start after its lane is released")
+	}
+	if b, _ := os.ReadFile(queue + ".hold"); string(b) != "news\n" {
+		t.Fatalf("hold file %q", b)
+	}
+
+	// a restart: the news servers still held, the extra not
+	n := mk()
+	n.LoadQueue()
+	n.Extras = []Extra{pageExtra{}}
+	if !n.Held() || n.LaneHeld("test") {
+		t.Fatalf("after a restart: news %v, test %v", n.Held(), n.LaneHeld("test"))
+	}
+
+	// the file of an older version: everything held until released
+	os.WriteFile(queue+".hold", []byte("held\n"), 0o644)
+	o := mk()
+	o.LoadQueue()
+	o.Extras = []Extra{pageExtra{}}
+	o.jobs = []*Job{{ID: 2, Kind: "test", State: StateQueued}}
+	if !o.Held() || !o.LaneHeld("test") || o.nextExtra(pageExtra{}) != nil {
+		t.Fatal("an old hold file does not hold every lane")
+	}
+	o.Release()
+	if o.Held() || o.LaneHeld("test") || o.nextExtra(pageExtra{}) == nil {
+		t.Fatal("Release leaves a lane held")
+	}
+	if _, err := os.Stat(queue + ".hold"); !os.IsNotExist(err) {
+		t.Fatal("the hold file stays after Release")
 	}
 }

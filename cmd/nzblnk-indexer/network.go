@@ -32,7 +32,10 @@ func startNetwork(ctx context.Context, cfg config.Config, env app.Env, st *tiles
 		Dates: dates, // (only to computers with the key: they tell where searches looked)
 		Queue: cr.QueuedReads}
 	cr.Network = node.Traffic
-	cr.Extras = append(cr.Extras, &p2p.Jobs{C: cr, Net: node, TakeDates: nw.TakeDates, DatesDir: dates, Parallel: nw.Parallel})
+	jobs := &p2p.Jobs{C: cr, Net: node, TakeDates: nw.TakeDates, DatesDir: dates, Parallel: nw.Parallel}
+	cr.Extras = append(cr.Extras, jobs)
+	// the network's pause button: no days copied from the others, none handed out
+	node.Paused = func() bool { return cr.LaneHeld(jobs.Name()) }
 	go func() {
 		if err := node.Run(ctx); err != nil {
 			u.Warn("Network: %v", err)

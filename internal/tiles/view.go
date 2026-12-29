@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -449,11 +450,17 @@ func HandlerWith(st *Store, cacheDir string, cr *Crawler, quit func(), x Extras)
 				http.Error(w, "no news server set up", http.StatusConflict)
 				return
 			}
+			// ?lane= one lane only (LaneNews or an Extra's name); none: all
+			lane := r.URL.Query().Get("lane")
+			if lane != "" && !slices.Contains(cr.Lanes(), lane) {
+				http.Error(w, "no such lane", http.StatusBadRequest)
+				return
+			}
 			switch act {
 			case "hold":
-				cr.Hold()
+				cr.HoldLane(lane)
 			case "release":
-				cr.Release()
+				cr.ReleaseLane(lane)
 			case "clear":
 				cr.ClearFinished()
 			default:

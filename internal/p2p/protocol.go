@@ -118,6 +118,13 @@ func WithQueue(f func() []tiles.Have) Option { return func(p *Peer) { p.queue = 
 // them only to computers of your own.
 func WithDates(dir string) Option { return func(p *Peer) { p.dates = dir } }
 
+// ErrPaused: this side's network is paused; it hands out no days or date points meanwhile.
+var ErrPaused = errors.New("p2p: paused on the other side")
+
+// WithPaused: while paused() is true, this side answers what it has, but hands out no
+// days and no date points (ErrPaused).
+func WithPaused(paused func() bool) Option { return func(p *Peer) { p.paused = paused } }
+
 func pack(recs []tiles.Record) string {
 	b := make([]byte, len(recs)*recordLen)
 	for i, r := range recs {
@@ -201,6 +208,7 @@ type Peer struct {
 	nextID  int
 	pending map[int]chan answer
 	queue   func() []tiles.Have // (WithQueue)
+	paused  func() bool         // (WithPaused)
 	// maxAnswer: the longest line (maxAnswer when opened)
 	maxAnswer int
 	greeted   chan struct{} // the other side said hello with the right key
@@ -401,6 +409,9 @@ func (p *Peer) handle(q request) answer {
 	case <-p.greeted:
 	default:
 		return answer{Error: "say hello first"}
+	}
+	if (q.Op == "get" || q.Op == "dates") && p.paused != nil && p.paused() {
+		return answer{Error: ErrPaused.Error()}
 	}
 	switch q.Op {
 	case "queue":
