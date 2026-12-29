@@ -662,12 +662,18 @@ func planGroup(ctx context.Context, p *pool.Pool, req FindRequest, group string,
 			pl.times = risingDates(pts)
 		}
 	}
+	// at the start: the window begins at the group's first article (not said when older
+	// articles lie further down, even after a long gap of numbers: they are kept)
 	if pl.First <= r[0] {
 		pl.AtStart, pl.Whole = true, pl.Last >= r[1]
 		pl.Oldest = res[0].Low.Date
 		if pl.Oldest.IsZero() {
 			pl.Oldest = res[0].High.Date
 		}
+	}
+	if req.Detail != nil && pl.AtStart {
+		req.Detail(fmt.Sprintf("%s: the window reaches the oldest article kept (group %d-%d, window from %d, oldest %s, whole %v)",
+			group, r[0], r[1], pl.First, pl.Oldest.Format(time.DateTime), pl.Whole))
 	}
 	lo, hi := res[0].Low.Date, res[1].High.Date
 	if hi.IsZero() { // the window reaches the newest article
