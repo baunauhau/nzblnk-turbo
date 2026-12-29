@@ -121,9 +121,16 @@ func TestBasics(t *testing.T) {
 // TestCut4K: answers cut by the 4 KiB fault are recovered, also when nothing came (the
 // whole answer was one block), and the connection stays usable.
 func TestCut4K(t *testing.T) {
+	for _, noSum := range []bool{false, true} {
+		t.Run(fmt.Sprintf("noSum=%v", noSum), func(t *testing.T) { cut4K(t, noSum) })
+	}
+}
+
+func cut4K(t *testing.T, noSum bool) {
 	g := kitGroup()
 	s := start(t, testkit.Faults{Compress4K: true})
 	c := dial(t, s, true)
+	c.noSum = noSum
 	for _, tc := range []struct {
 		cmd    string
 		minLen int
@@ -304,8 +311,15 @@ func TestCommandTimeoutNotForData(t *testing.T) {
 // TestRepeatedSum: a server that sends the checksum of a compressed answer twice; reads,
 // pipelined reads and the commands after them go on.
 func TestRepeatedSum(t *testing.T) {
+	for _, noSum := range []bool{false, true} {
+		t.Run(fmt.Sprintf("noSum=%v", noSum), func(t *testing.T) { repeatedSum(t, noSum) })
+	}
+}
+
+func repeatedSum(t *testing.T, noSum bool) {
 	s := start(t, testkit.Faults{RepeatSum: true})
 	c := dial(t, s, true)
+	c.noSum = noSum
 	for i := 0; i < 3; i++ {
 		collect(t, c, false, 1000+i*100, 1099+i*100)
 		collect(t, c, true, 5000+i*100, 5099+i*100)

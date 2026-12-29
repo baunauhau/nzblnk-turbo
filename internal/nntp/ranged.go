@@ -266,7 +266,7 @@ func (c *Conn) readPlain(fn func([]byte) error) error {
 // ".\r\n". The inflater's fence makes the decompressor stop where DATE's answer begins.
 func (c *Conn) readCompressed(fn func([]byte) error) error {
 	if c.inf == nil {
-		c.inf = &inflater{}
+		c.inf = &inflater{noSum: c.noSum}
 	}
 	z := c.inf
 	defer z.f.take() // the bytes used leave c.r before anyone reads on

@@ -608,8 +608,8 @@ func TestNamesSingle(t *testing.T) {
 	x.add([]uint64{2}, at, true)  // "book.epub" yEnc (1/1)
 	x.add([]uint64{3}, at, false) // a file of two articles
 	x.add([]uint64{3}, at.Add(time.Minute), false)
-	if _, ok := x.kept[1]; ok || len(x.kept) != 2 {
-		t.Fatalf("kept %v", x.kept)
+	if x.kept.find(1) != nil || x.kept.len() != 2 || *x.kept.find(2)&1 != 1 || *x.kept.find(3)&1 != 0 {
+		t.Fatalf("kept %d", x.kept.len())
 	}
 }
 

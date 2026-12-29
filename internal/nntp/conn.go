@@ -85,6 +85,9 @@ type Conn struct {
 	broken       bool
 	closeOnce    sync.Once
 	timeout      time.Duration // CommandTimeout
+	// noSum: the checksums of compressed answers are skipped, not computed (with TLS,
+	// which guards the bytes already; computing them was a twentieth of the CPU)
+	noSum bool
 }
 
 // Dial connects, reads the greeting, logs in and switches on compression if asked for and
@@ -117,7 +120,7 @@ func Dial(ctx context.Context, cfg Config) (*Conn, error) {
 		}
 		nc = tlsConn
 	}
-	c := &Conn{nc: nc, w: bufio.NewWriterSize(nc, 4096), timeout: cfg.CommandTimeout, counter: cfg.Counter}
+	c := &Conn{nc: nc, w: bufio.NewWriterSize(nc, 4096), timeout: cfg.CommandTimeout, counter: cfg.Counter, noSum: cfg.TLS}
 	if c.timeout <= 0 {
 		c.timeout = 30 * time.Second
 	}

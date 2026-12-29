@@ -1736,22 +1736,28 @@ func median[T int | int64](xs []T) T {
 // parts are in other groups); random subjects of obfuscated posts (no counter, or a new
 // name in every article) would otherwise fill the tile.
 type names struct {
-	mu     sync.Mutex
-	p      *progress
-	seen   map[uint64]nameSeen // this window
-	kept   map[uint64]int64    // the first date (Unix seconds, 0 = none)
-	one    map[uint64]bool     // kept only for the first part of a file (seen once)
-	ones   int64               // of the records given out, those
+	mu sync.Mutex
+	p  *progress
+	// seen: the names seen once in this window, with their date (Unix seconds, 0 = none)
+	seen *u64table[int64]
+	// kept: the names kept, as keptName: the first date, and whether the name was kept
+	// for the first part of a file seen only once (a single article)
+	kept   *u64table[int64]
+	ones   int64 // of the records given out, those kept for a single article
 	window int
 }
 
-type nameSeen struct {
-	n     int32
-	first int64 // Unix seconds, 0 = none
+// keptName packs a kept name's first date (Unix seconds, 0 = none) and its "seen once"
+// mark into one number: date*2 + once.
+func keptName(date int64, once bool) int64 {
+	if once {
+		return date<<1 | 1
+	}
+	return date << 1
 }
 
 func newNames(p *progress) *names {
-	return &names{p: p, seen: map[uint64]nameSeen{}, kept: map[uint64]int64{}, one: map[uint64]bool{}, window: 2_000_000}
+	return &names{p: p, seen: newU64table[int64](0), kept: newU64table[int64](0), window: 2_000_000}
 }
 
 func (x *names) add(hs []uint64, date time.Time, single bool) {
@@ -1778,30 +1784,29 @@ func unixOrZero(t time.Time) int64 {
 
 func (x *names) addLocked(hs []uint64, date int64, single bool) {
 	for _, h := range hs {
-		if t, ok := x.kept[h]; ok {
-			delete(x.one, h) // seen again
-			if date != 0 && date < t {
-				x.kept[h] = date
+		if k := x.kept.find(h); k != nil {
+			first := *k >> 1 // (and seen again: no longer once)
+			if date != 0 && date < first {
+				first = date
 			}
+			*k = keptName(first, false)
 			continue
 		}
-		s := x.seen[h]
-		s.n++
-		if s.first == 0 || date < s.first { // (a line without a date sets none, as before)
-			s.first = date
-		}
-		if s.n >= 2 || single {
-			if s.n < 2 {
-				x.one[h] = true
-			}
-			x.kept[h] = s.first
-			delete(x.seen, h)
+		s, added := x.seen.put(h)
+		if added && !single {
+			*s = date // the first time
 			continue
 		}
-		x.seen[h] = s
+		first := date
+		if !added && *s != 0 && date >= *s { // (a line without a date sets none, as before)
+			first = *s
+		}
+		x.seen.del(h)
+		k, _ := x.kept.put(h)
+		*k = keptName(first, added) // added here: a single article, seen once
 	}
-	if len(x.seen) >= x.window {
-		x.seen = map[uint64]nameSeen{} // names seen once in a whole window are dropped
+	if x.seen.len() >= x.window {
+		x.seen.init(0) // names seen once in a whole window are dropped
 	}
 }
 
@@ -1810,24 +1815,24 @@ func (x *names) addLocked(hs []uint64, date int64, single bool) {
 func (x *names) records(start time.Time, days uint64) []Record {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	out := make([]Record, 0, len(x.kept))
-	for h, u := range x.kept {
+	out := make([]Record, 0, x.kept.len())
+	x.kept.each(func(h uint64, k int64) {
 		var t time.Time
-		if u != 0 {
+		if u := k >> 1; u != 0 {
 			t = time.Unix(u, 0)
 		}
 		if !onDays(t, start, days) {
-			continue // first seen on a day not read (beside a gap, or the day before)
+			return // first seen on a day not read (beside a gap, or the day before)
 		}
 		m := uint16(0)
 		if d := t.Sub(start); d > 0 {
 			m = uint16(d / time.Minute)
 		}
 		out = append(out, Record{Hash: h, Minute: m})
-		if x.one[h] {
+		if k&1 != 0 {
 			x.ones++
 		}
-	}
+	})
 	return out
 }
 

@@ -48,8 +48,14 @@ func stream(t *testing.T, rnd *rand.Rand, n int) ([]byte, []string) {
 const dateLine = "111 20261228030000\r\n"
 
 func TestInflaterFence(t *testing.T) {
+	for _, noSum := range []bool{false, true} {
+		t.Run(fmt.Sprintf("noSum=%v", noSum), func(t *testing.T) { inflaterFence(t, noSum) })
+	}
+}
+
+func inflaterFence(t *testing.T, noSum bool) {
 	rnd := rand.New(rand.NewSource(1))
-	c := &Conn{r: bufio.NewReaderSize(nil, 64*1024)}
+	c := &Conn{r: bufio.NewReaderSize(nil, 64*1024), noSum: noSum}
 	for round := range 300 {
 		z, lines := stream(t, rnd, 1+rnd.Intn(3000))
 		var data []byte

@@ -2,8 +2,10 @@ package nntp
 
 import (
 	"bufio"
+	"errors"
 	"io"
 
+	"github.com/klauspost/compress/flate"
 	"github.com/klauspost/compress/zlib"
 )
 
@@ -17,6 +19,9 @@ type inflater struct {
 	in *bufio.Reader
 	zr io.ReadCloser
 	br *bufio.Reader // the lines
+	// noSum: the stream's checksum is skipped, not computed (see Conn.noSum)
+	noSum bool
+	raw   *rawZlib
 }
 
 // inBuf: the size of in; with the 20 bytes of a DATE line it stays well within the
@@ -117,9 +122,16 @@ func (z *inflater) open(r *bufio.Reader) error {
 	}
 	z.f.in = z.in
 	var err error
-	if z.zr == nil {
+	switch {
+	case z.noSum:
+		if z.raw == nil {
+			z.raw = &rawZlib{}
+		}
+		err = z.raw.reset(z.in)
+		z.zr = z.raw
+	case z.zr == nil:
 		z.zr, err = zlib.NewReader(z.in)
-	} else {
+	default:
 		err = z.zr.(zlib.Resetter).Reset(z.in, nil)
 	}
 	if err != nil {
@@ -129,3 +141,47 @@ func (z *inflater) open(r *bufio.Reader) error {
 	z.br.Reset(z.zr)
 	return nil
 }
+
+// rawZlib reads a zlib stream without computing its Adler-32: the two header bytes, the
+// deflate data, then the four checksum bytes are only read past (TLS guards the bytes).
+type rawZlib struct {
+	in   *bufio.Reader
+	fr   io.ReadCloser
+	done bool
+}
+
+var errZlibHeader = errors.New("zlib: invalid header")
+
+func (z *rawZlib) reset(in *bufio.Reader) error {
+	z.in, z.done = in, false
+	var h [2]byte
+	if _, err := io.ReadFull(in, h[:]); err != nil {
+		return err
+	}
+	// deflate, no preset dictionary, header check
+	if h[0]&0x0f != 8 || h[1]&0x20 != 0 || (uint16(h[0])<<8|uint16(h[1]))%31 != 0 {
+		return errZlibHeader
+	}
+	if z.fr == nil {
+		z.fr = flate.NewReader(in)
+		return nil
+	}
+	return z.fr.(flate.Resetter).Reset(in, nil)
+}
+
+func (z *rawZlib) Read(p []byte) (int, error) {
+	if z.done {
+		return 0, io.EOF
+	}
+	n, err := z.fr.Read(p)
+	if err == io.EOF {
+		var sum [4]byte
+		if _, err := io.ReadFull(z.in, sum[:]); err != nil {
+			return n, io.ErrUnexpectedEOF
+		}
+		z.done = true
+	}
+	return n, err
+}
+
+func (z *rawZlib) Close() error { return nil }
