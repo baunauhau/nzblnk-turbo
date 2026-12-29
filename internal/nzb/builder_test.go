@@ -1,6 +1,7 @@
 package nzb
 
 import (
+	"fmt"
 	"testing"
 	"time"
 )
@@ -45,4 +46,21 @@ func itoa(n int) string {
 		return string(rune('0' + n))
 	}
 	return itoa(n/10) + string(rune('0'+n%10))
+}
+
+// TestBuilderGluedOf: digits around "of" inside a file name are no file counter: a post
+// without one has the files it has, and is complete when they are.
+func TestBuilderGluedOf(t *testing.T) {
+	b := NewBuilder("alt.binaries.test", "name12of34")
+	n := 0
+	for file := 1; file <= 3; file++ {
+		for seg := 1; seg <= 2; seg++ {
+			n++
+			b.Add(fmt.Sprintf("%d\txy \"name12of34.part%d.rar\" yEnc (%d/2)\tp@x\tMon, 01 Jun 2026 10:00:00 GMT\t<%d@x>\t\t1000\t10", n, file, seg, n))
+		}
+	}
+	nzbs := b.NZBs()
+	if len(nzbs) != 1 || nzbs[0].TotalFiles != 3 || !Complete(nzbs[0]) {
+		t.Fatalf("%d NZBs, total files %d", len(nzbs), nzbs[0].TotalFiles)
+	}
 }
