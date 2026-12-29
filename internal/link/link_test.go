@@ -129,3 +129,12 @@ func TestUnsafeLinks(t *testing.T) {
 		t.Fatalf("Groups %q", g)
 	}
 }
+
+// TestGroupsDoubledPrefix: the short form written in front of the whole name, or the whole
+// prefix twice, still names the group.
+func TestGroupsDoubledPrefix(t *testing.T) {
+	got := Groups([]string{"a.b.alt.binaries.test", "alt.binaries.alt.binaries.other", "A.B.A.B.third", "alt.binaries.alternative"})
+	if want := "[alt.binaries.test alt.binaries.other alt.binaries.third alt.binaries.alternative]"; fmt.Sprint(got) != want {
+		t.Fatalf("%v, want %s", got, want)
+	}
+}

@@ -126,8 +126,17 @@ func groups(values []string) (out, bad []string) {
 	for _, v := range values {
 		for _, g := range reDivider.Split(strings.TrimSpace(v), -1) {
 			g = strings.ToLower(strings.TrimSpace(g))
-			if strings.HasPrefix(g, "a.b.") {
-				g = "alt.binaries." + g[4:]
+			// the short form expanded; also when a link maker wrote a prefix twice
+			// ("a.b.alt.binaries.x", "a.b.a.b.x"): no such group exists
+			for {
+				if strings.HasPrefix(g, "a.b.") {
+					g = "alt.binaries." + g[4:]
+				}
+				if r := strings.TrimPrefix(g, "alt.binaries."); strings.HasPrefix(r, "a.b.") || strings.HasPrefix(r, "alt.binaries.") {
+					g = r
+					continue
+				}
+				break
 			}
 			if g == "" || seen[g] {
 				continue
