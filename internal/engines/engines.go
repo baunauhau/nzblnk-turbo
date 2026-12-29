@@ -93,9 +93,10 @@ var ErrNotFound = errors.New("not found")
 // found (PostFrom, PostTo). Files missing there were mostly posted in the same hours.
 const PostMargin = 6 * time.Hour
 
-// SeenMargin: around the minute the local index saw the header at (no slack): an upload
-// takes hours at most, and the minute may be a later file's
-const SeenMargin = 3 * time.Hour
+// SeenBefore: before the minute the local index saw the header at (no slack). That minute
+// is the post's earliest article of its day, so the post lies after it (PostMargin, as
+// for files found); before it only posters' clocks and a file under another name.
+const SeenBefore = time.Hour
 
 // seenExact: the post's time is a minute from the local index (no slack)
 func (q Query) seenExact() bool { return q.Seen && !q.PostFrom.IsZero() && q.PostFrom.Equal(q.PostTo) }
@@ -121,11 +122,11 @@ const (
 func Window(q Query, hours, fwd, noDate int, now time.Time) (from, to, center time.Time) {
 	h := func(n int) time.Duration { return time.Duration(n) * time.Hour }
 	if !q.PostFrom.IsZero() && q.Widen <= 1 {
-		m := PostMargin
+		before := PostMargin
 		if q.seenExact() {
-			m = SeenMargin
+			before = SeenBefore
 		}
-		return q.PostFrom.Add(-m), q.PostTo.Add(m), q.PostFrom
+		return q.PostFrom.Add(-before), q.PostTo.Add(PostMargin), q.PostFrom
 	}
 	if q.Date.IsZero() {
 		return now.Add(-h(noDate)), now, now
