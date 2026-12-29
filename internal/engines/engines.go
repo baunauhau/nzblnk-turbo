@@ -3,6 +3,8 @@ package engines
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/Tensai75/nzbparser"
@@ -34,6 +36,8 @@ type Query struct {
 	Seen bool
 	// Progress, if set, gets short status messages
 	Progress func(string)
+	// Warn, if set, gets warnings for the user (shown apart from the progress)
+	Warn func(string)
 	// Detail, if set, gets details for the debug log
 	Detail func(string)
 	// Watch, if set, sees a direct search as it runs (for a live display)
@@ -57,12 +61,44 @@ type Windowed interface {
 	TimeWindow() bool
 }
 
+// NotKept is ErrNotFound when the time window reached back to the oldest articles the
+// server keeps in a group: an older post is not there, and a whole group read (Whole) is
+// read again by no wider window.
+type NotKept struct {
+	Groups []string
+	Oldest []time.Time // per group: about the date of its oldest articles (zero: unknown)
+	Whole  bool        // every group was read whole
+}
+
+func (e *NotKept) Error() string { return ErrNotFound.Error() + ": " + e.Text() }
+func (e *NotKept) Unwrap() error { return ErrNotFound }
+
+// Text: "a.b.x is kept only from 01.07.2009 on" for each group.
+func (e *NotKept) Text() string {
+	var parts []string
+	for i, g := range e.Groups {
+		if d := e.Oldest[i]; !d.IsZero() {
+			parts = append(parts, fmt.Sprintf("%s only from about %s on", g, d.Format("02.01.2006")))
+		} else {
+			parts = append(parts, g+" only from the start of the window on")
+		}
+	}
+	return "the server keeps " + strings.Join(parts, ", ")
+}
+
 // ErrNotFound: the engine has no NZB for the header.
 var ErrNotFound = errors.New("not found")
 
 // PostMargin: how far a direct search reads before and after the files an earlier source
 // found (PostFrom, PostTo). Files missing there were mostly posted in the same hours.
 const PostMargin = 6 * time.Hour
+
+// SeenMargin: around the minute the local index saw the header at (no slack): an upload
+// takes hours at most, and the minute may be a later file's
+const SeenMargin = 3 * time.Hour
+
+// seenExact: the post's time is a minute from the local index (no slack)
+func (q Query) seenExact() bool { return q.Seen && !q.PostFrom.IsZero() && q.PostFrom.Equal(q.PostTo) }
 
 // DayStart, DayAlso and DayAfter: a link with a day only (no time) is searched outward from
 // DayStart and DayAlso on that day at once, at the same pace in time, and only DayAfter
@@ -85,7 +121,11 @@ const (
 func Window(q Query, hours, fwd, noDate int, now time.Time) (from, to, center time.Time) {
 	h := func(n int) time.Duration { return time.Duration(n) * time.Hour }
 	if !q.PostFrom.IsZero() && q.Widen <= 1 {
-		return q.PostFrom.Add(-PostMargin), q.PostTo.Add(PostMargin), q.PostFrom
+		m := PostMargin
+		if q.seenExact() {
+			m = SeenMargin
+		}
+		return q.PostFrom.Add(-m), q.PostTo.Add(m), q.PostFrom
 	}
 	if q.Date.IsZero() {
 		return now.Add(-h(noDate)), now, now

@@ -75,6 +75,8 @@ type FindRequest struct {
 	DateMinSpan int
 	// Log, if set, gets progress messages.
 	Log func(string)
+	// Warn, if set, gets warnings for the user.
+	Warn func(string)
 	// Detail, if set, gets details for a debug log (scan statistics)
 	Detail func(string)
 	// Done: what an earlier, narrower search of this header has read, per group; those
@@ -100,8 +102,13 @@ type Plan struct {
 	Also        int         // the article at FindRequest.Also (0 = none)
 	times       []DatePoint // the dates the lookup saw, by article (for the pace of two starts)
 	FromIndex   bool
-	err         error
-	lazy        bool // not planned yet
+	// AtStart: the window reaches back to the group's first article (the server keeps
+	// nothing older there); Oldest is about the date of those articles (zero: unknown).
+	// Whole: the window is the whole group.
+	AtStart, Whole bool
+	Oldest         time.Time
+	err            error
+	lazy           bool // not planned yet
 }
 
 // Size is the number of articles in the plan.
@@ -313,12 +320,12 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 			req.Detail(fmt.Sprintf("%s: %s, err %v; subjects %d in %s (chunks %d, done %d, failed %d, split %d, "+
 				"failed articles %d, requests %d, hedged %d, probes %d, probe hit %d after %s, stopped %v, "+
 				"waited out %d, last error %q); "+
-				"hits %d, overviews %d lines in %d ranges, %s, failed chunks %d; "+
+				"hits %d, early %d lines in %d ranges, overviews %d lines in %d ranges, %s, failed chunks %d; "+
 				"start %d, hits %d..%d, read to first hit %d (%s), to complete %d (%s)",
 				plan.Group, time.Since(t0).Round(time.Millisecond), gr.Err, s.Lines, r.SubjectTime.Round(time.Millisecond),
 				s.Chunks, s.ChunksDone, s.ChunksFailed, s.Split, s.FailedArticles, s.Copies, s.Hedges, s.Probes,
 				s.ProbeHit, s.ProbeHitAfter.Round(time.Millisecond), s.Stopped, s.Waited, s.LastErr,
-				r.Hits, r.Overviews.Lines, r.OverviewRanges, r.OverviewTime.Round(time.Millisecond), r.Overviews.ChunksFailed,
+				r.Hits, r.EarlyLines, r.EarlyRanges, r.Overviews.Lines, r.OverviewRanges, r.OverviewTime.Round(time.Millisecond), r.Overviews.ChunksFailed,
 				plan.Center, r.HitLow, r.HitHigh, r.ReadToFirst, r.FirstAfter.Round(time.Millisecond), r.ReadToComplete, r.CompleteAfter.Round(time.Millisecond)))
 		}
 		if req.Detail != nil {
@@ -353,6 +360,10 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 			complete = complete || nzb.Complete(nz)
 		}
 		out.Complete = out.Complete || complete
+		if r := gr.Result; r.Uncounted && req.Warn != nil {
+			req.Warn(fmt.Sprintf("%s: the post names no file count: its %d files are complete and the articles around them hold no other, but more files may exist",
+				plan.Group, r.UncountedFiles))
+		}
 		if complete && req.StopWhenComplete {
 			if !last {
 				logf("Complete post found in %s: skipping the remaining groups", plan.Group)
@@ -649,6 +660,13 @@ func planGroup(ctx context.Context, p *pool.Pool, req FindRequest, group string,
 				pts = append(pts, b.Low, b.High)
 			}
 			pl.times = risingDates(pts)
+		}
+	}
+	if pl.First <= r[0] {
+		pl.AtStart, pl.Whole = true, pl.Last >= r[1]
+		pl.Oldest = res[0].Low.Date
+		if pl.Oldest.IsZero() {
+			pl.Oldest = res[0].High.Date
 		}
 	}
 	lo, hi := res[0].Low.Date, res[1].High.Date

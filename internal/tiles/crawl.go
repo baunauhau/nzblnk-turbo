@@ -1991,3 +1991,6 @@ func (c *Crawler) MapPoints() map[string][]search.DatePoint {
 	}
 	return out
 }
+
+func (w *mapWatch) LoadQueued(group string, first, last int) {}
+func (w *mapWatch) LoadRead(group string, first, last int)   {}

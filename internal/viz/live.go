@@ -253,7 +253,7 @@ func (l *Live) SourceStart(name string) {
 		}
 		s.State, s.Result = Running, ""
 		l.since[s] = time.Now()
-		b.Owner, b.Dates, b.Scan, b.Post = s, nil, nil, nil
+		b.Owner, b.Dates, b.Scan, b.Post, b.Load = s, nil, nil, nil, nil
 		b.Conns, b.MaxConns, b.Articles = 0, 0, 0
 		l.used, l.dates = nil, map[string]*liveDates{}
 	})
@@ -482,7 +482,7 @@ func (l *Live) ScanStart(group string, first, last, center int, skip [2]int) {
 			sc.Read = []Span{{int64(skip[0]), int64(skip[1])}}
 			sc.Note = "the middle was read before"
 		}
-		b.Scan = sc
+		b.Scan, b.Load = sc, nil
 	})
 }
 
@@ -579,4 +579,27 @@ func addSpan(list []Span, s Span, gap int64) []Span {
 	copy(list[i+1:], list[i:])
 	list[i] = s
 	return list
+}
+
+func (l *Live) LoadQueued(group string, first, last int) {
+	l.Board.Do(func(b *Board) {
+		if l.scanOf(group) == nil {
+			return
+		}
+		ld := b.Load
+		if ld == nil || ld.Group != group {
+			ld = &Load{Group: group, First: int64(first), Last: int64(last)}
+			b.Load = ld
+		}
+		ld.First, ld.Last = min(ld.First, int64(first)), max(ld.Last, int64(last))
+		ld.Ranges = append(ld.Ranges, Span{int64(first), int64(last)})
+	})
+}
+
+func (l *Live) LoadRead(group string, first, last int) {
+	l.Board.Do(func(b *Board) {
+		if ld := b.Load; ld != nil && ld.Group == group {
+			ld.Read = addSpan(ld.Read, Span{int64(first), int64(last)}, 1)
+		}
+	})
 }

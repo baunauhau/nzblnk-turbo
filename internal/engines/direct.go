@@ -72,8 +72,8 @@ func (d *Direct) Search(ctx context.Context, q Query) (*nzbparser.Nzb, error) {
 			from.Format("2006-01-02 15:04"), to.Format("2006-01-02 15:04")))
 	}
 	freq := search.FindRequest{Header: q.Header, Groups: q.Groups,
-		From: from, To: to, Center: center, Workers: d.Workers, StopWhenComplete: true, Probing: true, ExactCenter: q.Exact && q.PostFrom.IsZero(),
-		Dates: d.Dates, Index: d.Index, Log: q.Progress, Detail: q.Detail, DateMinSpan: d.DateMinSpan}
+		From: from, To: to, Center: center, Workers: d.Workers, StopWhenComplete: true, Probing: true, ExactCenter: q.Exact && q.PostFrom.IsZero() || q.seenExact(),
+		Dates: d.Dates, Index: d.Index, Log: q.Progress, Warn: q.Warn, Detail: q.Detail, DateMinSpan: d.DateMinSpan}
 	if !q.Exact && q.PostFrom.IsZero() && !q.Date.IsZero() {
 		freq.Also = q.Date.Add(DayAlso) // a day only: the morning too
 	}
@@ -110,6 +110,11 @@ func (d *Direct) Search(ctx context.Context, q Query) (*nzbparser.Nzb, error) {
 			}
 		}
 	}
+	if err == nil && len(res.NZBs) == 0 {
+		if nk := notKept(res); nk != nil {
+			return nil, nk
+		}
+	}
 	var best *nzbparser.Nzb
 	for _, n := range res.NZBs {
 		if nzb.Complete(n) {
@@ -128,6 +133,26 @@ func (d *Direct) Search(ctx context.Context, q Query) (*nzbparser.Nzb, error) {
 		return nil, err
 	}
 	return nil, ErrNotFound
+}
+
+// notKept: the groups whose window reached back to their first article (nil: none).
+func notKept(res search.FindResult) *NotKept {
+	var nk NotKept
+	whole := true
+	for _, g := range res.Groups {
+		if g.Err != nil {
+			continue
+		}
+		whole = whole && g.Plan.Whole
+		if g.Plan.AtStart {
+			nk.Groups, nk.Oldest = append(nk.Groups, g.Plan.Group), append(nk.Oldest, g.Plan.Oldest)
+		}
+	}
+	if len(nk.Groups) == 0 {
+		return nil
+	}
+	nk.Whole = whole
+	return &nk
 }
 
 // found tells the header index where the post is, if it keeps that (tiles: the exact time).

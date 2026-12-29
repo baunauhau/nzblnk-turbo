@@ -262,7 +262,39 @@ func scan(b *viz.Board, groupName string, first, last, center int64, p *post, co
 		return abs(chunks[i].From+chunk/2-start) < abs(chunks[j].From+chunk/2-start)
 	})
 	perTick := max(conns/4, 1)
+	// "Load posts": a file complete in the scan is loaded while the scan goes on (a range
+	// queued one tick, read the next); the rest once the scan is done
+	ld := &viz.Load{Group: groupName}
+	queued := map[int]bool{}
+	var pending []viz.Span
+	queue := func(all bool) {
+		b.Do(func(b *viz.Board) {
+			for i := range p.files {
+				f := p.fileRange(i)
+				if queued[i] || p.covered[i] == nil || !all && viz.SpanTotal(p.covered[i], f.From, f.To) < f.To-f.From+1 {
+					continue
+				}
+				queued[i] = true
+				if b.Load == nil {
+					ld.First, ld.Last = f.From, f.To
+					b.Load = ld
+				}
+				ld.First, ld.Last = min(ld.First, f.From), max(ld.Last, f.To)
+				ld.Ranges = append(ld.Ranges, f)
+				pending = append(pending, f)
+			}
+		})
+	}
+	readPending := func(n int) {
+		b.Do(func(b *viz.Board) {
+			for ; n > 0 && len(pending) > 0; n-- {
+				ld.Read = append(ld.Read, pending[0])
+				pending = pending[1:]
+			}
+		})
+	}
 	for i := 0; i < len(chunks); i += perTick {
+		readPending(1)
 		for _, c := range chunks[i:min(i+perTick, len(chunks))] {
 			hits := p.read(c)
 			b.Do(func(b *viz.Board) {
@@ -270,11 +302,18 @@ func scan(b *viz.Board, groupName string, first, last, center int64, p *post, co
 				sc.Hits = append(sc.Hits, hits...)
 			})
 		}
+		queue(false)
 		stats(conns - r.Intn(3))
 		if p.complete() {
 			break
 		}
 		sleep(time.Duration(float64(30*time.Millisecond) * math.Max(1, 1_400_000/float64(last-first+1))))
+	}
+	queue(true)
+	for len(pending) > 0 {
+		stats(min(conns, len(pending)))
+		sleep(120 * time.Millisecond)
+		readPending(2)
 	}
 	stats(0)
 }

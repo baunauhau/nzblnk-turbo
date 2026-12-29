@@ -89,7 +89,7 @@ forward_hours = 30
 			}
 		}
 	}
-	for _, want := range []string{"✓ Direct search", "10/10 files", "Search  alt.binaries.test", "post found",
+	for _, want := range []string{"✓ Direct search", "10/10 files", "Find headers  a.b.test", "Load posts", "Find date", "post found",
 		"■■■■■■■■■■", "Done in", "Searching Direct search ..."} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("no %q in the final board:\n%s", want, plain)

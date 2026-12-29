@@ -20,6 +20,10 @@ type Watcher interface {
 	ScanRead(group string, first, last int)        // a chunk was read completely
 	ScanHit(group string, n int)                   // an article of the post
 	ScanPost(group string, files []match.FileProgress, total int)
-	ScanNote(group, note string) // a later step ("reading the overviews ...")
+	ScanNote(group, note string) // a later step
 	ScanDone(group string, err error)
+	// Loading the post: the overview lines of its articles (message-ids, sizes), read while
+	// the scan goes on (files complete) and after it. A range asked for, and one read.
+	LoadQueued(group string, first, last int)
+	LoadRead(group string, first, last int)
 }

@@ -78,6 +78,15 @@ type Scan struct {
 	Note        string // "only around the files found before"
 }
 
+// Load is the loading of the post: the overview lines of its articles (message-ids,
+// sizes), asked for in ranges while the scan goes on and after it.
+type Load struct {
+	Group       string
+	First, Last int64  // from the first range to the last
+	Ranges      []Span // asked for
+	Read        []Span // read
+}
+
 // Post is what has been found of the post.
 type Post struct {
 	Files        []FileState
@@ -111,6 +120,7 @@ type Board struct {
 	Dates []*Dates // one per group
 	Scan  *Scan
 	Post  *Post
+	Load  *Load
 	Log   []string
 }
 
@@ -224,15 +234,27 @@ func (b *Board) render(width int, st Style, compact bool) []string {
 		if s != b.Owner {
 			continue
 		}
-		for _, d := range b.Dates {
+		// the three phases, a blank line before each
+		for i, d := range b.Dates {
+			if i == 0 {
+				out = append(out, "")
+			}
 			out = append(out, b.renderDates(d, bar, st, compact)...)
 		}
 		if sc := b.Scan; sc != nil {
+			out = append(out, "")
 			out = append(out, b.renderScan(sc, bar, st, compact)...)
 		}
 		if p := b.Post; p != nil {
 			out = append(out, renderPost(p, bar-46, st))
 		}
+		if ld := b.Load; ld != nil {
+			out = append(out, "")
+			out = append(out, renderLoad(ld, bar, st)...)
+		}
+	}
+	for i, l := range out { // (the phase names take room: a long head line is cut)
+		out[i] = Cut(l, width)
 	}
 	return out
 }
@@ -240,7 +262,7 @@ func (b *Board) render(width int, st Style, compact bool) []string {
 // renderDates: the probes over the whole group, the range that still holds the date in
 // normal weight, the rest grey; below, the range itself zoomed to the full width.
 func (b *Board) renderDates(d *Dates, bar int, st Style, compact bool) []string {
-	head := fmt.Sprintf("   Dates   %s · %s", d.Group, d.Target)
+	head := fmt.Sprintf("   %s%s · %s", label("Find date"), shortGroup(d.Group), d.Target)
 	switch {
 	case d.Note != "":
 		head += " · " + d.Note
@@ -317,7 +339,7 @@ func probeMark(s ProbeState, st Style) string {
 func (b *Board) renderScan(sc *Scan, bar int, st Style, compact bool) []string {
 	size := sc.Last - sc.First + 1
 	read := SpanTotal(append(append([]Span{}, sc.Read...), sc.Samples...), sc.First, sc.Last)
-	head := fmt.Sprintf("   Search  %s · %s articles · %d %% read", sc.Group, short(float64(size)), int(100*float64(read)/float64(max(size, 1))))
+	head := fmt.Sprintf("   %s%s · %s articles · %d %% read", label("Find headers"), shortGroup(sc.Group), short(float64(size)), int(100*float64(read)/float64(max(size, 1))))
 	if n := len(sc.Samples); n > 0 {
 		head += fmt.Sprintf(" · %d samples, %d hit", n, countHits(sc.Samples, sc.Hits))
 	}
@@ -422,7 +444,48 @@ func renderPost(p *Post, boxes int, st Style) string {
 	if p.Of > 0 {
 		segs = group(int64(p.Segments)) + "/" + group(int64(p.Of)) + " segments"
 	}
-	return fmt.Sprintf("   Post    %s  %d/%d files complete · %s", b.String(), done, len(p.Files), segs)
+	return fmt.Sprintf("   %s%s  %d/%d files complete · %s", label("  files"), b.String(), done, len(p.Files), segs)
+}
+
+// labelW: the width of the phase names, so what follows them lines up
+const labelW = 14
+
+func label(s string) string { return fmt.Sprintf("%-*s", labelW, s) }
+
+// shortGroup: alt.binaries.x as a.b.x (as on the index page)
+func shortGroup(g string) string {
+	if r, ok := strings.CutPrefix(g, "alt.binaries."); ok {
+		return "a.b." + r
+	}
+	return g
+}
+
+// renderLoad: the span of the post's ranges over the full width; grey dots are asked for,
+// green is read, blank holds none of the post.
+func renderLoad(ld *Load, bar int, st Style) []string {
+	size := ld.Last - ld.First + 1
+	want := SpanTotal(ld.Ranges, ld.First, ld.Last)
+	got := SpanTotal(ld.Read, ld.First, ld.Last)
+	head := fmt.Sprintf("   %s%s · %d ranges · %d %% loaded", label("Load posts"), shortGroup(ld.Group), len(ld.Ranges), int(100*float64(got)/float64(max(want, 1))))
+	cells := make([]string, bar)
+	per := float64(size) / float64(bar)
+	for i := range cells {
+		from := ld.First + int64(float64(i)*per)
+		to := max(from, ld.First+int64(float64(i+1)*per)-1)
+		w := SpanTotal(ld.Ranges, from, to)
+		r := SpanTotal(ld.Read, from, to)
+		switch {
+		case w == 0:
+			cells[i] = " "
+		case r >= w:
+			cells[i] = st.post("━")
+		case r > 0:
+			cells[i] = st.post("╌")
+		default:
+			cells[i] = st.dim("·")
+		}
+	}
+	return []string{head, "  │" + strings.Join(cells, "") + "│"}
 }
 
 // LogLines: the last n lines of the log.
