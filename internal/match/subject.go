@@ -19,13 +19,17 @@ type Subject struct {
 	TotalFiles    int    // Y in [X/Y]
 	Segment       int    // X in (X/Y)
 	TotalSegments int    // Y in (X/Y)
+	// NoFileCount: the subject names no file counter; File and TotalFiles are then 1 (a
+	// single file, as far as the subject tells)
+	NoFileCount bool
 }
 
 var (
 	reCounters = regexp.MustCompile(`(?i)(?:(?P<remainder>.*?) *(?:(?P<files>(?:"?\[|[<[]? *)(?P<file>\d+) */ *(?P<totalfiles>\d+) *(?:\]"?|[>\]])?)|(?P<segments>"?\((?P<segment>\d+) */ *(?P<totalsegments>\d+)\)"?))|.*$)`)
-	reFileOf   = regexp.MustCompile(`(?i)(?:(?P<remainder1>.*?) *(?P<files>(?:\[|[<[]? *(?:file|datei)?) *(?P<file>\d+) *(?:of|von) *(?P<totalfiles>\d+) *(?:\]|[>\]])?)(?P<remainder2>.*$))`)
-	reQuoted   = regexp.MustCompile(`(?i)^(?P<header>.*?)?[- ]*"+(?P<filename>(?P<basefilename>.*?)(?:\.(?P<extension>(?:7z\.)?(?:vol\d+\+\d+\.par2?|part\d+\.[^ "\.]*|[^ "\.]*\.\d+|[^ "\.]*)))?)"+`)
-	reBare     = regexp.MustCompile(`(?i)^(?P<filename>(?P<basefilename>.*?)\.(?P<extension>(?:vol\d+\+\d+\.par2?|part\d+\.[^ "\.]*|[^ "\.]*\.\d+|[^ "\.]*))(?:[" ]|$))`)
+	// "3 of 12" as whole words: not digits inside a name ("abc5676433of2393256")
+	reFileOf = regexp.MustCompile(`(?i)(?:(?P<remainder1>.*?) *(?P<files>(?:\[|[<[]? *(?:file|datei)?) *\b(?P<file>\d+) *(?:of|von) *(?P<totalfiles>\d+)\b *(?:\]|[>\]])?)(?P<remainder2>.*$))`)
+	reQuoted = regexp.MustCompile(`(?i)^(?P<header>.*?)?[- ]*"+(?P<filename>(?P<basefilename>.*?)(?:\.(?P<extension>(?:7z\.)?(?:vol\d+\+\d+\.par2?|part\d+\.[^ "\.]*|[^ "\.]*\.\d+|[^ "\.]*)))?)"+`)
+	reBare   = regexp.MustCompile(`(?i)^(?P<filename>(?P<basefilename>.*?)\.(?P<extension>(?:vol\d+\+\d+\.par2?|part\d+\.[^ "\.]*|[^ "\.]*\.\d+|[^ "\.]*))(?:[" ]|$))`)
 )
 
 // ParseSubject splits a subject into header, file name and counters.
@@ -84,7 +88,7 @@ func ParseSubject(s string) Subject {
 			subject.TotalFiles, _ = strconv.Atoi(m[0]["totalfiles"])
 			remainder = strings.TrimSpace(strings.TrimSpace(m[0]["remainder1"]) + " " + strings.TrimSpace(m[0]["remainder2"]))
 		} else {
-			subject.File, subject.TotalFiles = 1, 1
+			subject.File, subject.TotalFiles, subject.NoFileCount = 1, 1, true
 		}
 	}
 	if m := namedMatches(reQuoted, remainder); m != nil {

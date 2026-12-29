@@ -80,16 +80,21 @@ type fileSegs struct {
 // NewCompleteness returns an empty tracker.
 func NewCompleteness() *Completeness { return &Completeness{posts: map[string]*postFiles{}} }
 
-// Add records one hit.
+// Add records one hit. A post without the file counter ([n/N]) is kept as well, with
+// totalFiles 0: Complete cannot judge it, Uncounted can.
 func (c *Completeness) Add(subject string) {
 	s := ParseSubject(subject)
-	if s.TotalFiles == 0 || s.TotalSegments == 0 {
+	if s.TotalSegments == 0 {
 		return
 	}
-	key := s.Header + "\x00" + strconv.Itoa(s.TotalFiles)
+	total := s.TotalFiles
+	if s.NoFileCount {
+		total = 0
+	}
+	key := s.Header + "\x00" + strconv.Itoa(total)
 	p := c.posts[key]
 	if p == nil {
-		p = &postFiles{totalFiles: s.TotalFiles, files: map[string]*fileSegs{}}
+		p = &postFiles{totalFiles: total, files: map[string]*fileSegs{}}
 		c.posts[key] = p
 	}
 	fk := s.Filename + "\x00" + strconv.Itoa(s.File)
@@ -101,9 +106,55 @@ func (c *Completeness) Add(subject string) {
 	f.segs[s.Segment] = struct{}{}
 }
 
-// Progress returns the complete files and the total files of the most complete post.
-func (c *Completeness) Progress() (files, total int) {
+// counted: whether a post with a file counter was seen (those come first in Progress and
+// Files; a post without one is shown only if there is no other)
+func (c *Completeness) counted() bool {
 	for _, p := range c.posts {
+		if p.totalFiles > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// Uncounted reports the files of a post without a file counter, and whether all of
+// them are complete (false when there is none).
+func (c *Completeness) Uncounted() (files int, complete bool) {
+	for _, p := range c.posts {
+		if p.totalFiles > 0 || len(p.files) == 0 {
+			continue
+		}
+		ok := true
+		for _, f := range p.files {
+			ok = ok && len(f.segs) >= f.total
+		}
+		if ok && len(p.files) > files {
+			files, complete = len(p.files), true
+		}
+	}
+	return files, complete
+}
+
+// Progress returns the complete files and the total files of the most complete post (for
+// a post without a file counter: the files seen).
+func (c *Completeness) Progress() (files, total int) {
+	counted := c.counted()
+	for _, p := range c.posts {
+		if counted && p.totalFiles == 0 {
+			continue
+		}
+		if p.totalFiles == 0 {
+			n := 0
+			for _, f := range p.files {
+				if len(f.segs) >= f.total {
+					n++
+				}
+			}
+			if total == 0 && n >= files {
+				files, total = n, len(p.files)
+			}
+			continue
+		}
 		n := 0
 		for _, f := range p.files {
 			if len(f.segs) >= f.total {
@@ -120,7 +171,7 @@ func (c *Completeness) Progress() (files, total int) {
 // Complete reports whether one post has all its files with all their segments.
 func (c *Completeness) Complete() bool {
 	for _, p := range c.posts {
-		if len(p.files) < p.totalFiles {
+		if p.totalFiles == 0 || len(p.files) < p.totalFiles {
 			continue
 		}
 		ok := true
@@ -148,7 +199,17 @@ type FileProgress struct {
 func (c *Completeness) Files() ([]FileProgress, int) {
 	var best *postFiles
 	bestN := 0
+	counted := c.counted()
 	for _, p := range c.posts {
+		if counted && p.totalFiles == 0 {
+			continue
+		}
+		if p.totalFiles == 0 { // (none has a counter) the one with the most files
+			if best == nil || len(p.files) > len(best.files) {
+				best = p
+			}
+			continue
+		}
 		n := 0
 		for _, f := range p.files {
 			if len(f.segs) >= f.total {
@@ -163,6 +224,18 @@ func (c *Completeness) Files() ([]FileProgress, int) {
 		return nil, 0
 	}
 	out := make([]FileProgress, 0, len(best.files))
+	if best.totalFiles == 0 { // no numbers: by name
+		keys := make([]string, 0, len(best.files))
+		for k := range best.files {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for i, k := range keys {
+			f := best.files[k]
+			out = append(out, FileProgress{Number: i + 1, Segments: len(f.segs), Total: f.total})
+		}
+		return out, len(out)
+	}
 	for k, f := range best.files {
 		num, _ := strconv.Atoi(k[strings.LastIndexByte(k, 0)+1:])
 		out = append(out, FileProgress{Number: num, Segments: len(f.segs), Total: f.total})

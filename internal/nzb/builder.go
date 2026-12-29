@@ -109,6 +109,15 @@ func (b *Builder) NZBs() []*nzbparser.Nzb {
 func Finish(n *nzbparser.Nzb) {
 	nzbparser.MakeUnique(n)
 	nzbparser.ScanNzbFile(n)
+	// subjects without a file counter: the post has the files it has (the library takes
+	// digits around "of" inside a name, "abc12of34.rar", for a counter)
+	none := n.Files.Len() > 0
+	for _, f := range n.Files {
+		none = none && match.ParseSubject(f.Subject).NoFileCount
+	}
+	if none {
+		n.TotalFiles = n.Files.Len()
+	}
 	sort.Sort(n.Files)
 	for i := range n.Files {
 		sort.Sort(n.Files[i].Segments)
