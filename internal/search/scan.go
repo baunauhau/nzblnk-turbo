@@ -74,7 +74,9 @@ type ScanOptions struct {
 	// starts after the last line received; the n-th copy waits n times as long (default 4 s).
 	HedgeAfter time.Duration
 	// IdleHedge: when no new chunk is left, a waiting worker takes over a silent chunk after
-	// this time (default 1 s): at the end of a scan, all wait for the slowest chunk.
+	// this time (default 1 s): at the end of a scan, all wait for the slowest chunk. A chunk
+	// still getting lines, but slowly, gets a copy then as well, once it has taken twice the
+	// usual time of a chunk (HedgeAfter until that is known).
 	IdleHedge time.Duration
 	// MaxCopies of one chunk at the same time (default 3).
 	MaxCopies int
@@ -118,6 +120,11 @@ type ScanOptions struct {
 	OnProbe func(first, last, hit int)
 	// Trace: keep every request in ScanStats.Trace (for the debug log and the simulator)
 	Trace bool
+	// Side (optional) hands a free worker other work, before a new chunk (after copies of
+	// silent chunks and retries): a job, or nil. The job runs outside the scan's lock, with
+	// the ctx Scan was given: stopping the scan does not cut it, and Scan returns only after
+	// the jobs it started.
+	Side func() func(ctx context.Context)
 }
 
 // TraceReq is one request of a scan (ScanOptions.Trace).
@@ -190,6 +197,7 @@ type ScanStats struct {
 	// LastErr: the last failure of a request, for the debug log
 	LastErr       string
 	Probes        int // probe requests sent
+	Side          int // side jobs run (ScanOptions.Side)
 	ProbeHit      int // article of the first probe hit (0 = none)
 	ProbeHitAfter time.Duration
 	// how long each request took: complete chunk reads (a whole copy) and probes; for the
@@ -320,6 +328,7 @@ func (c *chunk) covered(finished [][2]int) int {
 // returns true, the scan stops at once.
 func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num int, value []byte) (stop bool)) (ScanStats, error) {
 	opts.defaults()
+	outer := ctx // for side jobs
 	var st ScanStats
 	var chunks []*chunk
 	if opts.Ranges != nil {
@@ -406,11 +415,12 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 		start     = time.Now()
 		deadAfter = opts.DeadAfter // grows with the p90 of the chunk times
 
-		lastOK     = time.Now() // the last time any request got data
-		good       int          // an article the server delivered (0 = none yet)
-		checking   bool         // a request for it is out
-		aliveAt    time.Time    // when it came: failures soon after are their ranges'
-		pauseUntil time.Time    // an outage: nothing new is sent before this
+		typical    time.Duration // the median time of a whole chunk (0 = not known yet)
+		lastOK     = time.Now()  // the last time any request got data
+		good       int           // an article the server delivered (0 = none yet)
+		checking   bool          // a request for it is out
+		aliveAt    time.Time     // when it came: failures soon after are their ranges'
+		pauseUntil time.Time     // an outage: nothing new is sent before this
 		pause      time.Duration
 		probeAgain []int // probes lost to an outage, sent again first
 	)
@@ -494,17 +504,22 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 	}
 
 	// pick hands out the next request: a copy of a silent chunk first (stragglers near the
-	// center may hold the missing part of the post), then a failed chunk, then a new one.
-	pick := func() (c *chunk, from int, wait <-chan struct{}, over bool) {
+	// center may hold the missing part of the post), then a failed chunk, then side work,
+	// then a new chunk.
+	pick := func() (c *chunk, from int, job func(context.Context), wait <-chan struct{}, over bool) {
 		if stopped || doneN == len(chunks) || ctx.Err() != nil {
-			return nil, 0, nil, true
+			return nil, 0, nil, nil, true
 		}
 		reap()
 		now := time.Now()
 		if now.Before(pauseUntil) {
-			return nil, 0, changed, false // the workers look again within IdleHedge/4
+			return nil, 0, nil, changed, false // the workers look again within IdleHedge/4
 		}
 		idle := next == len(chunks) && len(retry) == 0
+		slowAfter := opts.HedgeAfter
+		if typical > 0 {
+			slowAfter = max(opts.IdleHedge, 2*typical)
+		}
 		for _, x := range chunks[:next] {
 			if x.done || len(x.copies) == 0 {
 				continue
@@ -521,10 +536,12 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 			if idle {
 				wait = min(wait, opts.IdleHedge*time.Duration(len(x.copies)))
 			}
-			if quiet > wait {
+			// at the end, free connections also take over chunks that come in slowly
+			slow := idle && now.Sub(x.sentAt) > slowAfter*time.Duration(len(x.copies))
+			if quiet > wait || slow {
 				if from := x.covered(finished[x]) + 1; from <= x.last {
 					st.Hedges++
-					return x, from, nil, false
+					return x, from, nil, nil, false
 				}
 			}
 		}
@@ -532,14 +549,20 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 			x := retry[0]
 			retry = retry[1:]
 			x.queued = false
-			return x, x.covered(finished[x]) + 1, nil, false
+			return x, x.covered(finished[x]) + 1, nil, nil, false
+		}
+		if opts.Side != nil {
+			if job := opts.Side(); job != nil {
+				st.Side++
+				return nil, 0, job, nil, false
+			}
 		}
 		if next < len(chunks) {
 			x := chunks[next]
 			next++
-			return x, x.first, nil, false
+			return x, x.first, nil, nil, false
 		}
-		return nil, 0, changed, false
+		return nil, 0, nil, changed, false
 	}
 
 	// nextProbe hands out the next probe position to a probing worker (holds mu).
@@ -677,10 +700,15 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 				}
 				prober = false
 			}
-			c, from, wait, over := pick()
+			c, from, job, wait, over := pick()
 			if over {
 				mu.Unlock()
 				return
+			}
+			if job != nil {
+				mu.Unlock()
+				job(outer)
+				continue
 			}
 			if c == nil {
 				mu.Unlock()
@@ -775,11 +803,14 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 				good = c.last
 				if from == c.first {
 					st.ChunkTimes = append(st.ChunkTimes, time.Since(sent))
-					if n := len(st.ChunkTimes); opts.DeadAfter > 0 && n >= 16 && n&(n-1) == 0 {
-						// at 16, 32, 64, … chunks: 3 × p90 so far
+					if n := len(st.ChunkTimes); n >= 4 && n&(n-1) == 0 {
+						// at 4, 8, 16, … chunks: the median, and 3 × p90 so far
 						ts := slices.Clone(st.ChunkTimes)
 						slices.Sort(ts)
-						deadAfter = max(opts.DeadAfter, 3*ts[n*9/10])
+						typical = ts[n/2]
+						if opts.DeadAfter > 0 && n >= 16 {
+							deadAfter = max(opts.DeadAfter, 3*ts[n*9/10])
+						}
 					}
 				}
 				finished[c] = append(finished[c], [2]int{from, c.last})
