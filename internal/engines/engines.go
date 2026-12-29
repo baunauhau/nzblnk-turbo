@@ -34,6 +34,8 @@ type Query struct {
 	Seen bool
 	// Progress, if set, gets short status messages
 	Progress func(string)
+	// Warn, if set, gets warnings for the user (shown apart from the progress)
+	Warn func(string)
 	// Detail, if set, gets details for the debug log
 	Detail func(string)
 	// Watch, if set, sees a direct search as it runs (for a live display)

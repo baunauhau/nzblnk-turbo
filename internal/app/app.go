@@ -318,6 +318,7 @@ func (a *App) run(ctx context.Context, l link.Link, rec *stats.Record) (Result, 
 		a.UI.Warn("%s", w)
 	}
 	q := engines.Query{Header: l.Header, Groups: l.Groups, Date: l.Date, Exact: l.Exact, Progress: a.UI.Progress,
+		Warn: func(w string) { a.UI.Warn("%s", w) },
 		Span: func(group string, articles int, rate float64) {
 			rec.Spans = append(rec.Spans, stats.Span{Group: group, Articles: articles, Rate: rate})
 		}}

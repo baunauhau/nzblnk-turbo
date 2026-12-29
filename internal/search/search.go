@@ -74,6 +74,10 @@ type Result struct {
 	HitLow, HitHigh             int
 	// Matched: every hit (article -> subject), Known included
 	Matched map[int]string
+	// Uncounted: the post names no file count ([n/N]); the scan ended once all its files
+	// were complete and the articles around them held no other (UncountedFiles)
+	Uncounted      bool
+	UncountedFiles int
 }
 
 // Overview ranges: a new range starts after a gap of more than overviewGap articles or
@@ -81,6 +85,9 @@ type Result struct {
 const (
 	overviewGap  = 1000
 	overviewSpan = 2000
+	// a post without a file count is taken as complete once the articles around its hits,
+	// as many again as they span on each side (at least this many), hold no other file
+	uncountedMargin = 5_000
 )
 
 // Search reads the subjects of the range, outward from Center, until the post is complete
@@ -131,13 +138,47 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (res Result, err err
 			w.ScanPost(req.Group, files, total)
 		}
 	}
+	// what the scan has read (OnChunk and the sink run under the scan's lock), for a post
+	// without a file count
+	var readSpans [][2]int
+	if req.Skip[1] > 0 {
+		readSpans = addRange(readSpans, req.Skip[0], req.Skip[1])
+	}
+	for _, r := range req.SkipAlso {
+		readSpans = addRange(readSpans, r[0], r[1])
+	}
+	hitMin, hitMax := 0, 0
+	for n := range req.Known {
+		hitMin, hitMax = minPos(hitMin, n), max(hitMax, n)
+	}
+	o.OnChunk = func(a, b int) {
+		readSpans = addRange(readSpans, a, b)
+		if w != nil {
+			w.ScanRead(req.Group, a, b)
+		}
+	}
+	// uncountedDone: all files of a post without a file count are complete, and the
+	// articles around them have been read
+	_, uncountedReady := seen.Uncounted()
+	uncountedDone := func() bool {
+		if !uncountedReady || hitMin == 0 {
+			return false
+		}
+		margin := max(hitMax-hitMin+1, uncountedMargin)
+		lo, hi := max(req.First, hitMin-margin), min(req.Last, hitMax+margin)
+		for _, r := range readSpans {
+			if r[0] <= lo && r[1] >= hi {
+				return true
+			}
+		}
+		return false
+	}
 	if w != nil {
 		w.ScanStart(req.Group, req.First, req.Last, req.Center, req.Skip)
 		for n := range req.Known {
 			w.ScanHit(req.Group, n)
 		}
 		post(true)
-		o.OnChunk = func(a, b int) { w.ScanRead(req.Group, a, b) }
 		o.OnProbe = func(a, b, hit int) { w.ScanSample(req.Group, a, b, hit) }
 		defer func() { post(true); w.ScanDone(req.Group, err) }()
 	}
@@ -149,10 +190,16 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (res Result, err err
 			req.Subjects(n, subject)
 		}
 		if !m.Match(subject) {
+			if req.StopWhenComplete && uncountedDone() {
+				res.Uncounted, res.UncountedFiles = true, uncountedFiles(seen)
+				return true
+			}
 			return false
 		}
 		hits[n] = string(subject)
+		hitMin, hitMax = minPos(hitMin, n), max(hitMax, n)
 		seen.Add(hits[n])
+		_, uncountedReady = seen.Uncounted()
 		complete := seen.Complete()
 		if res.ReadToFirst == 0 {
 			res.ReadToFirst, res.FirstAfter, res.HitLow, res.HitHigh = read, time.Since(t0), n, n
@@ -216,4 +263,35 @@ func hitRanges(hits map[int]string) [][2]int {
 		prev = n
 	}
 	return append(out, [2]int{lo, prev})
+}
+
+func uncountedFiles(c *match.Completeness) int {
+	n, _ := c.Uncounted()
+	return n
+}
+
+// minPos: the smaller of a and b, where a = 0 means none yet.
+func minPos(a, b int) int {
+	if a == 0 {
+		return b
+	}
+	return min(a, b)
+}
+
+// addRange adds a..b to the sorted ranges, merging those that touch.
+func addRange(rs [][2]int, a, b int) [][2]int {
+	i := sort.Search(len(rs), func(i int) bool { return rs[i][1]+1 >= a })
+	if i < len(rs) && rs[i][0] <= b+1 {
+		rs[i] = [2]int{min(rs[i][0], a), max(rs[i][1], b)}
+		j := i + 1
+		for j < len(rs) && rs[j][0] <= rs[i][1]+1 {
+			rs[i][1] = max(rs[i][1], rs[j][1])
+			j++
+		}
+		return append(rs[:i+1], rs[j:]...)
+	}
+	rs = append(rs, [2]int{})
+	copy(rs[i+1:], rs[i:])
+	rs[i] = [2]int{a, b}
+	return rs
 }

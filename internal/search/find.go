@@ -75,6 +75,8 @@ type FindRequest struct {
 	DateMinSpan int
 	// Log, if set, gets progress messages.
 	Log func(string)
+	// Warn, if set, gets warnings for the user.
+	Warn func(string)
 	// Detail, if set, gets details for a debug log (scan statistics)
 	Detail func(string)
 	// Done: what an earlier, narrower search of this header has read, per group; those
@@ -353,6 +355,10 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 			complete = complete || nzb.Complete(nz)
 		}
 		out.Complete = out.Complete || complete
+		if r := gr.Result; r.Uncounted && req.Warn != nil {
+			req.Warn(fmt.Sprintf("%s: the post names no file count: its %d files are complete and the articles around them hold no other, but more files may exist",
+				plan.Group, r.UncountedFiles))
+		}
 		if complete && req.StopWhenComplete {
 			if !last {
 				logf("Complete post found in %s: skipping the remaining groups", plan.Group)

@@ -98,3 +98,30 @@ func TestHitRanges(t *testing.T) {
 		}
 	}
 }
+
+// TestSearchUncounted: a post whose subjects name no file count ([n/N]) is taken as found
+// once its files are complete and the articles around them hold no other file; the scan
+// does not read the whole window.
+func TestSearchUncounted(t *testing.T) {
+	g := testkit.Group{Name: "alt.binaries.test", First: 1, Last: 600_000, Article: func(n int) testkit.Article {
+		a := testkit.DefaultArticle(n)
+		if k := n - 300_000; k >= 0 && k%5 == 0 && k/5 < 40 {
+			a.Subject = fmt.Sprintf(`xq7 "nocount1234.part%d.rar" yEnc (%d/10)`, k/5/10+1, k/5%10+1)
+		}
+		return a
+	}}
+	s := testkit.Start(t, testkit.Options{MaxConns: 4, Groups: []testkit.Group{g}})
+	p := pool.New(pool.Config{NNTP: nntp.Config{Addr: s.Addr(), Compress: true}, MaxConns: 4})
+	defer p.Close()
+	res, err := Search(context.Background(), p, Request{Group: g.Name, Header: "nocount1234", First: 1, Last: 600_000,
+		Center: 300_000, Workers: 4, StopWhenComplete: true, scan: ScanOptions{Chunk: 2500}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Uncounted || res.UncountedFiles != 4 || len(res.NZBs) != 1 || res.NZBs[0].Segments != 40 || !nzb.Complete(res.NZBs[0]) {
+		t.Fatalf("uncounted %v (%d files), NZBs %d, %+v", res.Uncounted, res.UncountedFiles, len(res.NZBs), res.Subjects)
+	}
+	if !res.Subjects.Stopped || res.Subjects.Lines > 60_000 {
+		t.Fatalf("read too much: %+v", res.Subjects)
+	}
+}
