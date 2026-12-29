@@ -407,6 +407,9 @@ func NameHashes(header string) []uint64 {
 // SubjectHashes returns the hashes a subject is indexed under: those of subjectKeys,
 // without making the keys.
 func SubjectHashes(subject string) []uint64 {
+	if h, ok := PlainHashes(subject); ok {
+		return h
+	}
 	var scratch [256]byte
 	var out []uint64
 	if open, from, to, ok := quoted(subject); ok {
@@ -423,6 +426,31 @@ func SubjectHashes(subject string) []uint64 {
 		out = append(out, fnvHash(k))
 	}
 	return out
+}
+
+// PlainHashes: SubjectHashes of a subject of only letters, digits and '_' (that of a fully
+// obfuscated post, most of the lines of many groups), in one pass in place of the six of
+// the cuts, which find nothing in it: no quotes, brackets or spaces, and "yEnc" is cut only
+// as a word of its own (the whole subject). Its name is the subject in lower case. ok false:
+// the subject has other characters.
+func PlainHashes(subject string) ([]uint64, bool) {
+	h := uint64(14695981039346656037)
+	for i := 0; i < len(subject); i++ {
+		c := subject[i]
+		switch {
+		case 'a' <= c && c <= 'z', '0' <= c && c <= '9', c == '_':
+		case 'A' <= c && c <= 'Z':
+			c += 'a' - 'A'
+		default:
+			return nil, false
+		}
+		h ^= uint64(c)
+		h *= 1099511628211
+	}
+	if len(subject) < 4 || len(subject) == 4 && strings.EqualFold(subject, "yenc") {
+		return nil, true
+	}
+	return []uint64{h}, true
 }
 
 // Entry is one record of a header index: the top HashBits bits of a name's hash (in the

@@ -19,6 +19,9 @@ const SearchSource = "search"
 
 // subjectHashes are the names of a subject as the index keeps them.
 func subjectHashes(subject string) []uint64 {
+	if h, ok := index.PlainHashes(subject); ok { // (valid UTF-8, nothing to unescape)
+		return h
+	}
 	if !utf8.ValidString(subject) { // (a faster test than ToValidUTF8's)
 		subject = strings.ToValidUTF8(subject, "")
 	}
@@ -26,8 +29,9 @@ func subjectHashes(subject string) []uint64 {
 }
 
 // nameCache keeps the names of the files a reader saw last: the parts of one file differ
-// only in the counter at the end (index.CutLastCounter), and they come mostly one after
-// another. The slices it returns are shared: not to be changed.
+// only after the quoted name (index.QuotedPrefix) or in the counter at the end
+// (index.CutLastCounter), and they come mostly one after another. Fully obfuscated
+// subjects (each a file of its own) are hashed in one pass and not kept. The slices it returns are shared: not to be changed.
 type nameCache struct {
 	m map[string][]uint64
 }
@@ -35,7 +39,18 @@ type nameCache struct {
 const nameCacheSize = 2048 // files; then it starts again
 
 func (c *nameCache) hashes(subject string) []uint64 {
-	key, ok := index.CutLastCounter(subject)
+	if h, ok := index.PlainHashes(subject); ok {
+		return h // (no need to keep it: a plain subject is a file's only part)
+	}
+	// with a quoted name the part up to it is the key (the size some posters put after the
+	// counter differs from the counter's end), unless an entity there may move the quotes
+	key, ok := index.QuotedPrefix(subject)
+	if ok && strings.IndexByte(key, '&') >= 0 {
+		ok = false
+	}
+	if !ok {
+		key, ok = index.CutLastCounter(subject)
+	}
 	if !ok {
 		return subjectHashes(subject)
 	}

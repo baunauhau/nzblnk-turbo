@@ -35,6 +35,17 @@ func quoted(s string) (open, from, to int, ok bool) {
 	return 0, 0, 0, false
 }
 
+// QuotedPrefix returns the subject up to and with the closing quote of its quoted name, or
+// ok false without one. SubjectHashes of a subject with a quoted name depend on this part
+// only (the name and the text before it): what follows, the counter, a size, "yEnc", may
+// differ between the parts of a file.
+func QuotedPrefix(s string) (string, bool) {
+	if _, _, to, ok := quoted(s); ok {
+		return s[:to+1], true
+	}
+	return s, false
+}
+
 // lower: an ASCII letter in lower case.
 func lower(b byte) byte {
 	if 'A' <= b && b <= 'Z' {

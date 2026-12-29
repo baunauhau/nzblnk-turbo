@@ -3,6 +3,7 @@ package index
 import (
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -105,4 +106,40 @@ func TestCollectorLimit(t *testing.T) {
 	if added, _, err := c.Flush(); early == 0 || added != 14 || err != nil {
 		t.Fatalf("added %d (%d before the last flush), err %v", added, early, err)
 	}
+}
+
+// TestPlainHashes: the one pass gives what the cuts give, for plain subjects and for those
+// it leaves to them.
+func TestPlainHashes(t *testing.T) {
+	slow := func(subject string) []uint64 { // SubjectHashes without the fast path
+		var out []uint64
+		for _, k := range subjectKeys(subject) {
+			out = append(out, keyHash(k))
+		}
+		return out
+	}
+	for _, s := range []string{"", "abc", "abcd", "yEnc", "YENC", "yEncy", "xyEnc", "yenc_", "Ab3xQ9zK2mP7vL0", "ABC_def_123",
+		"9f86d081884c7d659a2feaa0c55ad015", "a b", "abc-def", "abc.def", "abc(1/2)", "ab\u00e4cd", "abc&amp;d", "abcd yEnc (1/3)"} {
+		got, want := SubjectHashes(s), slow(s)
+		if fmt.Sprint(got) != fmt.Sprint(want) {
+			t.Errorf("%q: %v, the cuts give %v", s, got, want)
+		}
+		if _, ok := PlainHashes(s); ok != (s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") == "") && s != "" {
+			t.Errorf("%q: plain %v", s, ok)
+		}
+	}
+}
+
+func FuzzPlainHashes(f *testing.F) {
+	f.Add("Ab3xQ9zK2mP7vL0")
+	f.Add("yEnc")
+	f.Fuzz(func(t *testing.T, s string) {
+		var want []uint64
+		for _, k := range subjectKeys(s) {
+			want = append(want, keyHash(k))
+		}
+		if h, ok := PlainHashes(s); ok && fmt.Sprint(h) != fmt.Sprint(want) {
+			t.Fatalf("%q: %v, the cuts give %v", s, h, want)
+		}
+	})
 }
