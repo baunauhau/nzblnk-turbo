@@ -124,6 +124,9 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (res Result, err err
 		seen.Add(subj)
 	}
 	o := req.scan
+	if o.xover == "" {
+		o.xover = benchXover
+	}
 	o.First, o.Last, o.Center, o.Workers, o.Skip, o.SkipAlso = req.First, req.Last, req.Center, req.Workers, req.Skip, req.SkipAlso
 	if a, c := req.Also, req.Center; a > 0 && c > 0 && a != c {
 		pos := func(n int) float64 { return float64(n) }
@@ -461,6 +464,11 @@ func hitRanges(hits map[int]string) [][2]int {
 	}
 	return append(out, [2]int{lo, prev})
 }
+
+// benchXover: ScanOptions.xover of builds made for live benchmarks
+// (-ldflags "-X github.com/baunauhau/nzblnk-turbo/internal/search.benchXover=hit"); empty
+// in releases.
+var benchXover string
 
 // xoverState: the hits a scan read as overview lines goes by (ScanOptions.xover).
 type xoverState struct {
