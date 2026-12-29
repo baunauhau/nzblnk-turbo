@@ -158,6 +158,9 @@ const usage = `nzblnk-turbo %s - finds the NZB for an NZBLNK link
 
   nzblnk-turbo "nzblnk:?t=...&h=...&p=...&g=...&d=..."
   nzblnk-turbo -s <header> -g <group> [-g <group>] [-d DD.MM.YYYY|unix time] [-t title] [-p password]
+  nzblnk-turbo links.txt | --file <file>
+                         search every nzblnk link in the file (a list, or text copied from a
+                         forum post), one after the other, with a summary at the end
 
   --install              install for this user: copy the program to its place (Windows: it
                          stays in its folder, a double click does the same), make it the
@@ -225,6 +228,8 @@ func Main(ctx context.Context, env Env, args []string) int {
 	fs.BoolVar(&version, "version", false, "")
 	fs.BoolVar(&install, "install", false, "")
 	fs.BoolVar(&uninstall, "uninstall", false, "")
+	var linkFile string
+	fs.StringVar(&linkFile, "file", "", "")
 	var openConfig, openLogs, paths, indexView, doUpdate bool
 	fs.BoolVar(&doUpdate, "update", false, "")
 	var indexPort int
@@ -240,6 +245,13 @@ func Main(ctx context.Context, env Env, args []string) int {
 	}
 	if cfgPath == "" {
 		cfgPath = filepath.Join(env.Dirs.Config, "nzblnk-turbo.conf")
+	}
+	// a file of links: each searched in turn
+	if lf, err := linkFileArg(linkFile, fs.Args()); err != nil {
+		u.Error("%v", err)
+		return 2
+	} else if lf != "" {
+		return runFile(ctx, env, args, lf)
 	}
 	// started without anything (a double click): set up where it is (Windows, like
 	// nzb-monkey-go), else offer to install

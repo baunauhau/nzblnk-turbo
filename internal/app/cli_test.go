@@ -120,6 +120,25 @@ forward_hours = 12
 	if !strings.Contains(u.text(), "run again with --debug") {
 		t.Fatalf("no hint how to report:\n%s", u.text())
 	}
+	// a file of links: a .txt as the argument, any other file with --file; one found, one
+	// not: both searched, a summary, exit 1
+	d := fmt.Sprint(base.Add(100_000 * time.Second).Unix())
+	found := "nzblnk:?t=E2E%20Title&h=E2E%20Post&g=a.b.test&d=" + d
+	list := filepath.Join(t.TempDir(), "links.TXT")
+	os.WriteFile(list, []byte("[url="+found+"]the post[/url]\nand again: "+found+".\n<a href=\"nzblnk:?h=Missing&amp;g=a.b.test&amp;d=01.12.2026\">x</a>\n"), 0o600)
+	u.lines = nil
+	if code := Main(context.Background(), env, []string{"--dry-run", list}); code != 1 ||
+		!strings.Contains(u.text(), "Link 2 of 2: Missing") || !strings.Contains(u.text(), "1 of 2 links found") {
+		t.Fatalf("link file: exit %d\n%s", code, u.text())
+	}
+	other := filepath.Join(t.TempDir(), "links.list")
+	os.WriteFile(other, []byte(found+"\n"), 0o600)
+	if code := Main(context.Background(), env, []string{"--file", other, "--dry-run"}); code != 0 || !strings.Contains(u.text(), "Link 1 of 1: E2E Post") {
+		t.Fatalf("--file: exit %d\n%s", code, u.text())
+	}
+	if code := Main(context.Background(), env, []string{"--file", other, found}); code != 2 {
+		t.Fatalf("--file with a link: exit %d", code)
+	}
 	// more connections configured than the server allows: found anyway, with a hint (the
 	// caches forgotten: with them the post is found at once, with few connections)
 	os.RemoveAll(filepath.Join(env.Dirs.Cache, "tiles"))
