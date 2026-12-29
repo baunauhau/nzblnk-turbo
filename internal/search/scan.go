@@ -80,6 +80,12 @@ type ScanOptions struct {
 	IdleHedge time.Duration
 	// MaxCopies of one chunk at the same time (default 3).
 	MaxCopies int
+	// EagerCopies: when no new chunk is left, a free worker at once sends another copy of
+	// the chunk with the fewest, up to this many (0 or 1 = off; at most MaxCopies). For
+	// short reads on a server whose slow answers are chance, not the data's: of three
+	// copies of a 2,000-line overview range the first was done within 1.4 s, one alone
+	// took up to 14 s (measured live 29.12.2026).
+	EagerCopies int
 	// DeadAfter: a chunk that got no line for this long although a second copy was sent is
 	// given up at once (its rest read again in pieces, which are given up the same way)
 	// instead of waiting for every copy's stall timeout: a range the server never answers
@@ -121,10 +127,21 @@ type ScanOptions struct {
 	// Trace: keep every request in ScanStats.Trace (for the debug log and the simulator)
 	Trace bool
 	// Side (optional) hands a free worker other work, before a new chunk (after copies of
-	// silent chunks and retries): a job, or nil. The job runs outside the scan's lock, with
-	// the ctx Scan was given: stopping the scan does not cut it, and Scan returns only after
-	// the jobs it started.
-	Side func() func(ctx context.Context)
+	// silent chunks and retries): a job, or nil. It is called under the scan's lock (as
+	// OnChunk and the sink); idle: no new chunk is left to hand out. The job runs outside
+	// the lock, with the scan's ctx: a stop (the sink, a fatal error) cuts it, so what is
+	// left of it waits for no one; Scan returns only after the jobs it started.
+	Side func(idle bool) func(ctx context.Context)
+
+	// for the replay benchmark (replay_test.go): the search without early overview reads,
+	// at most sideMax side jobs at once while chunks are left (0 = a quarter of the
+	// workers), without copies of slow chunks at the end, and with the overview ranges
+	// after the scan split for idle connections (lost to EagerCopies in the replays of
+	// 29.12.2026: kept for comparison only)
+	noSide, noSlowCopies, split bool
+	sideMax                     int
+	eager                       int           // EagerCopies of the overview read after the scan (-1 = none)
+	stall                       time.Duration // Request.Stall when not set (time-scaled replays)
 }
 
 // TraceReq is one request of a scan (ScanOptions.Trace).
@@ -328,7 +345,6 @@ func (c *chunk) covered(finished [][2]int) int {
 // returns true, the scan stops at once.
 func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num int, value []byte) (stop bool)) (ScanStats, error) {
 	opts.defaults()
-	outer := ctx // for side jobs
 	var st ScanStats
 	var chunks []*chunk
 	if opts.Ranges != nil {
@@ -520,6 +536,23 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 		if typical > 0 {
 			slowAfter = max(opts.IdleHedge, 2*typical)
 		}
+		if idle && opts.EagerCopies > 1 {
+			var best *chunk
+			for _, x := range chunks[:next] {
+				if x.done || x.dead || len(x.copies) == 0 || len(x.copies) >= min(opts.EagerCopies, opts.MaxCopies) {
+					continue
+				}
+				if best == nil || len(x.copies) < len(best.copies) {
+					best = x
+				}
+			}
+			if best != nil {
+				if from := best.covered(finished[best]) + 1; from <= best.last {
+					st.Hedges++
+					return best, from, nil, nil, false
+				}
+			}
+		}
 		for _, x := range chunks[:next] {
 			if x.done || len(x.copies) == 0 {
 				continue
@@ -537,7 +570,7 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 				wait = min(wait, opts.IdleHedge*time.Duration(len(x.copies)))
 			}
 			// at the end, free connections also take over chunks that come in slowly
-			slow := idle && now.Sub(x.sentAt) > slowAfter*time.Duration(len(x.copies))
+			slow := idle && !opts.noSlowCopies && now.Sub(x.sentAt) > slowAfter*time.Duration(len(x.copies))
 			if quiet > wait || slow {
 				if from := x.covered(finished[x]) + 1; from <= x.last {
 					st.Hedges++
@@ -552,7 +585,7 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 			return x, x.covered(finished[x]) + 1, nil, nil, false
 		}
 		if opts.Side != nil {
-			if job := opts.Side(); job != nil {
+			if job := opts.Side(idle); job != nil {
 				st.Side++
 				return nil, 0, job, nil, false
 			}
@@ -707,7 +740,7 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 			}
 			if job != nil {
 				mu.Unlock()
-				job(outer)
+				job(ctx)
 				continue
 			}
 			if c == nil {

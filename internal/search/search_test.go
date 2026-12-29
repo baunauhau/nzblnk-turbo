@@ -193,3 +193,16 @@ func TestSearchUncounted(t *testing.T) {
 		t.Fatalf("read too much: %+v", res.Subjects)
 	}
 }
+
+func TestSplitRanges(t *testing.T) {
+	got := splitRanges([][2]int{{1, 2000}, {5000, 5100}}, 5, 250)
+	if fmt.Sprint(got) != "[[1 500] [501 1000] [1001 1500] [1501 2000] [5000 5100]]" {
+		t.Fatalf("%v", got)
+	}
+	if got := splitRanges([][2]int{{1, 400}}, 8, 250); len(got) != 1 {
+		t.Fatalf("split below a piece: %v", got)
+	}
+	if got := splitRanges([][2]int{{1, 8000}}, 3, 250); len(got) != 3 {
+		t.Fatalf("not n: %v", got)
+	}
+}
