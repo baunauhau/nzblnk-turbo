@@ -635,15 +635,45 @@ func TestScanSlowTail(t *testing.T) {
 	}
 }
 
-// TestScanSide: side work goes before new chunks; a scan stopped by its sink still lets a
-// side job that runs end, and returns after it.
+// TestScanEagerCopies: ranges fewer than the workers get copies at once; a first copy
+// that hangs does not hold the read up (no hedge timer could fire in time here).
+func TestScanEagerCopies(t *testing.T) {
+	f := &fake{slow: func(first, last, call int) time.Duration {
+		if call == 1 {
+			return 10 * time.Millisecond // every first request: 2,000 lines, 20 s
+		}
+		return 0
+	}}
+	o := ScanOptions{Ranges: [][2]int{{1, 2000}, {5001, 7000}, {9001, 11000}}, Workers: 9, EagerCopies: 3,
+		HedgeAfter: time.Minute, IdleHedge: time.Minute}
+	t0 := time.Now()
+	var mu sync.Mutex
+	got := map[int]int{}
+	st, err := Scan(context.Background(), o, f.fetch, func(n int, _ []byte) bool { mu.Lock(); got[n]++; mu.Unlock(); return false })
+	if d := time.Since(t0); err != nil || d > 3*time.Second || st.Hedges < 3 {
+		t.Fatalf("copies not sent at once: %v, %s, %+v", err, d, st)
+	}
+	for _, r := range o.Ranges {
+		for n := r[0]; n <= r[1]; n++ {
+			if got[n] != 1 {
+				t.Fatalf("article %d delivered %d times", n, got[n])
+			}
+		}
+	}
+	if len(got) != 6000 {
+		t.Fatalf("%d articles", len(got))
+	}
+}
+
+// TestScanSide: side work goes before new chunks; a scan stopped by its sink cuts the side
+// jobs that run (their ctx ends) and returns after they have returned.
 func TestScanSide(t *testing.T) {
 	f := &fake{delay: func(int, int) time.Duration { return 5 * time.Millisecond }}
 	var mu sync.Mutex
-	jobs, started, ended := 3, 0, 0
+	jobs, started, returned, cut := 2, 0, 0, 0
 	var order []string
-	o := ScanOptions{First: 1, Last: 100_000, Chunk: 1000, Workers: 2, Center: 1}
-	o.Side = func() func(context.Context) {
+	o := ScanOptions{First: 1, Last: 100_000, Chunk: 1000, Workers: 4, Center: 1}
+	o.Side = func(bool) func(context.Context) {
 		mu.Lock()
 		defer mu.Unlock()
 		if jobs == 0 {
@@ -653,16 +683,17 @@ func TestScanSide(t *testing.T) {
 		started++
 		order = append(order, "side")
 		return func(ctx context.Context) {
+			defer func() { mu.Lock(); returned++; mu.Unlock() }()
 			select {
-			case <-time.After(200 * time.Millisecond):
+			case <-time.After(2 * time.Second):
 			case <-ctx.Done():
-				return
+				mu.Lock()
+				cut++
+				mu.Unlock()
 			}
-			mu.Lock()
-			ended++
-			mu.Unlock()
 		}
 	}
+	t0 := time.Now()
 	st, err := Scan(context.Background(), o, f.fetch, func(n int, _ []byte) bool {
 		mu.Lock()
 		defer mu.Unlock()
@@ -673,8 +704,8 @@ func TestScanSide(t *testing.T) {
 	})
 	mu.Lock()
 	defer mu.Unlock()
-	if err != nil || !st.Stopped || st.Side != started || ended != started {
-		t.Fatalf("err %v, stats %+v, side jobs started %d, ended %d", err, st, started, ended)
+	if err != nil || !st.Stopped || st.Side != started || returned != started || cut != started || time.Since(t0) > time.Second {
+		t.Fatalf("err %v, stats %+v, side jobs started %d, returned %d, cut %d, took %s", err, st, started, returned, cut, time.Since(t0))
 	}
 	if len(order) == 0 || order[0] != "side" {
 		t.Fatalf("order %v", order)

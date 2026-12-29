@@ -210,6 +210,9 @@ func (d *dataReader) Read(p []byte) (int, error) {
 // Compressed reports whether answers are compressed.
 func (c *Conn) Compressed() bool { return c.terminator || c.xzhdr || c.xzver }
 
+// RemoteAddr is the server's address of the connection (host:port), for logs.
+func (c *Conn) RemoteAddr() string { return c.nc.RemoteAddr().String() }
+
 // LastData is when the last byte arrived; a caller aborts a connection that has been
 // silent too long during a request.
 func (c *Conn) LastData() time.Time { return time.Unix(0, c.lastData.Load()) }
