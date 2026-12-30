@@ -65,6 +65,7 @@ type FindRequest struct {
 	StopWhenComplete bool
 	Probing          bool        // battleship probing in large windows
 	ExactCenter      bool        // Center is the exact time of the post (not a guess)
+	AfterCenter      bool        // the post begins at Center or after it (Request.AfterCenter)
 	Dates            DateCache   // optional
 	Index            HeaderIndex // optional
 	// IndexWindow: articles searched on each side of a position from the header index
@@ -282,7 +283,7 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 		detail("Searching %s: articles %d to %d (%d), starting at %d", plan.Group, plan.First, plan.Last, plan.Size(), plan.Center)
 		sreq := Request{Group: plan.Group, Header: req.Header, First: plan.First, Last: plan.Last,
 			Center: plan.Center, Workers: req.Workers, StopWhenComplete: req.StopWhenComplete, scan: req.scan, Watch: req.Watch,
-			ExactCenter: req.ExactCenter && !plan.FromIndex, Also: plan.Also, Times: plan.times}
+			ExactCenter: req.ExactCenter && !plan.FromIndex, AfterCenter: req.AfterCenter && !plan.FromIndex, Also: plan.Also, Times: plan.times}
 		if plan.Also > 0 {
 			detail("%s: also starting at %d", plan.Group, plan.Also)
 		}

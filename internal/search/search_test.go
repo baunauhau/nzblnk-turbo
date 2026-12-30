@@ -386,3 +386,44 @@ func TestSearchUncountedPar2(t *testing.T) {
 		}
 	}
 }
+
+// TestSearchAfterCenter: the local index says the post begins at Center: the scan reads
+// backwards at a quarter of the pace; a post that begins a little before Center (the
+// estimate from dates is off) is still found.
+func TestSearchAfterCenter(t *testing.T) {
+	const center = 1_000_000
+	for _, tc := range []struct {
+		from  int // the post's first article
+		after bool
+		most  int // lines read at most
+		least int // and at least (the old way)
+	}{
+		{center + 200_000, false, 0, 560_000},
+		{center + 200_000, true, 500_000, 0},
+		{center - 60_000, true, 0, 0},
+	} {
+		g := testkit.Group{Name: "alt.binaries.test", First: 1, Last: 3_000_000, Article: func(n int) testkit.Article {
+			a := testkit.DefaultArticle(n)
+			if k := n - tc.from; k >= 0 && k%2000 == 0 && k/2000 < 100 {
+				i := k / 2000
+				a.Subject = fmt.Sprintf(`xq7 "after4321.part%02d.rar" [%d/10] yEnc (%d/10)`, i/10+1, i/10+1, i%10+1)
+			}
+			return a
+		}}
+		s := testkit.Start(t, testkit.Options{MaxConns: 8, Groups: []testkit.Group{g}})
+		p := pool.New(pool.Config{NNTP: nntp.Config{Addr: s.Addr(), Compress: true}, MaxConns: 8})
+		res, err := Search(context.Background(), p, Request{Group: g.Name, Header: "after4321", First: 1, Last: 3_000_000,
+			Center: center, AfterCenter: tc.after, Workers: 8, StopWhenComplete: true, scan: ScanOptions{Chunk: 2500}})
+		p.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("post from %+d, after %v: read %d lines", tc.from-center, tc.after, res.Subjects.Lines)
+		if len(res.NZBs) != 1 || !nzb.Complete(res.NZBs[0]) {
+			t.Fatalf("post from %+d, after %v: not complete", tc.from-center, tc.after)
+		}
+		if tc.most > 0 && res.Subjects.Lines > tc.most || res.Subjects.Lines < tc.least {
+			t.Fatalf("post from %+d, after %v: read %d lines", tc.from-center, tc.after, res.Subjects.Lines)
+		}
+	}
+}

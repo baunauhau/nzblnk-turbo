@@ -37,6 +37,10 @@ type Request struct {
 	// ExactCenter: Center is where the post was made (the link gives its exact time), not a
 	// guess: most workers scan outward at once, only a few probe the window.
 	ExactCenter bool
+	// AfterCenter: the post begins at Center or after it (the local index saw its first
+	// name then): the scan reads backwards at a quarter of the pace (Center is an estimate
+	// from dates) and the margin before a post without a file count is the least
+	AfterCenter bool
 	// Also (0 = none): a second start, read outward from at the same pace in time as Center
 	// (Times: dates by article for that pace; without them the same pace in articles)
 	Also  int
@@ -110,6 +114,8 @@ const (
 	// with all the files its PAR2 index file lists complete, a sixteenth of the span on
 	// each side (the recovery volumes it does not list are posted with them)
 	listedShare = 16
+	// backPace: with AfterCenter, a chunk before Center ranks as if this many times as far
+	backPace = 4
 	// a PAR2 index file is read if it has at most this many segments, each at most this long
 	par2MaxSegments = 8
 	par2MaxBytes    = 4 << 20
@@ -158,6 +164,15 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (res Result, err err
 			return math.Min(math.Abs(m-pc), math.Abs(m-pa))
 		}
 		o.IsHit = func(n int) bool { _, ok := hits[n]; return ok } // (the sink just put it there)
+	}
+	if c := req.Center; req.AfterCenter && o.Rank == nil && c > 0 {
+		o.Rank = func(lo, hi int) float64 {
+			if d := (lo+hi)/2 - c; d < 0 {
+				return float64(-d) * backPace
+			} else {
+				return float64(d)
+			}
+		}
 	}
 	if req.ProbeSpacing > 0 {
 		center := req.Center
@@ -344,6 +359,14 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (res Result, err err
 		listedOK = all && known && ok
 		uncountedReady = all && (!known || ok)
 	}
+	// before: the margin before the post's first hit (the least when the post begins
+	// after Center)
+	before := func(margin int) int {
+		if req.AfterCenter {
+			return min(margin, uncountedMargin)
+		}
+		return margin
+	}
 	uncountedMarginNow := func() int {
 		if listedOK {
 			return max((hitMax-hitMin+1)/listedShare, uncountedMargin)
@@ -360,7 +383,7 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (res Result, err err
 			return false
 		}
 		margin := uncountedMarginNow()
-		lo, hi := max(req.First, hitMin-margin), min(req.Last, hitMax+margin)
+		lo, hi := max(req.First, hitMin-before(margin)), min(req.Last, hitMax+margin)
 		for _, r := range readSpans {
 			if r[0] <= lo && r[1] >= hi {
 				return true
@@ -391,7 +414,7 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (res Result, err err
 			if uncountedReady {
 				margin = uncountedMarginNow()
 			}
-			return max(req.First, hitMin-margin), min(req.Last, hitMax+margin), true
+			return max(req.First, hitMin-before(margin)), min(req.Last, hitMax+margin), true
 		}
 	}
 	if w != nil {

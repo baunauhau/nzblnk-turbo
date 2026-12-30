@@ -71,7 +71,7 @@ func (d *Direct) Search(ctx context.Context, q Query) (*nzbparser.Nzb, error) {
 		q.note(narrowed(q, from, to, d.Hours, d.Forward, d.NoDate, now))
 	}
 	freq := search.FindRequest{Header: q.Header, Groups: q.Groups,
-		From: from, To: to, Center: center, Workers: d.Workers, StopWhenComplete: true, Probing: true, ExactCenter: q.Exact && q.PostFrom.IsZero() || q.seenExact(),
+		From: from, To: to, Center: center, Workers: d.Workers, StopWhenComplete: true, Probing: true, ExactCenter: q.Exact && q.PostFrom.IsZero() || q.seenExact(), AfterCenter: q.seenExact(),
 		Dates: d.Dates, Index: d.Index, Log: q.Progress, Warn: q.Warn, Note: q.Note, Detail: q.Detail, DateMinSpan: d.DateMinSpan}
 	if !q.Exact && q.PostFrom.IsZero() && !q.Date.IsZero() {
 		freq.Also = q.Date.Add(DayAlso) // a day only: the morning too
