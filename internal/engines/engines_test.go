@@ -388,7 +388,13 @@ func TestWindowSeenExact(t *testing.T) {
 	if !from.Equal(at.Add(-SeenBefore)) || !to.Equal(at.Add(PostMargin)) || !c.Equal(at) || !q.seenExact() {
 		t.Fatalf("%v %v %v", from, to, c)
 	}
-	q.PostTo = at.Add(2 * time.Hour) // with slack: as before
+	// a search's estimate (44 min either way): as exact, centred on the minute
+	q.PostFrom, q.PostTo = at.Add(-44*time.Minute), at.Add(44*time.Minute)
+	from, to, c = Window(q, 30, 12, 72, at.Add(24*time.Hour))
+	if !from.Equal(at.Add(-44*time.Minute-SeenBefore)) || !to.Equal(at.Add(44*time.Minute+PostMargin)) || !c.Equal(at) || !q.seenExact() {
+		t.Fatalf("slack 44 min: %v %v %v", from, to, c)
+	}
+	q.PostFrom, q.PostTo = at, at.Add(3*time.Hour) // with more slack: as before
 	if from, _, _ = Window(q, 30, 12, 72, at.Add(24*time.Hour)); !from.Equal(at.Add(-PostMargin)) || q.seenExact() {
 		t.Fatalf("%v", from)
 	}

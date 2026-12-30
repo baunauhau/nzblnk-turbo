@@ -113,7 +113,11 @@ func (q Query) note(m string) {
 	}
 }
 
-func (q Query) seenExact() bool { return q.Seen && !q.PostFrom.IsZero() && q.PostFrom.Equal(q.PostTo) }
+// seenExact: the local index knows the minute, or nearly (a search's estimate, at most an
+// hour off either way): the window is SeenBefore before it, centred on it
+func (q Query) seenExact() bool {
+	return q.Seen && !q.PostFrom.IsZero() && q.PostTo.Sub(q.PostFrom) <= 2*time.Hour
+}
 
 // DayStart, DayAlso and DayAfter: a link with a day only (no time) is searched outward from
 // DayStart and DayAlso on that day at once, at the same pace in time, and only DayAfter
@@ -136,11 +140,10 @@ const (
 func Window(q Query, hours, fwd, noDate int, now time.Time) (from, to, center time.Time) {
 	h := func(n int) time.Duration { return time.Duration(n) * time.Hour }
 	if !q.PostFrom.IsZero() && q.Widen <= 1 {
-		before := PostMargin
 		if q.seenExact() {
-			before = SeenBefore
+			return q.PostFrom.Add(-SeenBefore), q.PostTo.Add(PostMargin), q.PostFrom.Add(q.PostTo.Sub(q.PostFrom) / 2)
 		}
-		return q.PostFrom.Add(-before), q.PostTo.Add(PostMargin), q.PostFrom
+		return q.PostFrom.Add(-PostMargin), q.PostTo.Add(PostMargin), q.PostFrom
 	}
 	if q.Date.IsZero() {
 		return now.Add(-h(noDate)), now, now

@@ -22,8 +22,9 @@ type Candidate struct {
 	Weak bool
 }
 
-// Candidates groups hits into posts, newest first. A post known to the minute (found by
-// a search, or read by a crawl) is dated by that, not by the estimates of the same post.
+// Candidates groups hits into posts, newest first. A post known to the minute (read by a
+// crawl) is dated by that, before a search's estimate (slack up to an hour), and both
+// before wider estimates of the same post.
 func Candidates(hits []Hit) []Candidate {
 	sorted := append([]Hit(nil), hits...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Time.Before(sorted[j].Time) })
@@ -43,8 +44,9 @@ func Candidates(hits []Hit) []Candidate {
 				c.Groups = append(c.Groups, h.Group)
 			}
 			c.Weak = c.Weak && h.HashBits < MaxHashBits
-			if h.SlackHours <= 1 && !exact {
-				c.Time, c.SlackHours, exact = h.Time, h.SlackHours, true // the earliest exact one
+			// the most exact one (a minute read beats a search's estimate), of those the earliest
+			if h.SlackHours <= 1 && (!exact || h.SlackHours < c.SlackHours) {
+				c.Time, c.SlackHours, exact = h.Time, h.SlackHours, true
 			}
 		}
 		if !exact {
