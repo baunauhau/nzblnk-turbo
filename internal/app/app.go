@@ -212,7 +212,7 @@ func (a *App) useSeen(q *engines.Query) {
 			}
 		}
 	}
-	day := func(t time.Time) string { return t.UTC().Format("02.01.2006 15:04") + " UTC" }
+	day := func(t time.Time) string { return t.Local().Format("02.01.2006 15:04 MST") }
 	if !ok {
 		a.UI.Info("Local index: %d post(s) under this name, none near the link's date", len(cands))
 		a.Log.Info("local index: not near the link", "posts", len(cands), "newest", cands[0].Time)

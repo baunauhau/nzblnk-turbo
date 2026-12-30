@@ -431,7 +431,7 @@ func TestRunSeen(t *testing.T) {
 	a.Seen = fakeSeen{{Time: newer, Groups: []string{"a.b.t"}}, {Time: old, Groups: []string{"a.b.t"}, SlackHours: 14}}
 	a.Run(context.Background(), link.Link{Header: "Post", Groups: []string{"a.b.t"}, Date: time.Date(2016, 8, 6, 0, 0, 0, 0, time.Local)})
 	if !d.q.Seen || !d.q.PostFrom.Equal(old.Add(-14*time.Hour)) || !d.q.PostTo.Equal(old.Add(14*time.Hour)) ||
-		!strings.Contains(strings.Join(u.lines, "\n"), "Local index hit: posted 06.08.2016 15:14 UTC ±14 h in a.b.t (2 posts") {
+		!strings.Contains(strings.Join(u.lines, "\n"), "Local index hit: posted "+old.Local().Format("02.01.2006 15:04 MST")+" ±14 h in a.b.t (2 posts") {
 		t.Fatalf("%+v\n%v", d.q, u.lines)
 	}
 	// no date: the newest, and its time dates the link

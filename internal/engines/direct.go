@@ -181,7 +181,7 @@ func narrowed(q Query, from, to time.Time, hours, fwd, noDate int, now time.Time
 		was = "back from now (the link has no date)"
 	}
 	return fmt.Sprintf("%s: time window reduced to %s (%s to %s) instead of %s %s", by, span(to.Sub(from)),
-		from.Local().Format("02.01. 15:04"), to.Local().Format("02.01. 15:04"), span(wt.Sub(wf)), was)
+		from.Local().Format("02.01. 15:04"), to.Local().Format("02.01. 15:04 MST"), span(wt.Sub(wf)), was)
 }
 
 // span: a duration in hours (minutes below one)
