@@ -64,6 +64,10 @@ type ScanOptions struct {
 	// with two starts, the front at the other start would otherwise keep half the
 	// connections until the post is complete.
 	IsHit func(num int) bool
+	// Area (optional, with IsHit): after a hit, the articles the search still needs, if it
+	// knows them (ok): the chunks left are ordered by their distance to them, so the scan
+	// fills them first (the rest only if the search goes on)
+	Area func() (lo, hi int, ok bool)
 	// Chunk: articles per request (default 2,500: most of a request's time is the server's
 	// answer time, the same for 100 and 5,000 lines on a large provider, but the chunk with
 	// the post comes back sooner; measured and simulated 2026-12).
@@ -640,6 +644,22 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 		sort.SliceStable(rest, func(i, j int) bool { return dist(rest[i]) < dist(rest[j]) })
 		signal()
 	}
+	// focusArea orders the chunks left by their distance to the articles lo-hi (under mu)
+	focusArea := func(lo, hi int) {
+		focused = true
+		rest := chunks[next:]
+		dist := func(c *chunk) int {
+			switch {
+			case c.last < lo:
+				return lo - c.last
+			case c.first > hi:
+				return c.first - hi
+			}
+			return 0
+		}
+		sort.SliceStable(rest, func(i, j int) bool { return dist(rest[i]) < dist(rest[j]) })
+		signal()
+	}
 	runProbe := func(p int) {
 		pctx, cancel := context.WithCancel(ctx)
 		defer cancel()
@@ -809,8 +829,13 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 					st.Stopped = true
 					cancelAll()
 					signal()
-				} else if opts.Rank != nil && !focused && opts.IsHit != nil && opts.IsHit(n) {
-					focusOn(n)
+				} else if opts.IsHit != nil && opts.IsHit(n) {
+					probeDone = true // the scan found the post: probes would only look elsewhere
+					if lo, hi, ok := areaOf(opts); ok {
+						focusArea(lo, hi)
+					} else if opts.Rank != nil && !focused {
+						focusOn(n)
+					}
 				}
 			})
 			cancel()
@@ -986,4 +1011,12 @@ func ProbeGrid(center, first, last, spacing, minPitch, maxProbes int) (out []int
 		}
 	}
 	return out, coarse
+}
+
+// areaOf asks the search for the articles it still needs (ScanOptions.Area).
+func areaOf(o ScanOptions) (lo, hi int, ok bool) {
+	if o.Area == nil {
+		return 0, 0, false
+	}
+	return o.Area()
 }

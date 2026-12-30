@@ -194,6 +194,51 @@ func TestSearchUncounted(t *testing.T) {
 	}
 }
 
+// TestSearchUncountedLongPost: a post without a file count spread over 400,000 articles (a
+// busy group) stops once a quarter of its span around it holds no other file, rather than
+// reading as much again on each side; a file after a gap of a tenth of the span is found.
+func TestSearchUncountedLongPost(t *testing.T) {
+	const at, span = 1_000_000, 400_000
+	file := func(n int) (int, bool) { // 40 files of 10 segments, every 1,000 articles, then a gap
+		k := n - at
+		if k < 0 || k%1000 != 0 {
+			return 0, false
+		}
+		i := k / 1000
+		if i < 360 {
+			return i, true
+		}
+		if j := k - 360_000 - span/10; j >= 0 && j%1000 == 0 && j/1000 < 40 {
+			return 360 + j/1000, true
+		}
+		return 0, false
+	}
+	g := testkit.Group{Name: "alt.binaries.test", First: 1, Last: 3_000_000, Article: func(n int) testkit.Article {
+		a := testkit.DefaultArticle(n)
+		if i, ok := file(n); ok {
+			a.Subject = fmt.Sprintf(`xq7 "nocount5678.part%02d.rar" yEnc (%d/10)`, i/10+1, i%10+1)
+		}
+		return a
+	}}
+	s := testkit.Start(t, testkit.Options{MaxConns: 8, Groups: []testkit.Group{g}})
+	p := pool.New(pool.Config{NNTP: nntp.Config{Addr: s.Addr(), Compress: true}, MaxConns: 8})
+	defer p.Close()
+	res, err := Search(context.Background(), p, Request{Group: g.Name, Header: "nocount5678", First: 1, Last: 3_000_000,
+		Center: at + 100_000, Workers: 8, StopWhenComplete: true, scan: ScanOptions{Chunk: 2500}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Uncounted || res.UncountedFiles != 40 || len(res.NZBs) != 1 || res.NZBs[0].Segments != 400 || !nzb.Complete(res.NZBs[0]) {
+		t.Fatalf("uncounted %v (%d files), NZBs %d", res.Uncounted, res.UncountedFiles, len(res.NZBs))
+	}
+	// the post spans 440,000 articles: the old rule read 1.56 M lines here (three times the
+	// span and the other side of the start as far), now the span and a quarter on each side
+	t.Logf("read %d lines", res.Subjects.Lines)
+	if !res.Subjects.Stopped || res.Subjects.Lines > 750_000 {
+		t.Fatalf("read %d lines, stopped %v", res.Subjects.Lines, res.Subjects.Stopped)
+	}
+}
+
 func TestSplitRanges(t *testing.T) {
 	got := splitRanges([][2]int{{1, 2000}, {5000, 5100}}, 5, 250)
 	if fmt.Sprint(got) != "[[1 500] [501 1000] [1001 1500] [1501 2000] [5000 5100]]" {

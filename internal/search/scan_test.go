@@ -711,3 +711,35 @@ func TestScanSide(t *testing.T) {
 		t.Fatalf("order %v", order)
 	}
 }
+
+// TestScanHitEndsProbing: once the scan itself reads a line of the post, no more probes are
+// sent: they would only look elsewhere and hold connections the post's area needs.
+func TestScanHitEndsProbing(t *testing.T) {
+	inPost := func(n int) bool { return n >= 100_200 && n < 100_300 }
+	num := func(v []byte) int {
+		var n int
+		fmt.Sscanf(string(v), "subject %d", &n)
+		return n
+	}
+	var probes []int
+	for p := 300_000; p < 2_000_000; p += 10_000 {
+		probes = append(probes, p)
+	}
+	for _, hitStops := range []bool{false, true} {
+		f := &fake{delay: func(int, int) time.Duration { return 2 * time.Millisecond }}
+		o := quick(ScanOptions{First: 1, Last: 2_000_000, Center: 100_000, Workers: 4, KeepProbing: 2, ProbeCoarse: 4,
+			Probe: func(v []byte) bool { return inPost(num(v)) }, Probes: probes})
+		if hitStops {
+			o.IsHit = func(n int) bool { return inPost(n) }
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		// the search goes on for a while after the hit (a post without a file count): it
+		// ends once the scan has read up to article 400,000
+		st, _ := Scan(ctx, o, f.fetch, func(n int, _ []byte) bool { return n > 400_000 && n < 400_010 })
+		cancel()
+		t.Logf("hit stops probing %v: probes %d", hitStops, st.Probes)
+		if hitStops && st.Probes > 12 || !hitStops && st.Probes < 50 {
+			t.Fatalf("%d probes sent after the scan found the post", st.Probes)
+		}
+	}
+}

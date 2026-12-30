@@ -93,8 +93,12 @@ const (
 	overviewGap  = 1000
 	overviewSpan = 2000
 	// a post without a file count is taken as complete once the articles around its hits,
-	// as many again as they span on each side (at least this many), hold no other file
+	// a quarter of what they span on each side (at least uncountedMargin), hold no other
+	// file: the files of a post go up one after another, so a quarter of the whole upload
+	// without one of them is its end (as much again as the span read three times the
+	// post: minutes on a busy group, with every file already there)
 	uncountedMargin = 5_000
+	uncountedShare  = 4
 	// copies of each overview range after the scan, at once, for idle connections
 	// (ScanOptions.EagerCopies)
 	overviewCopies = 3
@@ -269,7 +273,7 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (res Result, err err
 		if !uncountedReady || hitMin == 0 {
 			return false
 		}
-		margin := max(hitMax-hitMin+1, uncountedMargin)
+		margin := max((hitMax-hitMin+1)/uncountedShare, uncountedMargin)
 		lo, hi := max(req.First, hitMin-margin), min(req.Last, hitMax+margin)
 		for _, r := range readSpans {
 			if r[0] <= lo && r[1] >= hi {
@@ -277,6 +281,20 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (res Result, err err
 			}
 		}
 		return false
+	}
+	// a post without a file count whose files are complete: the scan fills the articles
+	// around them first, then the search ends
+	if req.StopWhenComplete {
+		if o.IsHit == nil {
+			o.IsHit = func(n int) bool { _, ok := hits[n]; return ok }
+		}
+		o.Area = func() (int, int, bool) {
+			if !uncountedReady || hitMin == 0 {
+				return 0, 0, false
+			}
+			margin := max((hitMax-hitMin+1)/uncountedShare, uncountedMargin)
+			return max(req.First, hitMin-margin), min(req.Last, hitMax+margin), true
+		}
 	}
 	if w != nil {
 		w.ScanStart(req.Group, req.First, req.Last, req.Center, req.Skip)
