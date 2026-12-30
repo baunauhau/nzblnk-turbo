@@ -242,6 +242,23 @@ func TestSearchUncountedLongPost(t *testing.T) {
 	}
 }
 
+// TestSearchPar2CountMismatch: obfuscated names and one file more than the PAR2 file
+// lists (an .nfo outside the set): the list says nothing, the wider margin is read.
+func TestSearchPar2CountMismatch(t *testing.T) {
+	c := match.NewCompleteness()
+	for i := 1; i <= 3; i++ {
+		c.Add(fmt.Sprintf(`xq7 "a1b2c3%02d.rar" yEnc (1/1)`, i))
+	}
+	c.Add(`xq7 "a1b2c3.par2" yEnc (1/1)`)
+	if !c.ListedByCount(3) || c.ListedByCount(2) || c.ListedByCount(4) {
+		t.Fatal("count of the files that are not PAR2 files")
+	}
+	c.Add(`xq7 "a1b2c3.nfo" yEnc (1/2)`) // incomplete
+	if c.ListedByCount(4) || c.ListedByCount(3) {
+		t.Fatal("an incomplete file counted")
+	}
+}
+
 func TestSplitRanges(t *testing.T) {
 	got := splitRanges([][2]int{{1, 2000}, {5000, 5100}}, 5, 250)
 	if fmt.Sprint(got) != "[[1 500] [501 1000] [1001 1500] [1501 2000] [5000 5100]]" {
@@ -341,7 +358,8 @@ func yencLines(name string, data []byte) []string {
 
 // TestSearchUncountedPar2: the long post without a file count, with its PAR2 index file:
 // once the 40 files it lists are complete, a sixteenth of the span around them is read
-// (a quarter without it); with names that do not match the subjects, the list is ignored.
+// (a quarter without it); with names that do not match the subjects (obfuscated), once as
+// many other files are complete.
 func TestSearchUncountedPar2(t *testing.T) {
 	const at, span = 1_000_000, 400_000
 	for _, match := range []bool{true, false} {
@@ -378,10 +396,11 @@ func TestSearchUncountedPar2(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Logf("names match %v: read %d lines, PAR2 %q, listed %v", match, res.Subjects.Lines, res.Par2, res.Par2Listed)
-		if !res.Uncounted || res.UncountedFiles != 41 || !nzb.Complete(res.NZBs[0]) || res.Par2Listed != match || !strings.Contains(res.Par2, "lists 40 files") {
+		// obfuscated names: the PAR2 file lists 40 files, the post has 40 others: as many
+		if !res.Uncounted || res.UncountedFiles != 41 || !nzb.Complete(res.NZBs[0]) || !res.Par2Listed || !strings.Contains(res.Par2, "lists 40 files") {
 			t.Fatalf("uncounted %v (%d files), listed %v, %q", res.Uncounted, res.UncountedFiles, res.Par2Listed, res.Par2)
 		}
-		if match && res.Subjects.Lines > 560_000 || !match && res.Subjects.Lines < 600_000 {
+		if res.Subjects.Lines > 600_000 { // without the PAR2 file: about 663,000
 			t.Fatalf("names match %v: read %d lines", match, res.Subjects.Lines)
 		}
 	}

@@ -165,6 +165,33 @@ func (c *Completeness) Listed(names []string) (known, all bool) {
 	return known, false
 }
 
+// ListedByCount reports whether a post without a file counter has exactly n files that
+// are not PAR2 files, all of them complete: the count a PAR2 index file gives, for a post
+// whose subjects name its files otherwise (obfuscated).
+func (c *Completeness) ListedByCount(n int) bool {
+	if n <= 0 {
+		return false
+	}
+	for _, p := range c.posts {
+		if p.totalFiles > 0 {
+			continue
+		}
+		data, ok := 0, true
+		for k, f := range p.files {
+			name, _, _ := strings.Cut(k, "\x00")
+			if strings.HasSuffix(strings.ToLower(name), ".par2") {
+				continue
+			}
+			data++
+			ok = ok && len(f.segs) >= f.total
+		}
+		if ok && data == n {
+			return true
+		}
+	}
+	return false
+}
+
 // ListedSeen counts the files named (by a PAR2 index file) that a post without a file
 // counter has, and how many of those are complete (the post with the most).
 func (c *Completeness) ListedSeen(names []string) (seen, complete int) {

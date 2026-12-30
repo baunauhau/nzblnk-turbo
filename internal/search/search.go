@@ -360,6 +360,9 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (res Result, err err
 		l := listed
 		pmu.Unlock()
 		known, ok := seen.Listed(l)
+		if l != nil && !known && seen.ListedByCount(len(l)) { // names obfuscated: as many files
+			known, ok = true, true
+		}
 		listedOK = all && known && ok
 		uncountedReady = all && (!known || ok)
 	}
