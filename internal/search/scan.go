@@ -64,6 +64,11 @@ type ScanOptions struct {
 	// with two starts, the front at the other start would otherwise keep half the
 	// connections until the post is complete.
 	IsHit func(num int) bool
+	// Needed (optional, with IsHit): whether the articles first-last matter to the post
+	// found so far (near its hits). A range given up there is read again (up to
+	// reviveRounds times), at once or when a hit comes near it: a range lost inside a post
+	// would otherwise leave it incomplete, and the scan would read the whole window.
+	Needed func(first, last int) bool
 	// Area (optional, with IsHit): after a hit, the articles the search still needs, if it
 	// knows them (ok): the chunks left are ordered by their distance to them, so the scan
 	// fills them first (the rest only if the search goes on)
@@ -218,7 +223,9 @@ type ScanStats struct {
 	// scan's first; 0 = none)
 	Focus int
 	Split int // chunks split into pieces after failing
-	Dead  int // chunks (or pieces) silent past DeadAfter
+	// Revived: ranges given up, read again as the post was found near them (Needed)
+	Revived int
+	Dead    int // chunks (or pieces) silent past DeadAfter
 	// Waited: failed requests not counted, as the server answered nothing at the time
 	Waited int
 	// LastErr: the last failure of a request, for the debug log
@@ -298,6 +305,8 @@ type chunk struct {
 const (
 	rescueParts = 4
 	rescueMin   = 100
+	// reviveRounds: how often a range given up is read again when the post needs it
+	reviveRounds = 3
 )
 
 // split returns the unread rest from..last of c as pieces that keep its delivered bits.
@@ -431,6 +440,9 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 		retry    []*chunk
 		finished = map[*chunk][][2]int{}
 		doneN    int
+		lost     []*chunk        // ranges given up, not needed (yet), with what they delivered
+		revived  = map[int]int{} // revivals by a range's first article
+		revive   func()          // (below)
 		stopped  bool
 		fatal    error
 
@@ -644,6 +656,28 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 		sort.SliceStable(rest, func(i, j int) bool { return dist(rest[i]) < dist(rest[j]) })
 		signal()
 	}
+	// revive puts the ranges given up that the post needs back at the front (under mu)
+	revive = func() {
+		if opts.Needed == nil || stopped {
+			return
+		}
+		keep := lost[:0]
+		var back []*chunk
+		for _, c := range lost {
+			if revived[c.first] < reviveRounds && opts.Needed(c.first, c.last) {
+				revived[c.first]++
+				st.Revived++
+				back = append(back, c)
+			} else {
+				keep = append(keep, c)
+			}
+		}
+		lost = keep
+		if len(back) > 0 {
+			chunks = append(chunks[:next:next], append(back, chunks[next:]...)...)
+			signal()
+		}
+	}
 	// focusArea orders the chunks left by their distance to the articles lo-hi (under mu)
 	focusArea := func(lo, hi int) {
 		focused = true
@@ -831,6 +865,9 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 					signal()
 				} else if opts.IsHit != nil && opts.IsHit(n) {
 					probeDone = true // the scan found the post: probes would only look elsewhere
+					if len(lost) > 0 {
+						revive()
+					}
 					if lo, hi, ok := areaOf(opts); ok {
 						focusArea(lo, hi)
 					} else if opts.Rank != nil && !focused {
@@ -929,7 +966,9 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 				case c.fails >= opts.Retries:
 					st.ChunksFailed++
 					st.FailedArticles += c.last - c.covered(finished[c])
+					lost = append(lost, c.split(c.covered(finished[c])+1)...)
 					finish(c)
+					revive()
 					if st.ChunksFailed*2 > len(chunks) && fatal == nil {
 						fatal = ErrScanFailed
 						stopped = true

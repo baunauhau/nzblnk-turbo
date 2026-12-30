@@ -743,3 +743,35 @@ func TestScanHitEndsProbing(t *testing.T) {
 		}
 	}
 }
+
+// TestScanRevivesLostRangeInPost: a range inside the post that keeps failing (10 times: past
+// its retries and those of its piece) is read again while the post needs it, so the post
+// gets complete; without Needed it stays lost.
+func TestScanRevivesLostRangeInPost(t *testing.T) {
+	inPost := func(n int) bool { return n >= 100_000 && n < 101_000 }
+	bad := func(first, last int) bool { return first <= 100_600 && last >= 100_500 }
+	for _, needed := range []bool{false, true} {
+		var badCalls atomic.Int64
+		f := &fake{failAt: func(first, last, _ int) bool { return bad(first, last) && badCalls.Add(1) <= 10 }}
+		o := quick(ScanOptions{First: 1, Last: 200_000, Center: 100_000, Workers: 4, Chunk: 2500})
+		o.IsHit = inPost
+		var hitSeen atomic.Bool
+		if needed {
+			o.Needed = func(first, last int) bool { return hitSeen.Load() && last >= 99_000 && first <= 102_000 }
+		}
+		var got atomic.Int64
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		st, _ := Scan(ctx, o, f.fetch, func(n int, _ []byte) bool {
+			if inPost(n) {
+				hitSeen.Store(true)
+				return got.Add(1) == 1000 // the post complete: the search ends
+			}
+			return false
+		})
+		cancel()
+		t.Logf("needed %v: post lines %d, revived %d, failed %d, stopped %v", needed, got.Load(), st.Revived, st.ChunksFailed, st.Stopped)
+		if needed != (got.Load() == 1000) || needed && (!st.Stopped || st.Revived == 0) {
+			t.Fatalf("needed %v: post lines %d of 1000, stats %+v", needed, got.Load(), st)
+		}
+	}
+}

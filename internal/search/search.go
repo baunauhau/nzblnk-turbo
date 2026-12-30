@@ -282,12 +282,21 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (res Result, err err
 		}
 		return false
 	}
+	if o.IsHit == nil {
+		o.IsHit = func(n int) bool { _, ok := hits[n]; return ok }
+	}
+	// a range the server gave up on near the post's hits is read again: a segment lost
+	// there would leave the post incomplete
+	o.Needed = func(first, last int) bool {
+		if hitMin == 0 {
+			return false
+		}
+		margin := max((hitMax-hitMin+1)/uncountedShare, uncountedMargin)
+		return last >= hitMin-margin && first <= hitMax+margin
+	}
 	// a post without a file count whose files are complete: the scan fills the articles
 	// around them first, then the search ends
 	if req.StopWhenComplete {
-		if o.IsHit == nil {
-			o.IsHit = func(n int) bool { _, ok := hits[n]; return ok }
-		}
 		o.Area = func() (int, int, bool) {
 			if !uncountedReady || hitMin == 0 {
 				return 0, 0, false
