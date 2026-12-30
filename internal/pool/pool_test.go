@@ -3,6 +3,7 @@ package pool
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -434,5 +435,19 @@ func TestMaxAge(t *testing.T) {
 	st := p.Stats()
 	if st.Renewed != 1 || st.Dials != 3 || st.Refused != 0 || s.Count("QUIT") != 1 {
 		t.Fatalf("stats %+v, QUIT %d", st, s.Count("QUIT"))
+	}
+}
+
+// TestGetCancelledInGroup: a Get whose GROUP gets no answer returns when its ctx ends.
+func TestGetCancelledInGroup(t *testing.T) {
+	s := testkit.Start(t, testkit.Options{Groups: []testkit.Group{{Name: "a.b.x", First: 1, Last: 10}},
+		Faults: testkit.Faults{Silent: func(cmd string) bool { return strings.HasPrefix(cmd, "GROUP") }}})
+	p := New(Config{NNTP: nntp.Config{Addr: s.Addr(), CommandTimeout: 20 * time.Second}, MaxConns: 2})
+	defer p.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	t0 := time.Now()
+	if _, err := p.Get(ctx, "a.b.x"); err == nil || time.Since(t0) > 2*time.Second {
+		t.Fatalf("err %v after %s", err, time.Since(t0))
 	}
 }

@@ -119,7 +119,7 @@ func (p *Pool) Get(ctx context.Context, group string) (*nntp.Conn, error) {
 		}
 		if ic, ok := p.takeIdle(group); ok {
 			p.mu.Unlock()
-			if c, err := p.prepare(ic, group); err == nil {
+			if c, err := p.prepare(ctx, ic, group); err == nil {
 				return c, nil
 			} else if ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -202,12 +202,14 @@ func (p *Pool) takeIdle(group string) (idleConn, bool) {
 }
 
 // prepare checks a long idle connection and selects the group; a failing one is discarded.
-func (p *Pool) prepare(ic idleConn, group string) (*nntp.Conn, error) {
+func (p *Pool) prepare(ctx context.Context, ic idleConn, group string) (*nntp.Conn, error) {
 	c := ic.c
 	if !c.Usable() { // aborted after it was given back
 		p.Discard(c)
 		return nil, nntp.ErrAborted
 	}
+	stop := context.AfterFunc(ctx, c.Abort) // a cancelled Get waits for no answer
+	defer stop()
 	if time.Since(ic.since) > p.cfg.CheckAfter {
 		p.mu.Lock()
 		p.stats.Pings++
@@ -236,7 +238,10 @@ func (p *Pool) dial(ctx context.Context, group string) (*nntp.Conn, error) {
 		return nil, err
 	}
 	if group != "" {
-		if _, err := c.Group(group); err != nil {
+		stop := context.AfterFunc(ctx, c.Abort) // a cancelled Get waits for no answer
+		_, err := c.Group(group)
+		stop()
+		if err != nil {
 			c.Close()
 			return nil, err
 		}
