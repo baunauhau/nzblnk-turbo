@@ -154,6 +154,7 @@ func (r FindResult) Read() map[string]Read {
 const (
 	narrowMargin       = time.Hour // around the file dates of a post found incomplete
 	probeMinRange      = 250_000
+	afterSlackSeconds  = 180    // Request.AfterSlack: 3 minutes of the group's volume
 	probeSecondsOfPost = 150    // grid spacing: ~2.5 minutes of the group's volume (simulated
 	probeMinSpacing    = 10_000 // 2026-12 on real cases: fewer slow outliers than 5 minutes)
 	// the window edges need no more precision: another lookup round (1-5 s on old
@@ -284,6 +285,9 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 		sreq := Request{Group: plan.Group, Header: req.Header, First: plan.First, Last: plan.Last,
 			Center: plan.Center, Workers: req.Workers, StopWhenComplete: req.StopWhenComplete, scan: req.scan, Watch: req.Watch,
 			ExactCenter: req.ExactCenter && !plan.FromIndex, AfterCenter: req.AfterCenter && !plan.FromIndex, Also: plan.Also, Times: plan.times}
+		if sreq.AfterCenter && plan.Rate > 0 {
+			sreq.AfterSlack = int(plan.Rate * afterSlackSeconds)
+		}
 		if plan.Also > 0 {
 			detail("%s: also starting at %d", plan.Group, plan.Also)
 		}

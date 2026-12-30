@@ -416,15 +416,25 @@ func TestSearchAfterCenter(t *testing.T) {
 		after bool
 		most  int // lines read at most
 		least int // and at least (the old way)
+		step  int // articles between the post's (0: 2,000)
+		slack int // AfterSlack
 	}{
-		{center + 200_000, false, 0, 560_000},
-		{center + 200_000, true, 500_000, 0},
-		{center - 60_000, true, 0, 0},
+		{center + 200_000, false, 0, 560_000, 0, 0},
+		{center + 200_000, true, 500_000, 0, 0, 0},
+		{center - 60_000, true, 0, 0, 0, 0},
+		// a short post a little before Center (the index minute is late): slack reads it
+		// at full pace
+		{center - 11_000, true, 0, 45_000, 50, 0},
+		{center - 11_000, true, 35_000, 0, 50, 20_000},
 	} {
+		step := tc.step
+		if step == 0 {
+			step = 2000
+		}
 		g := testkit.Group{Name: "alt.binaries.test", First: 1, Last: 3_000_000, Article: func(n int) testkit.Article {
 			a := testkit.DefaultArticle(n)
-			if k := n - tc.from; k >= 0 && k%2000 == 0 && k/2000 < 100 {
-				i := k / 2000
+			if k := n - tc.from; k >= 0 && k%step == 0 && k/step < 100 {
+				i := k / step
 				a.Subject = fmt.Sprintf(`xq7 "after4321.part%02d.rar" [%d/10] yEnc (%d/10)`, i/10+1, i/10+1, i%10+1)
 			}
 			return a
@@ -432,12 +442,12 @@ func TestSearchAfterCenter(t *testing.T) {
 		s := testkit.Start(t, testkit.Options{MaxConns: 8, Groups: []testkit.Group{g}})
 		p := pool.New(pool.Config{NNTP: nntp.Config{Addr: s.Addr(), Compress: true}, MaxConns: 8})
 		res, err := Search(context.Background(), p, Request{Group: g.Name, Header: "after4321", First: 1, Last: 3_000_000,
-			Center: center, AfterCenter: tc.after, Workers: 8, StopWhenComplete: true, scan: ScanOptions{Chunk: 2500}})
+			Center: center, AfterCenter: tc.after, AfterSlack: tc.slack, Workers: 8, StopWhenComplete: true, scan: ScanOptions{Chunk: 2500}})
 		p.Close()
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Logf("post from %+d, after %v: read %d lines", tc.from-center, tc.after, res.Subjects.Lines)
+		t.Logf("post from %+d, after %v, slack %d: read %d lines", tc.from-center, tc.after, tc.slack, res.Subjects.Lines)
 		if len(res.NZBs) != 1 || !nzb.Complete(res.NZBs[0]) {
 			t.Fatalf("post from %+d, after %v: not complete", tc.from-center, tc.after)
 		}
