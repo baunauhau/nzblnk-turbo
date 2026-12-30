@@ -2,7 +2,10 @@ package search
 
 import (
 	"context"
+	"encoding/binary"
 	"fmt"
+	"hash/crc32"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -283,5 +286,103 @@ func TestSearchXoverModes(t *testing.T) {
 				}
 			} // (the other modes switch after a hit: whether a chunk is still left then depends on timing)
 		})
+	}
+}
+
+// par2Index builds a PAR2 index file listing names (main packet and file descriptions;
+// hashes left zero: the search reads only the names).
+func par2Index(names []string) []byte {
+	packet := func(typ string, body []byte) []byte {
+		p := make([]byte, 64, 64+len(body))
+		copy(p, "PAR2\x00PKT")
+		binary.LittleEndian.PutUint64(p[8:], uint64(64+len(body)))
+		copy(p[48:], typ)
+		return append(p, body...)
+	}
+	main := make([]byte, 12)
+	binary.LittleEndian.PutUint64(main, 768000)
+	binary.LittleEndian.PutUint32(main[8:], uint32(len(names)))
+	var out, descs []byte
+	for i, n := range names {
+		id := make([]byte, 16)
+		binary.BigEndian.PutUint32(id, uint32(i+1))
+		main = append(main, id...)
+		b := append(append(id, make([]byte, 40)...), []byte(n)...)
+		for len(b)%4 != 0 {
+			b = append(b, 0)
+		}
+		binary.LittleEndian.PutUint64(b[48:], 1000)
+		descs = append(descs, packet("PAR 2.0\x00FileDesc", b)...)
+	}
+	out = append(packet("PAR 2.0\x00Main\x00\x00\x00\x00", main), descs...)
+	return out
+}
+
+// yencLines encodes data as a single-part yEnc body.
+func yencLines(name string, data []byte) []string {
+	out := []string{fmt.Sprintf("=ybegin line=128 size=%d name=%s", len(data), name)}
+	var l []byte
+	for _, b := range data {
+		c := b + 42
+		if c == 0 || c == '\n' || c == '\r' || c == '=' {
+			l = append(l, '=', c+64)
+		} else {
+			l = append(l, c)
+		}
+		if len(l) >= 128 {
+			out, l = append(out, string(l)), nil
+		}
+	}
+	if len(l) > 0 {
+		out = append(out, string(l))
+	}
+	return append(out, fmt.Sprintf("=yend size=%d crc32=%08x", len(data), crc32.ChecksumIEEE(data)))
+}
+
+// TestSearchUncountedPar2: the long post without a file count, with its PAR2 index file:
+// once the 40 files it lists are complete, a sixteenth of the span around them is read
+// (a quarter without it); with names that do not match the subjects, the list is ignored.
+func TestSearchUncountedPar2(t *testing.T) {
+	const at, span = 1_000_000, 400_000
+	for _, match := range []bool{true, false} {
+		var names []string
+		for i := 1; i <= 40; i++ {
+			if match {
+				names = append(names, fmt.Sprintf("nocount5678.part%02d.rar", i))
+			} else {
+				names = append(names, fmt.Sprintf("a1b2c3d4e5f6%02d", i))
+			}
+		}
+		body := yencLines("nocount5678.par2", par2Index(names))
+		g := testkit.Group{Name: "alt.binaries.test", First: 1, Last: 3_000_000, Article: func(n int) testkit.Article {
+			a := testkit.DefaultArticle(n)
+			k := n - at
+			switch {
+			case k == -500:
+				a.Subject, a.Body = `xq7 "nocount5678.par2" yEnc (1/1)`, body
+			case k >= 0 && k%1000 == 0 && k/1000 < 360:
+				i := k / 1000
+				a.Subject = fmt.Sprintf(`xq7 "nocount5678.part%02d.rar" yEnc (%d/10)`, i/10+1, i%10+1)
+			case k >= 360_000+span/10 && (k-360_000-span/10)%1000 == 0 && (k-360_000-span/10)/1000 < 40:
+				i := 360 + (k-360_000-span/10)/1000
+				a.Subject = fmt.Sprintf(`xq7 "nocount5678.part%02d.rar" yEnc (%d/10)`, i/10+1, i%10+1)
+			}
+			return a
+		}}
+		s := testkit.Start(t, testkit.Options{MaxConns: 8, Groups: []testkit.Group{g}})
+		p := pool.New(pool.Config{NNTP: nntp.Config{Addr: s.Addr(), Compress: true}, MaxConns: 8})
+		res, err := Search(context.Background(), p, Request{Group: g.Name, Header: "nocount5678", First: 1, Last: 3_000_000,
+			Center: at + 100_000, Workers: 8, StopWhenComplete: true, scan: ScanOptions{Chunk: 2500}})
+		p.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("names match %v: read %d lines, PAR2 %q, listed %v", match, res.Subjects.Lines, res.Par2, res.Par2Listed)
+		if !res.Uncounted || res.UncountedFiles != 41 || !nzb.Complete(res.NZBs[0]) || res.Par2Listed != match || !strings.Contains(res.Par2, "lists 40 files") {
+			t.Fatalf("uncounted %v (%d files), listed %v, %q", res.Uncounted, res.UncountedFiles, res.Par2Listed, res.Par2)
+		}
+		if match && res.Subjects.Lines > 560_000 || !match && res.Subjects.Lines < 600_000 {
+			t.Fatalf("names match %v: read %d lines", match, res.Subjects.Lines)
+		}
 	}
 }

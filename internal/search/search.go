@@ -3,16 +3,20 @@ package search
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"math"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Tensai75/nzbparser"
 
 	"github.com/baunauhau/nzblnk-turbo/internal/match"
 	"github.com/baunauhau/nzblnk-turbo/internal/nzb"
+	"github.com/baunauhau/nzblnk-turbo/internal/par2"
 	"github.com/baunauhau/nzblnk-turbo/internal/pool"
 )
 
@@ -77,6 +81,10 @@ type Result struct {
 	// were complete and the articles around them held no other (UncountedFiles)
 	Uncounted      bool
 	UncountedFiles int
+	// Par2: what came of the post's PAR2 index file ("" = none read); Par2Listed: all the
+	// files it lists were complete
+	Par2       string
+	Par2Listed bool
 	// what the scan read before the first hit and before the post was complete (lines of
 	// the outward scan; probes not counted), when, and where the hits lie: how good the
 	// order of the search was, apart from how fast the server answered
@@ -99,6 +107,12 @@ const (
 	// post: minutes on a busy group, with every file already there)
 	uncountedMargin = 5_000
 	uncountedShare  = 4
+	// with all the files its PAR2 index file lists complete, a sixteenth of the span on
+	// each side (the recovery volumes it does not list are posted with them)
+	listedShare = 16
+	// a PAR2 index file is read if it has at most this many segments, each at most this long
+	par2MaxSegments = 8
+	par2MaxBytes    = 4 << 20
 	// copies of each overview range after the scan, at once, for idle connections
 	// (ScanOptions.EagerCopies)
 	overviewCopies = 3
@@ -266,14 +280,86 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (res Result, err err
 			w.ScanRead(req.Group, a, b)
 		}
 	}
+	// a post without a file count: its PAR2 index file (read as soon as all its segments
+	// are seen) lists its files; once they are complete, a narrower margin is enough
+	var (
+		pmu        sync.Mutex
+		listed     []string // the files the PAR2 index file names (nil = not read)
+		listNew    atomic.Bool
+		listedOK   bool // all listed files complete
+		par2Name   string
+		par2Segs   = map[int]int{}
+		par2Start  bool
+		par2Wait   sync.WaitGroup
+		pctx, pend = context.WithCancel(ctx)
+		par2Note   string
+	)
+	defer func() {
+		pend()
+		par2Wait.Wait()
+		res.Par2, res.Par2Listed = par2Note, listedOK
+	}()
+	body := PoolBody(p, req.Group, req.Stall, par2MaxBytes)
+	readPar2 := func(segs []int) {
+		defer par2Wait.Done()
+		t := time.Now()
+		var data []byte
+		for _, n := range segs {
+			lines, ok, err := body(pctx, n)
+			if err != nil || !ok {
+				par2Note = (fmt.Sprintf("PAR2 index file not read (article %d): %v", n, err))
+				return
+			}
+			part, begin, err := par2.YEnc(lines)
+			if err != nil || begin > int64(len(data)) {
+				par2Note = (fmt.Sprintf("PAR2 index file not read (article %d): %v", n, err))
+				return
+			}
+			data = append(data[:begin], part...)
+		}
+		files, err := par2.Files(data)
+		if err != nil {
+			par2Note = (fmt.Sprintf("PAR2 index file %s: %v", par2Name, err))
+			return
+		}
+		names := make([]string, len(files))
+		for i, f := range files {
+			names[i] = f.Name
+		}
+		pmu.Lock()
+		listed = names
+		pmu.Unlock()
+		listNew.Store(true)
+		par2Note = (fmt.Sprintf("PAR2 index file lists %d files (read in %s)", len(names), time.Since(t).Round(time.Millisecond)))
+	}
+	// uncountedReady: all files of a post without a file count are complete (and those its
+	// PAR2 index file lists, when it was read and its names match the subjects)
+	uncountedReady := false
+	setReady := func() {
+		_, all := seen.Uncounted()
+		pmu.Lock()
+		l := listed
+		pmu.Unlock()
+		known, ok := seen.Listed(l)
+		listedOK = all && known && ok
+		uncountedReady = all && (!known || ok)
+	}
+	uncountedMarginNow := func() int {
+		if listedOK {
+			return max((hitMax-hitMin+1)/listedShare, uncountedMargin)
+		}
+		return max((hitMax-hitMin+1)/uncountedShare, uncountedMargin)
+	}
 	// uncountedDone: all files of a post without a file count are complete, and the
 	// articles around them have been read
-	uncountedReady := false
 	uncountedDone := func() bool {
+		if listNew.Swap(false) {
+			setReady()
+		}
 		if !uncountedReady || hitMin == 0 {
 			return false
 		}
-		margin := max((hitMax-hitMin+1)/uncountedShare, uncountedMargin)
+		margin := uncountedMarginNow()
 		lo, hi := max(req.First, hitMin-margin), min(req.Last, hitMax+margin)
 		for _, r := range readSpans {
 			if r[0] <= lo && r[1] >= hi {
@@ -298,10 +384,13 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (res Result, err err
 	// around them first, then the search ends
 	if req.StopWhenComplete {
 		o.Area = func() (int, int, bool) {
-			if !uncountedReady || hitMin == 0 {
+			if hitMin == 0 {
 				return 0, 0, false
 			}
-			margin := max((hitMax-hitMin+1)/uncountedShare, uncountedMargin)
+			margin := 0 // the hits so far: the scan follows the post
+			if uncountedReady {
+				margin = uncountedMarginNow()
+			}
 			return max(req.First, hitMin-margin), min(req.Last, hitMax+margin), true
 		}
 	}
@@ -348,7 +437,20 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (res Result, err err
 			nearHit(n)
 		}
 		seen.Add(hits[n])
-		_, uncountedReady = seen.Uncounted()
+		if s := match.ParseSubject(hits[n]); s.NoFileCount && !par2Start && isPar2Index(s.Filename) &&
+			(par2Name == "" || par2Name == s.Filename) && s.TotalSegments <= par2MaxSegments {
+			par2Name, par2Segs[s.Segment] = s.Filename, n
+			if len(par2Segs) >= s.TotalSegments {
+				segs := make([]int, 0, len(par2Segs))
+				for i := 1; i <= s.TotalSegments; i++ {
+					segs = append(segs, par2Segs[i])
+				}
+				par2Start = true
+				par2Wait.Add(1)
+				go readPar2(segs)
+			}
+		}
+		setReady()
 		dmu.Lock()
 		have := added[n]
 		dmu.Unlock()
@@ -550,4 +652,10 @@ func xoverChunks(mode string, hdr, ov FetchFunc, m *match.Matcher, detail func(i
 			line(n, subj)
 		})
 	}
+}
+
+// isPar2Index: the PAR2 file of a set that lists its files (not a recovery volume).
+func isPar2Index(name string) bool {
+	l := strings.ToLower(name)
+	return strings.HasSuffix(l, ".par2") && !strings.Contains(l, ".vol")
 }

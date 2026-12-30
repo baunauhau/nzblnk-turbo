@@ -135,6 +135,36 @@ func (c *Completeness) Uncounted() (files int, complete bool) {
 	return files, complete
 }
 
+// Listed reports whether a post without a file counter has all the files named (by a
+// PAR2 index file: names compared without case) complete (all), and whether any of them
+// was seen at all (known: else the names do not match the subjects, such as obfuscated
+// ones, and the list says nothing).
+func (c *Completeness) Listed(names []string) (known, all bool) {
+	if len(names) == 0 {
+		return false, false
+	}
+	for _, p := range c.posts {
+		if p.totalFiles > 0 {
+			continue
+		}
+		done := map[string]bool{}
+		for k, f := range p.files {
+			name, _, _ := strings.Cut(k, "\x00")
+			done[strings.ToLower(name)] = done[strings.ToLower(name)] || len(f.segs) >= f.total
+		}
+		ok := true
+		for _, n := range names {
+			d, seen := done[strings.ToLower(n)]
+			known = known || seen
+			ok = ok && d
+		}
+		if ok {
+			return true, true
+		}
+	}
+	return known, false
+}
+
 // Progress returns the complete files and the total files of the most complete post (for
 // a post without a file counter: the files seen).
 func (c *Completeness) Progress() (files, total int) {

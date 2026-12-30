@@ -71,7 +71,9 @@ type ScanOptions struct {
 	Needed func(first, last int) bool
 	// Area (optional, with IsHit): after a hit, the articles the search still needs, if it
 	// knows them (ok): the chunks left are ordered by their distance to them, so the scan
-	// fills them first (the rest only if the search goes on)
+	// fills them first and follows the post rather than the start (the rest only if the
+	// search goes on). Asked again as hits come, the chunks re-ordered at most every
+	// areaEvery unless the area grew by a chunk.
 	Area func() (lo, hi int, ok bool)
 	// Chunk: articles per request (default 2,500: most of a request's time is the server's
 	// answer time, the same for 100 and 5,000 lines on a large provider, but the chunk with
@@ -309,6 +311,9 @@ const (
 	reviveRounds = 3
 )
 
+// areaEvery: how often at most the chunks left are ordered again by the post's area
+const areaEvery = 250 * time.Millisecond
+
 // split returns the unread rest from..last of c as pieces that keep its delivered bits.
 func (c *chunk) split(from int) []*chunk {
 	size := max(rescueMin, (c.last-from+rescueParts)/rescueParts)
@@ -440,7 +445,10 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 		retry    []*chunk
 		finished = map[*chunk][][2]int{}
 		doneN    int
-		lost     []*chunk        // ranges given up, not needed (yet), with what they delivered
+		lost     []*chunk  // ranges given up, not needed (yet), with what they delivered
+		areaAt   time.Time // when the chunks were last ordered by the area
+		areaLo   int
+		areaHi   int
 		revived  = map[int]int{} // revivals by a range's first article
 		revive   func()          // (below)
 		stopped  bool
@@ -869,7 +877,12 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 						revive()
 					}
 					if lo, hi, ok := areaOf(opts); ok {
-						focusArea(lo, hi)
+						if lo != areaLo || hi != areaHi {
+							if time.Since(areaAt) >= areaEvery || lo < areaLo-opts.Chunk || hi > areaHi+opts.Chunk || areaLo == 0 {
+								areaAt, areaLo, areaHi = time.Now(), lo, hi
+								focusArea(lo, hi)
+							}
+						}
 					} else if opts.Rank != nil && !focused {
 						focusOn(n)
 					}

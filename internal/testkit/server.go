@@ -26,6 +26,8 @@ type Article struct {
 	Date      time.Time
 	Bytes     int
 	Lines     int
+	// Body: the lines BODY returns (dot-stuffed by the server); nil = a line of text
+	Body []string
 }
 
 // Group is a newsgroup with the articles First..Last. Article returns the article with
@@ -344,6 +346,8 @@ func (x *session) handle(cmd string, args []string) bool {
 		return x.ranged(cmd, args)
 	case "STAT":
 		x.stat(args)
+	case "BODY":
+		x.body(args)
 	default:
 		x.reply("500 unknown command")
 	}
@@ -384,6 +388,31 @@ func (x *session) stat(args []string) {
 		}
 	}
 	x.reply("423 no such article")
+}
+
+func (x *session) body(args []string) {
+	if x.group == nil {
+		x.reply("412 no group selected")
+		return
+	}
+	n, err := strconv.Atoi(strings.Join(args, ""))
+	if err != nil || n < x.group.First || n > x.group.Last {
+		x.reply("423 no such article")
+		return
+	}
+	a := x.group.article(n)
+	x.reply("222 %d %s", n, a.MessageID)
+	lines := a.Body
+	if lines == nil {
+		lines = []string{"body of article " + strconv.Itoa(n)}
+	}
+	for _, l := range lines {
+		if strings.HasPrefix(l, ".") {
+			l = "." + l
+		}
+		x.w.WriteString(l + "\r\n")
+	}
+	x.w.WriteString(".\r\n")
 }
 
 // ParseRange parses "a-b", "a-" and "a" (RFC 3977 ranges); last is clipped by the caller.

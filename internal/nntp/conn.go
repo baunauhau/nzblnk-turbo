@@ -397,6 +397,49 @@ func (c *Conn) Date() (time.Time, error) {
 	return time.Parse("20060102150405", line[4:18])
 }
 
+// Body returns the body of article number n in the current group (lines without their
+// line ends, dots unstuffed), at most max bytes; ok false when the article does not exist.
+func (c *Conn) Body(ctx context.Context, n, max int) (lines [][]byte, ok bool, err error) {
+	defer c.abortOnDone(ctx, &err)()
+	c.nc.SetDeadline(time.Now().Add(4 * c.timeout))
+	defer c.nc.SetDeadline(time.Time{})
+	if err := c.send("BODY " + strconv.Itoa(n)); err != nil {
+		return nil, false, err
+	}
+	code, line, err := c.status()
+	if err != nil {
+		return nil, false, err
+	}
+	switch code {
+	case 222:
+	case 423, 430:
+		return nil, false, nil
+	default:
+		return nil, false, &ProtocolError{code, line}
+	}
+	size := 0
+	read := func(l []byte) error {
+		size += len(l) + 2
+		if size > max {
+			return errTooLong
+		}
+		lines = append(lines, append([]byte(nil), l...))
+		return nil
+	}
+	if strings.Contains(line, "[COMPRESS=GZIP]") {
+		err = c.readCompressed(read)
+	} else {
+		err = c.readPlain(read)
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return lines, true, nil
+}
+
+// errTooLong: an article longer than asked for (read to its end all the same)
+var errTooLong = errors.New("nntp: article longer than asked for")
+
 // Stat reports whether article number n exists in the current group.
 func (c *Conn) Stat(n int) (bool, error) {
 	code, line, err := c.cmd("STAT " + strconv.Itoa(n))

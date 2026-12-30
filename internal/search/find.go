@@ -374,7 +374,13 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 			complete = complete || nzb.Complete(nz)
 		}
 		out.Complete = out.Complete || complete
-		if r := gr.Result; r.Uncounted && req.Warn != nil {
+		if r := gr.Result; r.Par2 != "" && req.Detail != nil {
+			req.Detail(fmt.Sprintf("%s: %s", plan.Group, r.Par2))
+		}
+		switch r := gr.Result; {
+		case r.Uncounted && r.Par2Listed:
+			logf("%s: the post names no file count: its %d files are complete, all its PAR2 file lists", plan.Group, r.UncountedFiles)
+		case r.Uncounted && req.Warn != nil:
 			req.Warn(fmt.Sprintf("%s: the post names no file count: its %d files are complete and the articles around them hold no other, but more files may exist",
 				plan.Group, r.UncountedFiles))
 		}

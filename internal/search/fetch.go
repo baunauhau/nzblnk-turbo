@@ -50,3 +50,22 @@ func PoolOverview(p *pool.Pool, group string, stall time.Duration) FetchFunc {
 		return nil
 	}
 }
+
+// PoolBody reads the body of article n of group on a pool connection (at most max bytes).
+func PoolBody(p *pool.Pool, group string, stall time.Duration, max int) func(ctx context.Context, n int) ([][]byte, bool, error) {
+	return func(ctx context.Context, n int) ([][]byte, bool, error) {
+		c, err := p.Get(ctx, group)
+		if err != nil {
+			return nil, false, err
+		}
+		stop := pool.Watch(c, stall)
+		lines, ok, err := c.Body(ctx, n, max)
+		stop()
+		if err != nil {
+			p.Discard(c)
+			return nil, false, err
+		}
+		p.Put(c)
+		return lines, ok, nil
+	}
+}
