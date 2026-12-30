@@ -282,6 +282,15 @@ func (p *Pool) Put(c *nntp.Conn) {
 	p.mu.Unlock()
 }
 
+// KeepOnCancel: a request cancelled in the middle of an answer had better finish and give
+// its connection back than be cut: a cut keeps its place taken for AbortGrace, and the
+// pool is not over its limit (a lowered limit wants the connection closed soon).
+func (p *Pool) KeepOnCancel() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.cfg.AbortGrace > 0 && p.open <= p.limit && !p.closed
+}
+
 // Discard closes a connection that must not be reused (aborted, broken, out of sync).
 // Its place is given free after AbortGrace.
 func (p *Pool) Discard(c *nntp.Conn) {

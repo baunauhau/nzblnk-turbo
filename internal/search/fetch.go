@@ -14,7 +14,9 @@ import (
 // connection's place stays taken for the pool's AbortGrace (3 s), and a request waiting for
 // a place waits that long (measured 2026-12-30: searches ended 3.2 s late, held by chunks
 // that got no connection after the date lookup's last probes were cut). A request silent
-// for drainQuiet, or not done within drainMax, is cut as before.
+// for drainQuiet, or not done within drainMax, is cut as before; so is every request of a
+// pool where a cut costs nothing (pool.KeepOnCancel: a crawler's lane, whose connections
+// must stay within their share).
 const (
 	drainQuiet = 500 * time.Millisecond
 	drainMax   = time.Second
@@ -64,7 +66,7 @@ func poolDo(ctx context.Context, p *pool.Pool, group string, stall time.Duration
 	if last.Before(t0) {
 		last = t0
 	}
-	if time.Since(last) > drainQuiet {
+	if time.Since(last) > drainQuiet || !p.KeepOnCancel() {
 		cancel()
 		finish(<-done)
 		return ctx.Err()

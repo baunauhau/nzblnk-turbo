@@ -104,7 +104,7 @@ func run(t *testing.T, o ScanOptions, f *fake) ScanStats {
 func TestScanAll(t *testing.T) {
 	f := &fake{missing: func(n int) bool { return n%97 == 0 || (n >= 3000 && n < 3400) }}
 	o := quick(ScanOptions{First: 1, Last: 20_000, Chunk: 1000, Workers: 4})
-	o.HedgeAfter = 2 * time.Second // no part is slow here: a copy would come from a busy machine only
+	o.HedgeAfter, o.IdleHedge = 2*time.Second, 2*time.Second // no part is slow here: a copy would come from a busy machine only
 	st := run(t, o, f)
 	if st.ChunksDone != 20 || st.Hedges != 0 || st.ChunksFailed != 0 {
 		t.Fatalf("stats %+v", st)
