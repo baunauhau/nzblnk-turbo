@@ -67,13 +67,12 @@ func (d *Direct) Search(ctx context.Context, q Query) (*nzbparser.Nzb, error) {
 	}
 	w := max(q.Widen, 1)
 	from, to, center := Window(q, d.Hours*w, d.Forward*w, d.NoDate*w, now)
-	if !q.PostFrom.IsZero() && w <= 1 && q.Progress != nil {
-		q.Progress(fmt.Sprintf("Reading only around the files found before (%s to %s)",
-			from.Format("2006-01-02 15:04"), to.Format("2006-01-02 15:04")))
+	if !q.PostFrom.IsZero() && w <= 1 {
+		q.note(narrowed(q, from, to, d.Hours, d.Forward, d.NoDate, now))
 	}
 	freq := search.FindRequest{Header: q.Header, Groups: q.Groups,
 		From: from, To: to, Center: center, Workers: d.Workers, StopWhenComplete: true, Probing: true, ExactCenter: q.Exact && q.PostFrom.IsZero() || q.seenExact(),
-		Dates: d.Dates, Index: d.Index, Log: q.Progress, Warn: q.Warn, Detail: q.Detail, DateMinSpan: d.DateMinSpan}
+		Dates: d.Dates, Index: d.Index, Log: q.Progress, Warn: q.Warn, Note: q.Note, Detail: q.Detail, DateMinSpan: d.DateMinSpan}
 	if !q.Exact && q.PostFrom.IsZero() && !q.Date.IsZero() {
 		freq.Also = q.Date.Add(DayAlso) // a day only: the morning too
 	}
@@ -162,4 +161,33 @@ func (d *Direct) found(header string, n *nzbparser.Nzb) {
 	}); ok {
 		f.Found(header, n)
 	}
+}
+
+// narrowed says how much a date from the local index or from files found narrowed the
+// time window, against the window the link alone would have had.
+func narrowed(q Query, from, to time.Time, hours, fwd, noDate int, now time.Time) string {
+	wide := q
+	wide.PostFrom, wide.PostTo, wide.Seen = time.Time{}, time.Time{}, false
+	if q.DateFound {
+		wide.Date, wide.Exact = time.Time{}, false
+	}
+	wf, wt, _ := Window(wide, hours, fwd, noDate, now)
+	by := "Local index hit"
+	if !q.Seen {
+		by = "Files found before"
+	}
+	was := "around the link's date"
+	if q.DateFound {
+		was = "back from now (the link has no date)"
+	}
+	return fmt.Sprintf("%s: time window reduced to %s (%s to %s) instead of %s %s", by, span(to.Sub(from)),
+		from.Local().Format("02.01. 15:04"), to.Local().Format("02.01. 15:04"), span(wt.Sub(wf)), was)
+}
+
+// span: a duration in hours (minutes below one)
+func span(d time.Duration) string {
+	if d < time.Hour {
+		return fmt.Sprintf("%d min", int(d.Minutes()))
+	}
+	return fmt.Sprintf("%.0f h", d.Hours())
 }

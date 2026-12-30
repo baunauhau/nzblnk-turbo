@@ -393,3 +393,24 @@ func TestWindowSeenExact(t *testing.T) {
 		t.Fatalf("%v", from)
 	}
 }
+
+// TestNarrowed: the note says how much the local index narrowed the window, against the
+// link's own window (or the window back from now, when the date came from the index).
+func TestNarrowed(t *testing.T) {
+	at := time.Date(2026, 12, 19, 20, 5, 0, 0, time.UTC)
+	now := at.Add(10 * 24 * time.Hour)
+	q := Query{Date: at, Exact: true, PostFrom: at, PostTo: at, Seen: true}
+	from, to, _ := Window(q, 72, 72, 72, now)
+	got := narrowed(q, from, to, 72, 72, 72, now)
+	if !strings.HasPrefix(got, "Local index hit: time window reduced to 7 h (") || !strings.HasSuffix(got, "instead of 144 h around the link's date") {
+		t.Fatal(got)
+	}
+	q.DateFound = true
+	if got := narrowed(q, from, to, 72, 72, 48, now); !strings.HasSuffix(got, "instead of 48 h back from now (the link has no date)") {
+		t.Fatal(got)
+	}
+	q.Seen, q.DateFound = false, false
+	if got := narrowed(q, from, to, 72, 72, 72, now); !strings.HasPrefix(got, "Files found before: ") {
+		t.Fatal(got)
+	}
+}

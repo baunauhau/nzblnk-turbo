@@ -77,6 +77,8 @@ type FindRequest struct {
 	Log func(string)
 	// Warn, if set, gets warnings for the user.
 	Warn func(string)
+	// Note, if set, gets what was saved (shown highlighted); else Log gets it
+	Note func(string)
 	// Detail, if set, gets details for a debug log (scan statistics)
 	Detail func(string)
 	// Done: what an earlier, narrower search of this header has read, per group; those
@@ -353,6 +355,18 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 		if len(gr.Result.NZBs) == 0 {
 			logf("No result in %s", plan.Group)
 			return gr, false
+		}
+		if r := gr.Result; r.ReadToFirst > 0 {
+			msg := fmt.Sprintf("%s: post found after %s; %s of the window's %s headers read", plan.Group,
+				r.FirstAfter.Round(100*time.Millisecond), count(r.Subjects.Lines), count(plan.Size()))
+			if pct := 100 * float64(r.Subjects.Lines) / float64(max(plan.Size(), 1)); pct < 50 {
+				msg += fmt.Sprintf(" (%.0f %%)", math.Max(pct, 1))
+			}
+			if req.Note != nil {
+				req.Note(msg)
+			} else {
+				logf("%s", msg)
+			}
 		}
 		complete := false
 		for _, nz := range gr.Result.NZBs {

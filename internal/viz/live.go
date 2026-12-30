@@ -180,6 +180,19 @@ func (l *Live) Success(f string, a ...any) {
 	l.Board.Logf("%s", l.wrap("32", fmt.Sprintf(f, a...)))
 }
 
+// Note: what a cache saved (a highlighted line of the log).
+func (l *Live) Note(f string, a ...any) {
+	if !l.on() {
+		if n, ok := l.Term.(interface{ Note(string, ...any) }); ok {
+			n.Note(f, a...)
+		} else {
+			l.Term.Info(f, a...)
+		}
+		return
+	}
+	l.Board.Logf("%s", l.wrap("36", "   "+fmt.Sprintf(f, a...)))
+}
+
 // Progress: on the board every status message is a line of the log.
 func (l *Live) Progress(msg string) {
 	if !l.on() {

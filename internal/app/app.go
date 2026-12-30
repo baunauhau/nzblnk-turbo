@@ -173,9 +173,18 @@ func (a *App) notePost(q *engines.Query, n *nzbparser.Nzb) {
 	}
 	q.PostFrom, q.PostTo, q.Seen = from, to, false
 	if q.Date.IsZero() {
-		q.Date, q.Exact = from, true
+		q.Date, q.Exact, q.DateFound = from, true, true
 	}
 	a.Log.Info("post dated by a source", "from", from, "to", to)
+}
+
+// note shows what a cache saved: highlighted if the UI can, else as an info line.
+func (a *App) note(f string, args ...any) {
+	if n, ok := a.UI.(interface{ Note(string, ...any) }); ok {
+		n.Note(f, args...)
+		return
+	}
+	a.UI.Info(f, args...)
 }
 
 // useSeen looks the header up in the local index: of the posts under it, the one nearest
@@ -212,7 +221,7 @@ func (a *App) useSeen(q *engines.Query) {
 	slack := time.Duration(pick.SlackHours * float64(time.Hour))
 	q.PostFrom, q.PostTo, q.Seen = pick.Time.Add(-slack), pick.Time.Add(slack), true
 	if q.Date.IsZero() {
-		q.Date, q.Exact = pick.Time, true
+		q.Date, q.Exact, q.DateFound = pick.Time, true, true
 	}
 	fromIndex := ""
 	if len(q.Groups) == 0 { // a link with the header only: the groups the index saw it in
@@ -226,7 +235,7 @@ func (a *App) useSeen(q *engines.Query) {
 	if pick.SlackHours >= 1 {
 		sl = fmt.Sprintf(" ±%.0f h", pick.SlackHours)
 	}
-	a.UI.Info("Local index: seen %s%s in %s%s%s", day(pick.Time), sl, strings.Join(pick.Groups, ", "), fromIndex, more)
+	a.note("Local index hit: posted %s%s in %s%s%s", day(pick.Time), sl, strings.Join(pick.Groups, ", "), fromIndex, more)
 	a.Log.Info("local index", "time", pick.Time, "slack_hours", pick.SlackHours, "groups", pick.Groups, "posts", len(cands), "weak", pick.Weak)
 }
 
@@ -319,6 +328,7 @@ func (a *App) run(ctx context.Context, l link.Link, rec *stats.Record) (Result, 
 	}
 	q := engines.Query{Header: l.Header, Groups: l.Groups, Date: l.Date, Exact: l.Exact, Progress: a.UI.Progress,
 		Warn: func(w string) { a.UI.Warn("%s", w) },
+		Note: func(m string) { a.note("%s", m) },
 		Span: func(group string, articles int, rate float64) {
 			rec.Spans = append(rec.Spans, stats.Span{Group: group, Articles: articles, Rate: rate})
 		}}

@@ -720,7 +720,17 @@ func (l *logUI) Info(f string, a ...any)          { l.put("ui info", f, a); l.Co
 func (l *logUI) Warn(f string, a ...any)          { l.put("ui warn", f, a); l.Console.Warn(f, a...) }
 func (l *logUI) Error(f string, a ...any)         { l.put("ui error", f, a); l.Console.Error(f, a...) }
 func (l *logUI) Success(f string, a ...any)       { l.put("ui success", f, a); l.Console.Success(f, a...) }
-func (l *logUI) Progress(m string)                { l.log.Info("ui progress", "msg", m); l.Console.Progress(m) }
+
+// Note: highlighted if the console can, else an info line.
+func (l *logUI) Note(f string, a ...any) {
+	l.put("ui note", f, a)
+	if n, ok := l.Console.(interface{ Note(string, ...any) }); ok {
+		n.Note(f, a...)
+		return
+	}
+	l.Console.Info(f, a...)
+}
+func (l *logUI) Progress(m string) { l.log.Info("ui progress", "msg", m); l.Console.Progress(m) }
 func (l *logUI) AskDate(t time.Duration) (time.Time, bool, bool) {
 	d, exact, ok := l.Console.AskDate(t)
 	l.log.Info("ui date asked", "date", d, "exact", exact, "ok", ok)

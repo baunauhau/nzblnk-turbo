@@ -38,6 +38,10 @@ type Query struct {
 	Progress func(string)
 	// Warn, if set, gets warnings for the user (shown apart from the progress)
 	Warn func(string)
+	// Note, if set, gets what a cache saved (shown highlighted; else as progress)
+	Note func(string)
+	// DateFound: Date came from the local index or from files found, not from the link
+	DateFound bool
 	// Detail, if set, gets details for the debug log
 	Detail func(string)
 	// Watch, if set, sees a direct search as it runs (for a live display)
@@ -99,6 +103,16 @@ const PostMargin = 6 * time.Hour
 const SeenBefore = time.Hour
 
 // seenExact: the post's time is a minute from the local index (no slack)
+// note: what a cache saved, highlighted if the UI can
+func (q Query) note(m string) {
+	switch {
+	case q.Note != nil:
+		q.Note(m)
+	case q.Progress != nil:
+		q.Progress(m)
+	}
+}
+
 func (q Query) seenExact() bool { return q.Seen && !q.PostFrom.IsZero() && q.PostFrom.Equal(q.PostTo) }
 
 // DayStart, DayAlso and DayAfter: a link with a day only (no time) is searched outward from

@@ -576,7 +576,7 @@ connections = 4
 			t.Fatalf("%s in the log", secret)
 		}
 	}
-	for _, want := range []string{"Reading only around the files found before", "source=directsearch.second", "post dated by a source"} {
+	for _, want := range []string{"Files found before: time window reduced to", "post found after", "source=directsearch.second", "post dated by a source"} {
 		if !strings.Contains(string(lb), want) {
 			t.Fatalf("%q missing in the log:\n%s", want, lb)
 		}
