@@ -775,3 +775,44 @@ func TestScanRevivesLostRangeInPost(t *testing.T) {
 		}
 	}
 }
+
+// TestScanHedgesInPostArea: the chunk holding the post answers nothing for 3 s on its
+// first copy; inside the post's area it is copied after IdleHedge, not HedgeAfter.
+func TestScanHedgesInPostArea(t *testing.T) {
+	inPost := func(n int) bool { return n >= 100_100 && n < 100_400 }
+	for _, area := range []bool{false, true} {
+		f := &fake{hangAt: func(first, last, call int) int {
+			if call == 1 && first <= 100_350 && last >= 100_350 {
+				return 100_349 // the rest of the post comes only on a copy
+			}
+			return -1
+		}, delay: func(int, int) time.Duration { return 5 * time.Millisecond }}
+		// (4,000 chunks at 5 ms on 4 workers: the scan is far from its end for 5 s)
+		o := ScanOptions{First: 1, Last: 10_000_000, Center: 100_000, Workers: 4, Chunk: 2500,
+			HedgeAfter: 3 * time.Second, IdleHedge: 200 * time.Millisecond}
+		o.IsHit = inPost
+		var lo, hi atomic.Int64
+		if area {
+			o.Area = func() (int, int, bool) { return int(lo.Load()), int(hi.Load()), lo.Load() > 0 }
+		}
+		var got atomic.Int64
+		t0 := time.Now()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_, _ = Scan(ctx, o, f.fetch, func(n int, _ []byte) bool {
+			if !inPost(n) {
+				return false
+			}
+			if lo.Load() == 0 || int64(n) < lo.Load() {
+				lo.Store(int64(n))
+			}
+			hi.Store(max(hi.Load(), int64(n)))
+			return got.Add(1) == 300
+		})
+		cancel()
+		took := time.Since(t0)
+		t.Logf("area %v: post complete %v after %s", area, got.Load() == 300, took.Round(10*time.Millisecond))
+		if area && (got.Load() != 300 || took > 2*time.Second) || !area && took < 2500*time.Millisecond {
+			t.Fatalf("area %v: post lines %d after %s", area, got.Load(), took)
+		}
+	}
+}

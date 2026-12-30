@@ -73,7 +73,8 @@ type ScanOptions struct {
 	// knows them (ok): the chunks left are ordered by their distance to them, so the scan
 	// fills them first and follows the post rather than the start (the rest only if the
 	// search goes on). Asked again as hits come, the chunks re-ordered at most every
-	// areaEvery unless the area grew by a chunk.
+	// areaEvery unless the area grew by a chunk. A chunk running inside the area gets its
+	// copies as at the end of the scan (IdleHedge, twice the usual time).
 	Area func() (lo, hi int, ok bool)
 	// Chunk: articles per request (default 2,500: most of a request's time is the server's
 	// answer time, the same for 100 and 5,000 lines on a large provider, but the chunk with
@@ -595,12 +596,15 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 			if x.dead || len(x.copies) >= opts.MaxCopies {
 				continue
 			}
+			// a chunk inside the post's area (Area) holds the whole search: it is copied as
+			// at the end of the scan
+			inPost := areaLo > 0 && x.last >= areaLo && x.first <= areaHi
 			wait := opts.HedgeAfter * time.Duration(len(x.copies))
-			if idle {
+			if idle || inPost {
 				wait = min(wait, opts.IdleHedge*time.Duration(len(x.copies)))
 			}
 			// at the end, free connections also take over chunks that come in slowly
-			slow := idle && !opts.noSlowCopies && now.Sub(x.sentAt) > slowAfter*time.Duration(len(x.copies))
+			slow := (idle || inPost) && !opts.noSlowCopies && now.Sub(x.sentAt) > slowAfter*time.Duration(len(x.copies))
 			if quiet > wait || slow {
 				if from := x.covered(finished[x]) + 1; from <= x.last {
 					st.Hedges++
