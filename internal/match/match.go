@@ -165,6 +165,34 @@ func (c *Completeness) Listed(names []string) (known, all bool) {
 	return known, false
 }
 
+// ListedSeen counts the files named (by a PAR2 index file) that a post without a file
+// counter has, and how many of those are complete (the post with the most).
+func (c *Completeness) ListedSeen(names []string) (seen, complete int) {
+	for _, p := range c.posts {
+		if p.totalFiles > 0 {
+			continue
+		}
+		done := map[string]bool{}
+		for k, f := range p.files {
+			name, _, _ := strings.Cut(k, "\x00")
+			done[strings.ToLower(name)] = done[strings.ToLower(name)] || len(f.segs) >= f.total
+		}
+		s, d := 0, 0
+		for _, n := range names {
+			if ok, have := done[strings.ToLower(n)]; have {
+				s++
+				if ok {
+					d++
+				}
+			}
+		}
+		if s > seen {
+			seen, complete = s, d
+		}
+	}
+	return seen, complete
+}
+
 // Progress returns the complete files and the total files of the most complete post (for
 // a post without a file counter: the files seen).
 func (c *Completeness) Progress() (files, total int) {

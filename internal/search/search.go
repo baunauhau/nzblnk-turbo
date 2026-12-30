@@ -313,6 +313,10 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (res Result, err err
 		pend()
 		par2Wait.Wait()
 		res.Par2, res.Par2Listed = par2Note, listedOK
+		if listed != nil {
+			s, d := seen.ListedSeen(listed)
+			res.Par2 += fmt.Sprintf("; %d of them in the subjects, %d complete", s, d)
+		}
 	}()
 	body := PoolBody(p, req.Group, req.Stall, par2MaxBytes)
 	readPar2 := func(segs []int) {
