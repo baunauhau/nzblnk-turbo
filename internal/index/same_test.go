@@ -52,6 +52,11 @@ func TestCompareAndDetect(t *testing.T) {
 	if v, _ := Compare(dir, "news-eu.example.com", "news.none.example"); v != Undecided {
 		t.Fatalf("no points: %v", v)
 	}
+	// one group alike, the others without points to compare: not enough
+	NewDateCache(dir, "news.one.example").Add("alt.binaries.a", spool(rand.New(rand.NewSource(2)), 1_000_000, 10, 3*time.Hour+11*time.Minute))
+	if v, n := Compare(dir, "news-eu.example.com", "news.one.example"); v != Undecided || n < compareAll {
+		t.Fatalf("one group: %v (%d)", v, n)
+	}
 	found := DetectSame(dir)
 	if len(found) != 1 || found[0] != [2]string{"news-eu.example.com", "news-us.example.com"} {
 		t.Fatalf("%v", found)

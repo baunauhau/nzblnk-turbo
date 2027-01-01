@@ -106,12 +106,16 @@ func (v Verdict) String() string {
 // The limits of Compare: per group the median distance in time between a point of one and
 // the date of the other at the same article number (measured 2026-12-28: one provider's
 // two hosts 18 minutes, from the noise of the 3-hour points; another provider 6 hours to
-// 98 days); a group counts with at least compareMin such pairs, a verdict needs compareAll.
+// 98 days); a group counts with at least compareMin such pairs, a verdict needs compareAll
+// pairs in all and compareGroups groups alike. (One group is not enough: two providers can
+// number an old small group alike, taken over from a common feed, and the others not;
+// seen 2027-01-01, one group alike, the others without overlapping points.)
 const (
 	sameMinutes      = 60
 	differentMinutes = 240
 	compareMin       = 20
 	compareAll       = 100
+	compareGroups    = 2
 )
 
 // Compare tells from the date points of two folders whether they count alike; n is the
@@ -141,7 +145,7 @@ func Compare(dir, a, b string) (v Verdict, n int) {
 	switch {
 	case diff > 0:
 		return Different, n
-	case same > 0 && n >= compareAll:
+	case same >= compareGroups && n >= compareAll:
 		return SameNumbering, n
 	}
 	return Undecided, n
