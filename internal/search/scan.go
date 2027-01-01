@@ -13,8 +13,10 @@ import (
 )
 
 // FetchFunc reads the lines of articles first..last in ascending order and calls line for
-// each. It returns nil when the whole range has been read. It must stop soon after ctx
-// is cancelled.
+// each. It returns nil when the whole range has been read and every line was passed to
+// line: one that drops lines (e.g. after ctx is cancelled) must return an error, since
+// the scan counts a nil range as read to its end. It must stop soon after ctx is
+// cancelled, and call line no more once it has returned.
 type FetchFunc func(ctx context.Context, first, last int, line func(num int, value []byte)) error
 
 // unskipped: the parts of a..b outside the skipped ranges, ascending.

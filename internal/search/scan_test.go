@@ -456,6 +456,42 @@ func TestScanDeadRange(t *testing.T) {
 	}
 }
 
+// TestScanDeadRangeAfterSome: a range that answers its first articles and then nothing
+// (on every copy) is given up with what it delivered: the rest counts as failed, not as
+// read. Its copies end cut (ctx cancelled), and a cut copy counts only what it delivered.
+func TestScanDeadRangeAfterSome(t *testing.T) {
+	fetch := func(ctx context.Context, first, last int, line func(int, []byte)) error {
+		for n := first; n <= last; n++ {
+			if n > 2300 && n <= 3000 {
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			line(n, []byte(fmt.Sprintf("subject %d", n)))
+		}
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	got := map[int]int{}
+	o := quick(ScanOptions{First: 1, Last: 10_000, Chunk: 1000, Workers: 3, DeadAfter: 150 * time.Millisecond})
+	st, err := Scan(ctx, o, fetch, func(n int, _ []byte) bool { got[n]++; return false })
+	if ctx.Err() != nil || err != nil {
+		t.Fatalf("err %v, ctx %v, %+v", err, ctx.Err(), st)
+	}
+	for n := 1; n <= 10_000; n++ {
+		want := 1
+		if n > 2300 && n <= 3000 {
+			want = 0
+		}
+		if got[n] != want {
+			t.Fatalf("article %d delivered %d times", n, got[n])
+		}
+	}
+	if st.FailedArticles != 700 || st.Dead == 0 {
+		t.Fatalf("failed articles %d, want the 700 never delivered (%+v)", st.FailedArticles, st)
+	}
+}
+
 // TestScanDeadAfter: a range that never answers is given up after DeadAfter, not after
 // every copy's stall timeout (here 2 s each).
 func TestScanDeadAfter(t *testing.T) {
@@ -814,5 +850,84 @@ func TestScanHedgesInPostArea(t *testing.T) {
 		if area && (got.Load() != 300 || took > 2*time.Second) || !area && took < 2500*time.Millisecond {
 			t.Fatalf("area %v: post lines %d after %s", area, got.Load(), took)
 		}
+	}
+}
+
+// TestScanChurn: under random faults, copies hang, fail, break off, run slowly and are cut
+// and replaced all the time, and every article still comes exactly once. A copy that is
+// cut must not count articles it did not deliver (one scanner lost whole segments so).
+// Ranges are not given up here (no dead range: a range's third copy goes well): an
+// article not delivered would be lost silently.
+func TestScanChurn(t *testing.T) {
+	for seed := 1; seed <= 16; seed++ {
+		t.Run(fmt.Sprint(seed), func(t *testing.T) {
+			var req, budget atomic.Int64
+			budget.Store(80)
+			// fault: whether this request misbehaves in a given way (a fixed pseudo-random
+			// choice per request and salt), and where in its range
+			type pick struct {
+				on bool
+				at int
+			}
+			var picks sync.Map // "first-last-call" -> map[salt]pick
+			fault := func(first, last, call, salt, per1000 int) pick {
+				if call >= 3 {
+					return pick{} // the third copy of a range goes well: MaxCopies 3 is never all stuck
+				}
+				key := fmt.Sprint(first, "-", last, "-", call)
+				v, ok := picks.Load(key)
+				if !ok {
+					n := req.Add(1)
+					m := map[int]pick{}
+					for s := 1; s <= 4; s++ {
+						h := uint64(seed)*0x9E3779B97F4A7C15 ^ uint64(n)*0xBF58476D1CE4E5B9 ^ uint64(s)*0x94D049BB133111EB
+						h ^= h >> 31
+						h *= 0xD6E8FEB86659FD93
+						h ^= h >> 29
+						m[s] = pick{at: first + int(h>>10)%(last-first+1), on: int(h%1000) < []int{0, 70, 110, 110, 150}[s]}
+					}
+					// at most one fault per request, and only while the budget lasts
+					for s := 1; s <= 4; s++ {
+						if m[s].on {
+							if budget.Add(-1) < 0 {
+								m[s] = pick{}
+							}
+							for o := s + 1; o <= 4; o++ {
+								m[o] = pick{}
+							}
+							break
+						}
+					}
+					v, _ = picks.LoadOrStore(key, m)
+				}
+				return v.(map[int]pick)[salt]
+			}
+			f := &fake{
+				missing: func(n int) bool { return n%113 == 0 || (seed%3 == 0 && n >= 7000 && n < 7400) },
+				failAt:  func(first, last, call int) bool { return fault(first, last, call, 1, 0).on },
+				hangAt: func(first, last, call int) int {
+					if p := fault(first, last, call, 2, 0); p.on {
+						return p.at
+					}
+					return -1
+				},
+				errAfter: func(first, last, call int) int {
+					if p := fault(first, last, call, 3, 0); p.on {
+						return p.at
+					}
+					return -1
+				},
+				slow: func(first, last, call int) time.Duration {
+					if fault(first, last, call, 4, 0).on {
+						return 200 * time.Microsecond
+					}
+					return 0
+				},
+			}
+			o := quick(ScanOptions{First: 1, Last: 30_000, Chunk: 500, Workers: 8, Center: 1 + seed*1800,
+				DeadAfter: time.Minute, Retries: 20, MaxCopies: 3})
+			st := run(t, o, f)
+			t.Logf("requests %d, faults %d, copies %d, hedges %d, split %d", f.requests.Load(), 80-max(0, budget.Load()), st.Copies, st.Hedges, st.Split)
+		})
 	}
 }
