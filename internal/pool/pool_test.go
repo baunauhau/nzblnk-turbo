@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -196,6 +197,28 @@ func TestAbortGrace(t *testing.T) {
 	start := time.Now()
 	get(t, p, "alt.binaries.a")
 	if d := time.Since(start); d > time.Second {
+		t.Fatalf("place given free only after %v", d)
+	}
+}
+
+// A connection the server ended (closed it) frees its place at once: the server no longer
+// counts it, unlike one we cut.
+func TestEndedFreesAtOnce(t *testing.T) {
+	var hang atomic.Bool
+	p, _ := newPool(t, 0, 1, testkit.Faults{Hangup: func(cmd string) bool { return cmd == "DATE" && hang.Load() }}, func(c *Config) { c.AbortGrace = time.Minute })
+	c := get(t, p, "alt.binaries.a")
+	hang.Store(true)
+	if _, err := c.Date(); err == nil {
+		t.Fatal("no error after the server hung up")
+	}
+	hang.Store(false)
+	if !c.Ended() {
+		t.Fatal("not seen as ended by the server")
+	}
+	p.Discard(c)
+	start := time.Now()
+	get(t, p, "alt.binaries.a")
+	if d := time.Since(start); d > 2*time.Second {
 		t.Fatalf("place given free only after %v", d)
 	}
 }

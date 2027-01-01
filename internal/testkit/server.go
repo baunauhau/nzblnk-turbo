@@ -94,6 +94,9 @@ type Faults struct {
 	// Silent, if set, may leave a command unanswered: the server sends nothing more on
 	// that connection, as when it dies in the middle (the client must not wait forever).
 	Silent func(cmd string) bool
+	// Hangup, if set, may close the connection instead of answering a command (the server
+	// ends it: it no longer counts it, CutLinger or not).
+	Hangup func(cmd string) bool
 }
 
 // Options configure a Server.
@@ -244,6 +247,10 @@ func (x *session) run() {
 			x.s.counts[cmd+" "+f[1]]++
 		}
 		x.s.mu.Unlock()
+		if fn := x.s.opts.Faults.Hangup; fn != nil && fn(cmd) {
+			x.quit = true // (ended by the server: not a cut that lingers)
+			return
+		}
 		if fn := x.s.opts.Faults.Silent; fn != nil && fn(cmd) {
 			io.Copy(io.Discard, x.r) // until the client closes
 			return

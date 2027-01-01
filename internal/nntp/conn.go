@@ -83,6 +83,7 @@ type Conn struct {
 	counter      *atomic.Int64
 	aborted      atomic.Bool
 	broken       bool
+	ended        bool // broken by the server (it closed or reset the connection)
 	closeOnce    sync.Once
 	timeout      time.Duration // CommandTimeout
 	// noSum: the checksums of compressed answers are skipped, not computed (with TLS,
@@ -235,6 +236,10 @@ func (c *Conn) Close() error {
 	return err
 }
 
+// Ended reports whether the server ended the connection (closed or reset it): it no longer
+// counts it, unlike one we cut or that timed out.
+func (c *Conn) Ended() bool { return c.ended && !c.aborted.Load() }
+
 // Usable reports whether further requests may be sent.
 func (c *Conn) Usable() bool { return !c.aborted.Load() && !c.broken }
 
@@ -243,6 +248,9 @@ func (c *Conn) fail(err error) error {
 		return ErrAborted
 	}
 	c.broken = true
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) {
+		c.ended = true
+	}
 	if errors.Is(err, ErrBroken) {
 		return err
 	}

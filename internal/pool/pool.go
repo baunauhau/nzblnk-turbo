@@ -292,15 +292,17 @@ func (p *Pool) KeepOnCancel() bool {
 }
 
 // Discard closes a connection that must not be reused (aborted, broken, out of sync).
-// Its place is given free after AbortGrace.
+// Its place is given free after AbortGrace, at once when the server ended it (it no longer
+// counts it).
 func (p *Pool) Discard(c *nntp.Conn) {
+	ended := c.Ended()
 	c.Abort()
 	p.mu.Lock()
 	delete(p.expires, c)
 	p.stats.Discarded++
 	p.lastCut = time.Now()
 	p.mu.Unlock()
-	if p.cfg.AbortGrace > 0 {
+	if p.cfg.AbortGrace > 0 && !ended {
 		time.AfterFunc(p.cfg.AbortGrace, p.release)
 		return
 	}
