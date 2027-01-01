@@ -64,7 +64,8 @@ func (m *Matcher) Match(subject []byte) bool {
 // Completeness tracks whether hits already form a complete post, judged by the counters
 // in their subjects ([file/files] and (segment/segments)). Not safe for concurrent use.
 type Completeness struct {
-	posts map[string]*postFiles
+	posts  map[string]*postFiles
+	parsed subjectCache
 }
 
 type postFiles struct {
@@ -83,7 +84,7 @@ func NewCompleteness() *Completeness { return &Completeness{posts: map[string]*p
 // Add records one hit. A post without the file counter ([n/N]) is kept as well, with
 // totalFiles 0: Complete cannot judge it, Uncounted can.
 func (c *Completeness) Add(subject string) {
-	s := ParseSubject(subject)
+	s := c.parsed.parse(subject)
 	if s.TotalSegments == 0 {
 		return
 	}

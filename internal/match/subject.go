@@ -125,3 +125,73 @@ func namedMatches(re *regexp.Regexp, s string) []map[string]string {
 	}
 	return out
 }
+
+// subjectCache parses the segments of one file once: they differ only in the segment
+// number of the last "(n/m)". The subject with "(1/" there is parsed once (and with "(2/"
+// to see that the number lands in Segment and nowhere else); every other segment then takes
+// that result with its own number. A subject where that does not hold is parsed in full.
+type subjectCache struct {
+	m map[string]*Subject // nil: parse in full
+}
+
+const subjectCacheMax = 50_000
+
+func (c *subjectCache) parse(s string) Subject {
+	t := strings.TrimSpace(s)
+	a, b, n, ok := lastSegment(t)
+	if !ok || n == 0 {
+		return ParseSubject(s)
+	}
+	key := t[:a] + "\x00" + t[b:]
+	if c.m == nil {
+		c.m = map[string]*Subject{}
+	}
+	tp, seen := c.m[key]
+	if !seen {
+		one, two := ParseSubject(t[:a]+"1"+t[b:]), ParseSubject(t[:a]+"2"+t[b:])
+		if one.Segment == 1 && two.Segment == 2 {
+			two.Segment, two.Subject = 1, one.Subject
+			if two == one {
+				tp = &one
+			}
+		}
+		if len(c.m) >= subjectCacheMax {
+			clear(c.m)
+		}
+		c.m[key] = tp
+	}
+	if tp == nil {
+		return ParseSubject(s)
+	}
+	out := *tp
+	out.Subject, out.Segment = t, n
+	return out
+}
+
+// lastSegment: the digits of n in the last "(n/m)" of s (s[a:b]) and their value.
+func lastSegment(s string) (a, b, n int, ok bool) {
+	for end := len(s); end > 0; {
+		k := strings.LastIndexByte(s[:end], '(')
+		if k < 0 {
+			return 0, 0, 0, false
+		}
+		end = k
+		i := k + 1
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+		if i == k+1 || i-k-1 > 9 || i >= len(s) || s[i] != '/' {
+			continue
+		}
+		j := i + 1
+		for j < len(s) && s[j] >= '0' && s[j] <= '9' {
+			j++
+		}
+		if j == i+1 || j >= len(s) || s[j] != ')' {
+			continue
+		}
+		v, _ := strconv.Atoi(s[k+1 : i])
+		return k + 1, i, v, true
+	}
+	return 0, 0, 0, false
+}
