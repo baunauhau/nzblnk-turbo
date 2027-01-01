@@ -40,9 +40,9 @@ type Request struct {
 	// AfterCenter: the post begins at Center or after it (the local index saw its first
 	// name then): the scan reads backwards at a quarter of the pace (Center is an estimate
 	// from dates) and the margin before a post without a file count is the least.
-	// AfterSlack articles before Center are still read at full pace: the minute the index
-	// keeps and the date lookup place the post's first article up to ~2 minutes late
-	// (measured 2026-12-30).
+	// AfterSlack articles before Center are still read at full pace, outward from Center as
+	// the articles after it: the minute the index keeps and the date lookup place the
+	// post's first article up to ~2 minutes late (measured 2026-12-30).
 	AfterCenter bool
 	AfterSlack  int
 	// Also (0 = none): a second start, read outward from at the same pace in time as Center
@@ -170,12 +170,18 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (res Result, err err
 		}
 		o.IsHit = func(n int) bool { _, ok := hits[n]; return ok } // (the sink just put it there)
 	}
-	if c := req.Center - max(req.AfterSlack, 0); req.AfterCenter && o.Rank == nil && req.Center > 0 {
+	if c, slack := req.Center, max(req.AfterSlack, 0); req.AfterCenter && o.Rank == nil && c > 0 {
+		// outward from Center at full pace, AfterSlack articles back as well; before that at
+		// a quarter of the pace. (Not from Center-AfterSlack on: on a busy group 3 minutes
+		// are 600,000 articles, all read before the post right after Center, live 2026-12-30.)
 		o.Rank = func(lo, hi int) float64 {
-			if d := (lo+hi)/2 - c; d < 0 {
-				return float64(-d) * backPace
-			} else {
+			switch d := (lo+hi)/2 - c; {
+			case d >= 0:
 				return float64(d)
+			case -d <= slack:
+				return float64(-d)
+			default:
+				return float64(slack) + float64(-d-slack)*backPace
 			}
 		}
 	}

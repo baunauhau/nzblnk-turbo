@@ -426,6 +426,10 @@ func TestSearchAfterCenter(t *testing.T) {
 		// at full pace
 		{center - 11_000, true, 0, 45_000, 50, 0},
 		{center - 11_000, true, 35_000, 0, 50, 20_000},
+		// a busy group: 3 minutes are 400,000 articles. The post 100,000 after Center (the
+		// index minute) is read from Center on, not after the whole slack before it
+		{center + 100_000, true, 500_000, 0, 0, 400_000}, // 830,000 before
+		{center - 100_000, true, 300_000, 0, 0, 400_000}, // 583,000 before
 	} {
 		step := tc.step
 		if step == 0 {
