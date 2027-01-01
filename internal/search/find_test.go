@@ -630,3 +630,47 @@ func TestFindParallelGroups(t *testing.T) {
 		}
 	}
 }
+
+// TestFindParallelRestarts: groups at the same time; the small one finds the post
+// incomplete while the big one still scans its whole window without a hit: the big one
+// stops and is searched again only in the post's time span, where the rest is.
+func TestFindParallelRestarts(t *testing.T) {
+	old := restartSize
+	restartSize = 10_000
+	defer func() { restartSize = old }()
+	big := crossGroup("alt.binaries.big", 2_000_000, 500*time.Millisecond, 3, nil)
+	small := crossGroup("alt.binaries.small", 200_000, 5*time.Second, 1, func(file, _ int) bool { return file == 3 })
+	var narrowed sync.Once
+	var bigFirst time.Time
+	slow := func(group, cmd string, _, _ int) time.Duration {
+		if strings.Contains(cmd, "Date") || !(strings.Contains(cmd, "HDR") || strings.Contains(cmd, "OVER")) {
+			return 0
+		}
+		switch group {
+		case small.Name:
+			return 1500 * time.Millisecond
+		case big.Name:
+			narrowed.Do(func() { bigFirst = time.Now() })
+			return 3 * time.Second // (no answer before the small group ends)
+		}
+		return 0
+	}
+	s := testkit.Start(t, testkit.Options{Groups: []testkit.Group{big, small}, MaxConns: 16, Faults: testkit.Faults{DelayFor: slow}})
+	p := pool.New(pool.Config{NNTP: nntp.Config{Addr: s.Addr(), Compress: true}, MaxConns: 16})
+	t.Cleanup(p.Close)
+	req, log := findReq(big.Name, small.Name)
+	req.ParallelGroups = true
+	req.scan.HedgeAfter = 10 * time.Second
+	res, err := Find(context.Background(), p, req)
+	all := strings.Join(*log, "\n")
+	if err != nil || !res.Complete {
+		t.Fatalf("complete %v, err %v\n%s", res.Complete, err, all)
+	}
+	if bigFirst.IsZero() || !strings.Contains(all, "searching "+big.Name+" only from") {
+		t.Fatalf("the big group was not searched again in the narrower window:\n%s", all)
+	}
+	last := res.Groups[len(res.Groups)-1]
+	if last.Plan.Group != big.Name || last.Plan.Size() > 3*3600*2+20_000 {
+		t.Fatalf("last group %s, %d articles\n%s", last.Plan.Group, last.Plan.Size(), all)
+	}
+}

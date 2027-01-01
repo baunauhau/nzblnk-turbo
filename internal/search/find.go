@@ -340,7 +340,7 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 			gr.Result, gr.Err = Search(rctx, p, again)
 		}
 		if rctx.Err() != nil && ctx.Err() == nil {
-			return gr, false // stopped: another group has the whole post
+			return gr, false // stopped: another group has the whole post, or a narrower window comes
 		}
 		rmu.Lock()
 		defer rmu.Unlock()
@@ -605,6 +605,7 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 	// next takes the next group off order and makes its plan (narrowed to the post's time
 	// once one was found incomplete); ok false: none to search (a failed lookup is noted).
 	// wait false: only a group whose turn is certain now, else none.
+	lastIndex := -1 // the group of the plan next gave out last
 	next := func(wait bool) (plan Plan, last, ok bool, err error) {
 		if len(order) == 0 {
 			return plan, false, false, nil
@@ -657,10 +658,25 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 				plan = nw
 			}
 		}
+		lastIndex = i
 		return plan, len(order) == 0, true, nil
 	}
 	if (req.ParallelGroups || parallelGroups) && len(order) > 1 {
-		return findShared(ctx, req.Workers, &out, &rmu, func() int { return len(order) }, next, run)
+		sh := shared{
+			left: func() int { return len(order) },
+			next: func(wait bool) (Plan, int, bool, bool, error) {
+				plan, last, ok, err := next(wait)
+				return plan, lastIndex, last, ok, err
+			},
+			run:     run,
+			requeue: func(i int) { order = append(order, i) },
+			spanKnown: func() bool {
+				rmu.Lock()
+				defer rmu.Unlock()
+				return postSpan != nil
+			},
+		}
+		return findShared(ctx, req.Workers, &out, &rmu, sh)
 	}
 	for len(order) > 0 {
 		if ctx.Err() != nil {
@@ -1158,35 +1174,63 @@ func phases(plan Plan, r Result, total time.Duration) string {
 	return b.String()
 }
 
-// findShared searches the groups next gives at the same time, sharing workers connections
-// (ConnShare): the next group starts when the running ones leave connections spare; a group
-// that finds the whole post (run says done) stops the others.
-func findShared(ctx context.Context, workers int, out *FindResult, rmu *sync.Mutex, left func() int,
-	next func(wait bool) (Plan, bool, bool, error),
-	run func(context.Context, Plan, bool, *ShareLane) (GroupResult, bool)) (FindResult, error) {
+// restartSize: a scan of more articles than this that found nothing yet is started again in
+// the narrower window once another group shows when the post was made (the fork's 87fa7ed;
+// a variable for tests)
+var restartSize = 1_000_000
+
+// shared: what findShared needs of Find
+type shared struct {
+	left func() int
+	// next: the next group's plan and index (ok false: none now)
+	next func(wait bool) (plan Plan, i int, last, ok bool, err error)
+	run  func(context.Context, Plan, bool, *ShareLane) (GroupResult, bool)
+	// requeue puts a group back to be searched again (in the narrower window)
+	requeue func(i int)
+	// spanKnown: a group found the post incomplete, so its time is known
+	spanKnown func() bool
+}
+
+// findShared searches the groups sh.next gives at the same time, sharing workers
+// connections (ConnShare): the next group starts when the running ones leave connections
+// spare; a group that finds the whole post (run says done) stops the others. Once the
+// post's time is known (found incomplete), a large scan that found nothing yet stops and is
+// searched again in the narrower window: it can only be there.
+func findShared(ctx context.Context, workers int, out *FindResult, rmu *sync.Mutex, sh shared) (FindResult, error) {
 	share := NewConnShare(workers)
-	type ended struct{ done bool }
+	type scan struct {
+		i         int
+		size      int
+		lane      *ShareLane
+		cancel    context.CancelFunc
+		restarted bool
+	}
+	type ended struct {
+		sc   *scan
+		done bool
+	}
 	endc := make(chan ended)
-	var cancels []context.CancelFunc
-	running := 0
+	running := map[*scan]bool{}
 	stopAll := func() {
-		for _, c := range cancels {
-			c()
+		for sc := range running {
+			sc.cancel()
 		}
-		for ; running > 0; running-- {
+		for range running {
 			<-endc
 		}
+		clear(running)
 	}
-	start := func(plan Plan, last bool) {
+	spanSeen := false
+	start := func(plan Plan, i int, last bool) {
 		lane := share.Lane()
-		share.SetMore(left() > 0)
+		share.SetMore(sh.left() > 0)
 		rctx, cancel := context.WithCancel(ctx)
-		cancels = append(cancels, cancel)
-		running++
+		sc := &scan{i: i, size: plan.Size(), lane: lane, cancel: cancel}
+		running[sc] = true
 		go func() {
-			_, done := run(rctx, plan, last, lane)
+			_, done := sh.run(rctx, plan, last, lane)
 			lane.End()
-			endc <- ended{done}
+			endc <- ended{sc, done}
 		}()
 	}
 	snapshot := func() FindResult {
@@ -1199,29 +1243,43 @@ func findShared(ctx context.Context, workers int, out *FindResult, rmu *sync.Mut
 			stopAll()
 			return snapshot(), ctx.Err()
 		}
-		if running == 0 || left() > 0 && share.Spare() {
-			if left() == 0 {
+		if len(running) == 0 || sh.left() > 0 && share.Spare() {
+			if sh.left() == 0 {
 				return snapshot(), nil
 			}
-			plan, last, ok, err := next(running == 0)
+			plan, i, last, ok, err := sh.next(len(running) == 0)
 			if err != nil {
 				stopAll()
 				return snapshot(), err
 			}
 			if ok {
-				start(plan, last && running == 0)
+				start(plan, i, last && len(running) == 0)
 				continue
 			}
-			if running == 0 {
+			if len(running) == 0 {
 				continue // (a failed lookup: the next one)
 			}
 		}
 		select {
 		case e := <-endc:
-			running--
+			delete(running, e.sc)
+			e.sc.cancel()
 			if e.done {
 				stopAll()
 				return snapshot(), nil
+			}
+			if e.sc.restarted {
+				sh.requeue(e.sc.i)
+				continue
+			}
+			if !spanSeen && sh.spanKnown() {
+				spanSeen = true
+				for sc := range running {
+					if sc.size > restartSize && !sc.lane.Hit() {
+						sc.restarted = true
+						sc.cancel()
+					}
+				}
 			}
 		case <-time.After(4 * shareGate):
 		case <-ctx.Done():
