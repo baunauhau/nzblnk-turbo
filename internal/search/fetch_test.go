@@ -60,3 +60,21 @@ func TestPoolHeadersDrains(t *testing.T) {
 		t.Fatalf("stopped: err %v, %d lines, %+v", err, n, st)
 	}
 }
+
+// A server that answers beyond the range asked for: only the lines of the range count
+// (Subject and overview reads alike).
+func TestFetchDropsLinesOutside(t *testing.T) {
+	g := testkit.Group{Name: "a.b.beyond", First: 1, Last: 1000}
+	s := testkit.Start(t, testkit.Options{Groups: []testkit.Group{g}, Faults: testkit.Faults{Beyond: 50}})
+	p := pool.New(pool.Config{NNTP: nntp.Config{Addr: s.Addr()}, MaxConns: 2})
+	t.Cleanup(p.Close)
+	for name, fetch := range map[string]FetchFunc{"headers": PoolHeaders(p, g.Name, 5*time.Second), "overview": PoolOverview(p, g.Name, 5*time.Second)} {
+		var got []int
+		if err := fetch(context.Background(), 100, 199, func(n int, _ []byte) { got = append(got, n) }); err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 100 || got[0] != 100 || got[99] != 199 {
+			t.Fatalf("%s: %d lines, %v .. %v", name, len(got), got[0], got[len(got)-1])
+		}
+	}
+}

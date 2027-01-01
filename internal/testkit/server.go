@@ -97,6 +97,9 @@ type Faults struct {
 	// Hangup, if set, may close the connection instead of answering a command (the server
 	// ends it: it no longer counts it, CutLinger or not).
 	Hangup func(cmd string) bool
+	// Beyond: a range answer goes on for this many articles after the range (as servers
+	// that answer a range without articles with the next ones after it)
+	Beyond int
 }
 
 // Options configure a Server.
@@ -484,7 +487,7 @@ func (x *session) ranged(cmd string, args []string) bool {
 		stallAfter, stall = f(kind, first, last)
 		stall = stall && stallAfter >= 0 && stallAfter <= last-first
 	}
-	for n := first; n <= last; n++ {
+	for n := first; n <= min(last+x.s.opts.Faults.Beyond, x.group.Last); n++ {
 		if stall && n-first == stallAfter {
 			break
 		}
