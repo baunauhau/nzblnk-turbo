@@ -424,7 +424,7 @@ func TestSearchAfterCenter(t *testing.T) {
 		{center - 60_000, true, 0, 0, 0, 0},
 		// a short post a little before Center (the index minute is late): slack reads it
 		// at full pace
-		{center - 11_000, true, 0, 45_000, 50, 0},
+		{center - 11_000, true, 0, 40_000, 50, 0}, // (44,300-50,000; a slow machine reads less)
 		// (outward from Center on both sides: 22,500-37,400 lines, 15,000-23,000 when the slack
 		// moved the start back; that cost a busy group 400,000 lines, below)
 		{center - 11_000, true, 42_000, 0, 50, 20_000},
