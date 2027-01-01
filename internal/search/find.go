@@ -24,6 +24,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -110,8 +111,11 @@ type Plan struct {
 	// Whole: the window is the whole group.
 	AtStart, Whole bool
 	Oldest         time.Time
-	err            error
-	lazy           bool // not planned yet
+	// DateTime: how long the date lookup took (0: the window came from the cache or the
+	// local index without one)
+	DateTime time.Duration
+	err      error
+	lazy     bool // not planned yet
 }
 
 // Size is the number of articles in the plan.
@@ -292,6 +296,11 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 			detail("%s: also starting at %d", plan.Group, plan.Also)
 		}
 		sreq.scan.Trace = req.Detail != nil // every request in the debug log
+		if req.Detail != nil {
+			group := plan.Group
+			sreq.scan.Watchdog = scanWatchdog
+			sreq.scan.OnStall = func(report string) { req.Detail(fmt.Sprintf("%s: %s", group, report)) }
+		}
 		if d, ok := req.Done[plan.Group]; ok {
 			sreq.Skip, sreq.Known = [2]int{d.First, d.Last}, d.Hits
 			logf("%s: %s articles were read before: only the rest", plan.Group, count(d.Last-d.First+1))
@@ -336,6 +345,7 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 				plan.Center, r.HitLow, r.HitHigh, r.ReadToFirst, r.FirstAfter.Round(time.Millisecond), r.ReadToComplete, r.CompleteAfter.Round(time.Millisecond)))
 		}
 		if req.Detail != nil {
+			req.Detail(phases(plan, gr.Result, time.Since(t0)))
 			s := gr.Result.Subjects
 			req.Detail(fmt.Sprintf("%s: request times: chunks %s; probes %s", plan.Group, quantiles(s.ChunkTimes), quantiles(s.ProbeTimes)))
 			if len(gr.Result.Matched) > 0 {
@@ -665,6 +675,7 @@ func planGroup(ctx context.Context, p *pool.Pool, req FindRequest, group string,
 		targets = append(targets, req.Also)
 	}
 	res, err := Dates(ctx, p, o, targets)
+	pl.DateTime = time.Since(t0)
 	if req.Detail != nil {
 		req.Detail(fmt.Sprintf("dates %s: %s, %d probes (%d checks, %d map), err %v", group,
 			time.Since(t0).Round(time.Millisecond), st.Probes, st.Checks, st.Map, err))
@@ -1056,4 +1067,40 @@ func count(n int) string {
 	default:
 		return fmt.Sprintf("%.2f G", f/1e9)
 	}
+}
+
+// scanWatchdog: in the debug log, a scan where nothing was sent, ended or read for this
+// long reports its state and ends (longer than a request's stall timeout, 20 s)
+const scanWatchdog = 45 * time.Second
+
+// phases is the debug line with the time of each phase of a group's search: the date
+// lookup, the first hit (probing and scanning), the last hit (or the post complete), the
+// end of the scan, and the overview lines of the post's articles.
+func phases(plan Plan, r Result, total time.Duration) string {
+	d := func(t time.Duration) string { return t.Round(10 * time.Millisecond).String() }
+	var b strings.Builder
+	fmt.Fprintf(&b, "phases %s: dates ", plan.Group)
+	if plan.DateTime > 0 {
+		b.WriteString(d(plan.DateTime))
+	} else {
+		b.WriteString("none (cache or local index)")
+	}
+	if r.ReadToFirst > 0 {
+		fmt.Fprintf(&b, "; first hit %s", d(r.FirstAfter))
+		if s := r.Subjects; s.ProbeHit > 0 {
+			fmt.Fprintf(&b, " (a probe hit after %s)", d(s.ProbeHitAfter))
+		}
+		fmt.Fprintf(&b, "; last hit %s", d(r.LastHitAfter))
+		if r.CompleteAfter > 0 {
+			fmt.Fprintf(&b, ", complete at %s", d(r.CompleteAfter))
+		}
+	} else {
+		b.WriteString("; no hit")
+	}
+	fmt.Fprintf(&b, "; scan ended %s", d(r.SubjectTime))
+	if r.ReadToFirst > 0 {
+		fmt.Fprintf(&b, " (%s after the last hit)", d(r.SubjectTime-r.LastHitAfter))
+	}
+	fmt.Fprintf(&b, "; overviews of the post %s; group %s", d(r.OverviewTime), d(total))
+	return b.String()
 }

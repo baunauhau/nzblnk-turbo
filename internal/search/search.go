@@ -98,6 +98,7 @@ type Result struct {
 	// order of the search was, apart from how fast the server answered
 	ReadToFirst, ReadToComplete int
 	FirstAfter, CompleteAfter   time.Duration
+	LastHitAfter                time.Duration // when the scan's last hit came
 	HitLow, HitHigh             int
 	// Matched: every hit (article -> subject), Known included
 	Matched map[int]string
@@ -496,6 +497,7 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (res Result, err err
 			res.ReadToFirst, res.FirstAfter, res.HitLow, res.HitHigh = read, time.Since(t0), n, n
 		}
 		res.HitLow, res.HitHigh = min(res.HitLow, n), max(res.HitHigh, n)
+		res.LastHitAfter = time.Since(t0)
 		if complete && res.ReadToComplete == 0 {
 			res.ReadToComplete, res.CompleteAfter = read, time.Since(t0)
 		}

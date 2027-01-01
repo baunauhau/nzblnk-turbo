@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -116,6 +118,12 @@ type ScanOptions struct {
 	// with ErrServerDown (default 60 s; < 0 = never). Answers that no retry can change (login
 	// refused, no such group, command unknown) end it at once.
 	Outage time.Duration
+	// Watchdog (for the debug log): when for this long no request was sent, none ended and
+	// none got data, the scan is stuck: OnStall gets its state and the stacks of all
+	// goroutines, and the scan ends with ErrScanStalled (0 = off). It must be longer than a
+	// request's stall timeout, which ends a request that gets nothing.
+	Watchdog time.Duration
+	OnStall  func(report string)
 
 	// Battleship probing: before scanning outward, workers read ProbeWindow lines at each
 	// of Probes (a coarse grid first, then finer ones). Large posts span many articles, so
@@ -258,6 +266,9 @@ func traceResult(err error) byte {
 
 // ErrScanFailed: more than half of the chunks were given up.
 var ErrScanFailed = errors.New("search: most of the range could not be read")
+
+// ErrScanStalled: nothing happened for ScanOptions.Watchdog (a bug: see OnStall's report).
+var ErrScanStalled = errors.New("search: the scan stalled")
 
 // ErrServerDown: no request got any data for ScanOptions.Outage.
 var ErrServerDown = errors.New("search: the server answered nothing")
@@ -472,9 +483,13 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 		pauseUntil time.Time     // an outage: nothing new is sent before this
 		pause      time.Duration
 		probeAgain []int // probes lost to an outage, sent again first
+
+		busy     int     // requests and side jobs out (the watchdog)
+		lastMove = start // the last time one was sent, ended or got data
 	)
 	signal := func() { close(changed); changed = make(chan struct{}) } // holds mu
-	gotData := func(t time.Time) { lastOK, pause = t, 0 }              // holds mu
+	gotData := func(t time.Time) { lastOK, pause, lastMove = t, 0, t } // holds mu
+	track := func(d int) { busy += d; lastMove = time.Now() }          // holds mu
 	// outage tells whether a request sent at sent failed because the server or the line is
 	// down rather than its range: no request got data since it was sent, and the server
 	// did not deliver an article it delivered before in the last 2 s either (asked in the
@@ -487,11 +502,13 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 		}
 		if good > 0 && !checking {
 			checking = true
+			track(1)
 			go func(n int) {
 				got := false
 				err := fetch(ctx, n, n, func(int, []byte) { got = true })
 				mu.Lock()
 				checking = false
+				track(-1)
 				if got || err == nil {
 					aliveAt = time.Now()     // the server answers: the next failures count,
 					pauseUntil = time.Time{} // and there is no need to wait
@@ -718,6 +735,9 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 			}
 		}
 		hit, got := 0, false
+		mu.Lock()
+		track(1)
+		mu.Unlock()
 		sent := time.Now()
 		var firstAt time.Time
 		lines := 0
@@ -733,6 +753,7 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 			}
 		})
 		mu.Lock()
+		track(-1)
 		if opts.Trace {
 			r := TraceReq{Kind: 'p', From: p, To: min(p+w-1, opts.Last), Sent: sent.Sub(start), Done: time.Since(sent), Lines: lines}
 			if !firstAt.IsZero() {
@@ -813,8 +834,12 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 				return
 			}
 			if job != nil {
+				track(1)
 				mu.Unlock()
 				job(ctx)
+				mu.Lock()
+				track(-1)
+				mu.Unlock()
 				continue
 			}
 			if c == nil {
@@ -839,6 +864,7 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 			case c.sent > 1:
 				kind = 'h'
 			}
+			track(1)
 			mu.Unlock()
 
 			sent := time.Now()
@@ -897,6 +923,7 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 			cancel()
 
 			mu.Lock()
+			track(-1)
 			if opts.Trace {
 				r := TraceReq{Kind: kind, From: from, To: c.last, Sent: sent.Sub(start), Done: time.Since(sent), Lines: lines}
 				if !firstAt.IsZero() {
@@ -1018,6 +1045,84 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 				case <-over:
 					return
 				}
+			}
+		}()
+	}
+	if opts.Watchdog > 0 {
+		// the state as the workers see it (holds mu)
+		state := func() string {
+			var b strings.Builder
+			now := time.Now()
+			ago := func(t time.Time) string {
+				if t.IsZero() {
+					return "never"
+				}
+				return now.Sub(t).Round(time.Millisecond).String() + " ago"
+			}
+			fmt.Fprintf(&b, "%d requests or jobs out, chunks %d of %d done (next %d), retry %d, lost %d, stopped %v, fatal %v, "+
+				"probing %d, probes %d of %d, probe done %v, pause %s (until %s), alive check out %v (alive %s), last data %s, dead after %s; open:",
+				busy, doneN, len(chunks), next, len(retry), len(lost), stopped, fatal,
+				probing, probeNext, len(opts.Probes), probeDone, pause, ago(pauseUntil), checking, ago(aliveAt), ago(lastOK), deadAfter)
+			shown := 0
+			for _, c := range chunks[:next] {
+				if c.done {
+					continue
+				}
+				if shown++; shown > 16 {
+					b.WriteString(" ...")
+					break
+				}
+				fmt.Fprintf(&b, " [%d-%d copies %d sent %d fails %d dead %v queued %v data %s]",
+					c.first, c.last, len(c.copies), c.sent, c.fails, c.dead, c.queued, ago(c.lastData))
+			}
+			return b.String()
+		}
+		stall := func(report string) {
+			buf := make([]byte, 1<<20)
+			buf = buf[:runtime.Stack(buf, true)]
+			if opts.OnStall != nil {
+				opts.OnStall(fmt.Sprintf("scan stalled (%s without a request sent, ended or getting data): %s\ngoroutines:\n%s",
+					opts.Watchdog, report, buf))
+			}
+		}
+		tick := time.NewTicker(min(opts.Watchdog/4, time.Second))
+		defer tick.Stop()
+		over := make(chan struct{})
+		defer close(over)
+		go func() {
+			var locked time.Time // since when the lock could not be had
+			for {
+				select {
+				case <-tick.C:
+				case <-over:
+					return
+				}
+				if !mu.TryLock() {
+					if locked.IsZero() {
+						locked = time.Now()
+					} else if time.Since(locked) > opts.Watchdog {
+						stall("the scan's lock is held") // nothing to end: the holder is stuck
+						return
+					}
+					continue
+				}
+				locked = time.Time{}
+				if time.Since(lastMove) <= opts.Watchdog {
+					mu.Unlock()
+					continue
+				}
+				report := state()
+				mu.Unlock()
+				stall(report)
+				mu.Lock()
+				if fatal == nil {
+					fatal = fmt.Errorf("%w for %s", ErrScanStalled, opts.Watchdog)
+				}
+				stopped = true
+				cancelAll()
+				signal()
+				mu.Unlock()
+				return
 			}
 		}()
 	}
