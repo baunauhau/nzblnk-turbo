@@ -591,3 +591,42 @@ func TestFindCovered(t *testing.T) {
 		t.Fatal(log)
 	}
 }
+
+// TestFindParallelGroups: the first group (the smaller window) answers every subject
+// request slowly and holds no post; with ParallelGroups the group with the post starts
+// next to it and is found long before the slow one ends; one after another it waits.
+func TestFindParallelGroups(t *testing.T) {
+	big := crossGroup("alt.binaries.big", 2_000_000, 500*time.Millisecond, 3, nil)
+	slowGroup := testkit.Group{Name: "alt.binaries.slow", First: 1, Last: 200_000, Article: func(n int) testkit.Article {
+		a := testkit.DefaultArticle(n)
+		a.Date = dateBase.Add(time.Duration(n) * 5 * time.Second)
+		return a
+	}}
+	const lag = 3 * time.Second
+	slow := func(group, cmd string, _, _ int) time.Duration {
+		if group == slowGroup.Name && !strings.Contains(cmd, "Date") && (strings.Contains(cmd, "HDR") || strings.Contains(cmd, "OVER")) {
+			return lag
+		}
+		return 0
+	}
+	for _, parallel := range []bool{false, true} {
+		s := testkit.Start(t, testkit.Options{Groups: []testkit.Group{big, slowGroup}, MaxConns: 16, Faults: testkit.Faults{DelayFor: slow}})
+		p := pool.New(pool.Config{NNTP: nntp.Config{Addr: s.Addr(), Compress: true}, MaxConns: 16})
+		req, log := findReq(slowGroup.Name, big.Name)
+		req.ParallelGroups = parallel
+		req.scan.HedgeAfter = 10 * time.Second // (no copies of the slow requests)
+		t0 := time.Now()
+		res, err := Find(context.Background(), p, req)
+		took := time.Since(t0)
+		p.Close()
+		if err != nil || !res.Complete {
+			t.Fatalf("parallel %v: complete %v, err %v\n%s", parallel, res.Complete, err, strings.Join(*log, "\n"))
+		}
+		switch {
+		case parallel && took >= lag:
+			t.Errorf("parallel: found after %s, want before the slow group's first answers (%s)\n%s", took, lag, strings.Join(*log, "\n"))
+		case !parallel && took < lag:
+			t.Errorf("one after another: found after %s, before the slow group could end", took)
+		}
+	}
+}

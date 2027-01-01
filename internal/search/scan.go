@@ -134,6 +134,9 @@ type ScanOptions struct {
 	// passed to the sink (the scan reads them again).
 	Probes      []int
 	ProbeCoarse int
+	// Lane (nil = every connection is this scan's): its place among the scans of other
+	// groups that run at the same time (ConnShare)
+	Lane        *ShareLane
 	ProbeWindow int // default 100
 	// ProbeWindowAt, if set, gives the lines read at a probe position (0 = ProbeWindow):
 	// e.g. a little more far from the date, where probes stand further apart
@@ -807,6 +810,29 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 		mu.Unlock()
 	}
 
+	// the connection share (opts.Lane): what this scan still has to send, and its samples
+	// (the coarse probe grid, or a small window's chunks) (hold mu)
+	sharePending := func(prober bool) bool {
+		return next < len(chunks) || len(retry) > 0 || prober && !probeDone && probeNext < len(opts.Probes)
+	}
+	shareSamples := func() int {
+		if len(opts.Probes) > 0 {
+			if probeDone {
+				return 0
+			}
+			return max(0, min(opts.ProbeCoarse, len(opts.Probes))-probeNext)
+		}
+		if len(chunks) <= sampleChunks {
+			return max(0, len(chunks)-next)
+		}
+		return 0
+	}
+	laneRelease := func() {
+		if opts.Lane != nil {
+			opts.Lane.release()
+		}
+	}
+
 	worker := func() {
 		prober := len(opts.Probes) > 0
 		for {
@@ -820,10 +846,21 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 				}
 				continue
 			}
+			// another group's turn: a short sleep (its end does not wake this scan)
+			if opts.Lane != nil && !opts.Lane.acquire(sharePending(prober), shareSamples()) {
+				mu.Unlock()
+				select {
+				case <-time.After(shareGate):
+				case <-ctx.Done():
+					return
+				}
+				continue
+			}
 			if prober {
 				if p, ok := nextProbe(); ok {
 					mu.Unlock()
 					runProbe(p)
+					laneRelease()
 					continue
 				}
 				prober = false
@@ -831,6 +868,7 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 			c, from, job, wait, over := pick()
 			if over {
 				mu.Unlock()
+				laneRelease()
 				return
 			}
 			if job != nil {
@@ -840,10 +878,12 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 				mu.Lock()
 				track(-1)
 				mu.Unlock()
+				laneRelease()
 				continue
 			}
 			if c == nil {
 				mu.Unlock()
+				laneRelease()
 				select {
 				case <-wait:
 				case <-time.After(opts.IdleHedge / 4):
@@ -1027,6 +1067,7 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 			}
 			signal()
 			mu.Unlock()
+			laneRelease()
 		}
 	}
 

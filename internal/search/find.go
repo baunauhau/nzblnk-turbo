@@ -88,6 +88,11 @@ type FindRequest struct {
 	Done map[string]Read
 	// Watch, if set, sees the date lookups and the scans (for a live display)
 	Watch Watcher
+	// ParallelGroups: the groups without an index hit are searched at the same time and
+	// share the connections (ConnShare): connections the running group has no work for go
+	// to the next, after shareSampleAfter up to half of them read its samples, and the
+	// group where the post shows up comes first. Off: one group after another.
+	ParallelGroups bool
 	// tuning for tests
 	scan ScanOptions
 	// set by Find for the date lookups: bounds of each window as it narrows, and a lower
@@ -269,7 +274,9 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 	var postSpan []time.Time
 	searched := make([]bool, n)
 	// run searches one plan; done reports that the whole search is over
-	run := func(plan Plan, last bool) (gr GroupResult, done bool) {
+	// rmu: the results, when groups run at the same time
+	var rmu sync.Mutex
+	run := func(rctx context.Context, plan Plan, last bool, lane *ShareLane) (gr GroupResult, done bool) {
 		gr = GroupResult{Plan: plan}
 		// lookups still running yield to the search while it runs: together a quarter of
 		// the connections, at least 4 each
@@ -296,6 +303,7 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 			detail("%s: also starting at %d", plan.Group, plan.Also)
 		}
 		sreq.scan.Trace = req.Detail != nil // every request in the debug log
+		sreq.scan.Lane = lane
 		if req.Detail != nil {
 			group := plan.Group
 			sreq.scan.Watchdog = scanWatchdog
@@ -321,16 +329,21 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 			sreq.Subjects, flush = req.Index.Collect(plan.Group)
 		}
 		t0 := time.Now()
-		gr.Result, gr.Err = Search(ctx, p, sreq)
-		if len(sreq.SkipAlso) > 0 && gr.Err == nil && ctx.Err() == nil && !anyComplete(gr.Result.NZBs) {
+		gr.Result, gr.Err = Search(rctx, p, sreq)
+		if len(sreq.SkipAlso) > 0 && gr.Err == nil && rctx.Err() == nil && !anyComplete(gr.Result.NZBs) {
 			// not (whole) in the rest: the index may miss it (a name it does not keep, a
 			// post across midnight): read the parts it knew as well
 			logf("%s: not in the rest: reading the %s articles the local index knew", plan.Group, count(spanArticles(sreq.SkipAlso)))
 			again := sreq
 			again.SkipAlso = unskipped(plan.First, plan.Last, append([][2]int{sreq.Skip}, sreq.SkipAlso...))
 			again.Known = gr.Result.Matched
-			gr.Result, gr.Err = Search(ctx, p, again)
+			gr.Result, gr.Err = Search(rctx, p, again)
 		}
+		if rctx.Err() != nil && ctx.Err() == nil {
+			return gr, false // stopped: another group has the whole post
+		}
+		rmu.Lock()
+		defer rmu.Unlock()
 		if req.Detail != nil {
 			r, s := gr.Result, gr.Result.Subjects
 			req.Detail(fmt.Sprintf("%s: %s, err %v; subjects %d in %s (chunks %d, done %d, failed %d, split %d, "+
@@ -467,7 +480,7 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 			plan.First, plan.Last = max(r[0], art-req.IndexWindow), min(r[1], art+req.IndexWindow)
 			logf("Header index: post confirmed in %s at article %d, outside the time window", g, art)
 		}
-		gr, done := run(plan, n == 1)
+		gr, done := run(ctx, plan, n == 1, nil)
 		if done {
 			return out, nil
 		}
@@ -509,15 +522,15 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 	// pick returns the group of rest with the smallest window as soon as that is certain:
 	// its lookup is done and every lookup still running already knows its window is
 	// larger. The search starts there while the others go on.
-	pick := func(rest []int) (int, error) {
-		for {
+	pickOnce := func(rest []int) (int, bool) {
+		{
 			best := -1
 			for _, j := range rest {
 				if !isReady(j) {
 					continue
 				}
 				if plans[j].err != nil {
-					return j, nil
+					return j, true
 				}
 				if best < 0 || plans[j].Size() < plans[best].Size() {
 					best = j
@@ -543,8 +556,16 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 					case len(rest) > 1:
 						logf("Search order: %s next (%d articles)", req.Groups[best], size)
 					}
-					return best, nil
+					return best, true
 				}
+			}
+		}
+		return -1, false
+	}
+	pick := func(rest []int) (int, error) {
+		for {
+			if i, ok := pickOnce(rest); ok {
+				return i, nil
 			}
 			select {
 			case <-changed:
@@ -557,14 +578,17 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 	// remaining groups at once, in the background, while the next group is searched
 	narrowed := make([]chan Plan, n)
 	narrow := func(rest []int) {
-		if postSpan == nil {
+		rmu.Lock()
+		span := postSpan
+		rmu.Unlock()
+		if span == nil {
 			return
 		}
 		nreq := req
 		nreq.Workers = max(2, req.Workers/4/max(1, len(rest)))
 		nreq.dateLate = &wg
 		nreq.Also = time.Time{} // around the files found: one start
-		from, to, center := postSpan[0].Add(-narrowMargin), postSpan[1].Add(narrowMargin), postSpan[0]
+		from, to, center := span[0].Add(-narrowMargin), span[1].Add(narrowMargin), span[0]
 		for _, i := range rest {
 			if narrowed[i] != nil || rangeErrs[i] != nil {
 				continue
@@ -578,16 +602,24 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 			}()
 		}
 	}
-	for len(order) > 0 {
-		if ctx.Err() != nil {
-			return out, ctx.Err()
+	// next takes the next group off order and makes its plan (narrowed to the post's time
+	// once one was found incomplete); ok false: none to search (a failed lookup is noted).
+	// wait false: only a group whose turn is certain now, else none.
+	next := func(wait bool) (plan Plan, last, ok bool, err error) {
+		if len(order) == 0 {
+			return plan, false, false, nil
 		}
 		i := order[0]
 		if !cacheOrder {
-			var err error
-			if i, err = pick(order); err != nil {
-				return out, err
+			if wait {
+				if i, err = pick(order); err != nil {
+					return plan, false, false, err
+				}
+			} else if i, ok = pickOnce(order); !ok {
+				return plan, false, false, nil
 			}
+		} else if !wait && !isReady(i) {
+			return plan, false, false, nil // (the cache's order: its lookup is not done yet)
 		}
 		for k, j := range order {
 			if j == i {
@@ -597,13 +629,15 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 		}
 		pp, err := planOf(i)
 		if err != nil {
-			return out, err
+			return plan, false, false, err
 		}
-		plan := *pp
+		plan = *pp
 		if plan.err != nil {
 			logf("%s: %v", plan.Group, plan.err)
+			rmu.Lock()
 			out.Groups = append(out.Groups, GroupResult{Plan: plan, Err: plan.err})
-			continue
+			rmu.Unlock()
+			return plan, false, false, nil
 		}
 		narrow(append([]int{i}, order...))
 		if narrowed[i] != nil {
@@ -611,16 +645,35 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 			select {
 			case nw = <-narrowed[i]:
 			case <-ctx.Done():
-				return out, ctx.Err()
+				return plan, false, false, ctx.Err()
 			}
 			if nw.err == nil {
-				from, to := postSpan[0].Add(-narrowMargin), postSpan[1].Add(narrowMargin)
+				rmu.Lock()
+				span := postSpan
+				rmu.Unlock()
+				from, to := span[0].Add(-narrowMargin), span[1].Add(narrowMargin)
 				logf("Post found incomplete earlier: searching %s only from %s to %s (%d articles)",
 					plan.Group, from.Format(time.DateTime), to.Format(time.DateTime), nw.Size())
 				plan = nw
 			}
 		}
-		if _, done := run(plan, len(order) == 0); done {
+		return plan, len(order) == 0, true, nil
+	}
+	if (req.ParallelGroups || parallelGroups) && len(order) > 1 {
+		return findShared(ctx, req.Workers, &out, &rmu, func() int { return len(order) }, next, run)
+	}
+	for len(order) > 0 {
+		if ctx.Err() != nil {
+			return out, ctx.Err()
+		}
+		plan, last, ok, err := next(true)
+		if err != nil {
+			return out, err
+		}
+		if !ok {
+			continue
+		}
+		if _, done := run(ctx, plan, last, nil); done {
 			return out, nil
 		}
 		if ctx.Err() != nil {
@@ -1103,4 +1156,75 @@ func phases(plan Plan, r Result, total time.Duration) string {
 	}
 	fmt.Fprintf(&b, "; overviews of the post %s; group %s", d(r.OverviewTime), d(total))
 	return b.String()
+}
+
+// findShared searches the groups next gives at the same time, sharing workers connections
+// (ConnShare): the next group starts when the running ones leave connections spare; a group
+// that finds the whole post (run says done) stops the others.
+func findShared(ctx context.Context, workers int, out *FindResult, rmu *sync.Mutex, left func() int,
+	next func(wait bool) (Plan, bool, bool, error),
+	run func(context.Context, Plan, bool, *ShareLane) (GroupResult, bool)) (FindResult, error) {
+	share := NewConnShare(workers)
+	type ended struct{ done bool }
+	endc := make(chan ended)
+	var cancels []context.CancelFunc
+	running := 0
+	stopAll := func() {
+		for _, c := range cancels {
+			c()
+		}
+		for ; running > 0; running-- {
+			<-endc
+		}
+	}
+	start := func(plan Plan, last bool) {
+		lane := share.Lane()
+		share.SetMore(left() > 0)
+		rctx, cancel := context.WithCancel(ctx)
+		cancels = append(cancels, cancel)
+		running++
+		go func() {
+			_, done := run(rctx, plan, last, lane)
+			lane.End()
+			endc <- ended{done}
+		}()
+	}
+	snapshot := func() FindResult {
+		rmu.Lock()
+		defer rmu.Unlock()
+		return *out
+	}
+	for {
+		if ctx.Err() != nil {
+			stopAll()
+			return snapshot(), ctx.Err()
+		}
+		if running == 0 || left() > 0 && share.Spare() {
+			if left() == 0 {
+				return snapshot(), nil
+			}
+			plan, last, ok, err := next(running == 0)
+			if err != nil {
+				stopAll()
+				return snapshot(), err
+			}
+			if ok {
+				start(plan, last && running == 0)
+				continue
+			}
+			if running == 0 {
+				continue // (a failed lookup: the next one)
+			}
+		}
+		select {
+		case e := <-endc:
+			running--
+			if e.done {
+				stopAll()
+				return snapshot(), nil
+			}
+		case <-time.After(4 * shareGate):
+		case <-ctx.Done():
+		}
+	}
 }

@@ -472,6 +472,9 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (res Result, err err
 			}
 			return false
 		}
+		if len(hits) == 0 && o.Lane != nil {
+			o.Lane.setHit() // this group comes first from now on
+		}
 		hits[n] = string(subject)
 		hitMin, hitMax = minPos(hitMin, n), max(hitMax, n)
 		if o.xover != "" {
