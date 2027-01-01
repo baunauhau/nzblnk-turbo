@@ -94,6 +94,9 @@ func oldApp(t *testing.T) string {
 
 func TestBundleOf(t *testing.T) {
 	app := oldApp(t)
+	if p, err := filepath.EvalSymlinks(app); err == nil {
+		app = p // (BundleOf resolves links: macOS's temp folder is behind /var -> /private/var)
+	}
 	if got := BundleOf(filepath.Join(app, "Contents", "Resources", "nzblnk-turbo")); got != app {
 		t.Fatalf("%q", got)
 	}
