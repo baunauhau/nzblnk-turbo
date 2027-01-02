@@ -47,6 +47,18 @@ func TestResolverOnce(t *testing.T) {
 	if n := lookups.Load(); n != 1 {
 		t.Fatalf("%d lookups for 20 connections", n)
 	}
+	// with several addresses the connections take them in turn
+	seen := map[int]int{}
+	r2 := &Resolver{lookup: func(context.Context, string) ([]string, error) {
+		return []string{"127.0.0.1", "127.0.0.3", "127.0.0.4"}, nil
+	}}
+	for range 6 {
+		_, start, _ := r2.addresses(context.Background(), "news.example.invalid")
+		seen[start%3]++
+	}
+	if len(seen) != 3 {
+		t.Fatalf("the connections do not take the addresses in turn: %v", seen)
+	}
 	ln.Close()
 	if _, err := r.dial(context.Background(), &net.Dialer{}, net.JoinHostPort("news.example.invalid", port)); err == nil {
 		t.Fatal("dialled a closed port")

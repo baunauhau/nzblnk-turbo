@@ -16,6 +16,7 @@ type Resolver struct {
 	host  string
 	addrs []string
 	at    time.Time
+	next  int // the address the next connection tries first (they take turns)
 	// lookup: net.DefaultResolver.LookupHost (tests replace it)
 	lookup func(ctx context.Context, host string) ([]string, error)
 }
@@ -27,12 +28,15 @@ func (r *Resolver) dial(ctx context.Context, d *net.Dialer, addr string) (net.Co
 	if r == nil || err != nil || net.ParseIP(host) != nil {
 		return d.DialContext(ctx, "tcp", addr)
 	}
-	addrs, err := r.addresses(ctx, host)
+	addrs, start, err := r.addresses(ctx, host)
 	if err != nil {
 		return nil, err
 	}
 	var last error
-	for _, a := range addrs {
+	// the connections take the addresses in turn, as the rotating answers of the name
+	// server spread them when each looked the name up itself
+	for i := range addrs {
+		a := addrs[(start+i)%len(addrs)]
 		nc, err := d.DialContext(ctx, "tcp", net.JoinHostPort(a, port))
 		if err == nil {
 			return nc, nil
@@ -46,11 +50,12 @@ func (r *Resolver) dial(ctx context.Context, d *net.Dialer, addr string) (net.Co
 	return nil, last
 }
 
-func (r *Resolver) addresses(ctx context.Context, host string) ([]string, error) {
+func (r *Resolver) addresses(ctx context.Context, host string) ([]string, int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock() // (one lookup at a time: the others wait for its answer)
 	if r.host == host && len(r.addrs) > 0 && time.Since(r.at) < resolveFor {
-		return r.addrs, nil
+		r.next++
+		return r.addrs, r.next, nil
 	}
 	look := r.lookup
 	if look == nil {
@@ -58,13 +63,13 @@ func (r *Resolver) addresses(ctx context.Context, host string) ([]string, error)
 	}
 	addrs, err := look(ctx, host)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if len(addrs) == 0 {
-		return nil, &net.DNSError{Err: "no addresses", Name: host, IsNotFound: true}
+		return nil, 0, &net.DNSError{Err: "no addresses", Name: host, IsNotFound: true}
 	}
-	r.host, r.addrs, r.at = host, addrs, time.Now()
-	return addrs, nil
+	r.host, r.addrs, r.at, r.next = host, addrs, time.Now(), 0
+	return addrs, 0, nil
 }
 
 func (r *Resolver) forget(host string) {
