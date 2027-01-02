@@ -28,22 +28,24 @@ func Folder(server string) string { return unsafeName.ReplaceAllString(strings.T
 
 var sameMu sync.Mutex
 
-// Same returns, per folder, the other folders with the same numbering (pairs taken both
-// ways and through each other).
+// Same returns, per folder, the other folders whose date points it shares (pairs taken
+// both ways and through each other): only those set in the configuration (dates_as).
+// What the index finds by itself (from points, from article ranges) is only noted in the
+// file, for a look afterwards (Found): a match of points in a few old groups two providers
+// took over alike joined one provider's points to another's (2027-01-02), so every server
+// keeps its own points unless the configuration says otherwise. A pair known to count
+// differently ("! a b why") is never taken.
 func Same(dir string) map[string][]string {
 	direct := map[string][]string{}
-	f, err := os.Open(filepath.Join(dir, SameFile))
-	if err == nil {
-		sc := bufio.NewScanner(f)
-		for sc.Scan() {
-			fs := strings.Fields(sc.Text())
-			if len(fs) >= 2 && !strings.HasPrefix(fs[0], "#") && fs[0] != fs[1] {
-				a, b := Folder(fs[0]), Folder(fs[1])
-				direct[a] = append(direct[a], b)
-				direct[b] = append(direct[b], a)
-			}
+	pairs, differ := readPairs(dir)
+	for _, p := range pairs {
+		if differ[p.ab] || differ[[2]string{p.ab[1], p.ab[0]}] || !strings.HasPrefix(p.why, "configuration") {
+			continue
 		}
-		f.Close()
+		p := p.ab
+		a, b := p[0], p[1]
+		direct[a] = append(direct[a], b)
+		direct[b] = append(direct[b], a)
 	}
 	out := map[string][]string{}
 	for start := range direct {
@@ -65,18 +67,106 @@ func Same(dir string) map[string][]string {
 	return out
 }
 
+// Found returns the pairs noted as counting alike (from the configuration, points or
+// ranges) with how each was found, those known to differ left out: for a look at which
+// servers carry the same numbers.
+func Found(dir string) []FoundPair {
+	pairs, differ := readPairs(dir)
+	var out []FoundPair
+	for _, p := range pairs {
+		if !differ[p.ab] && !differ[[2]string{p.ab[1], p.ab[0]}] {
+			out = append(out, FoundPair{A: p.ab[0], B: p.ab[1], Why: p.why})
+		}
+	}
+	return out
+}
+
+// FoundPair is a pair of servers noted as counting alike.
+type FoundPair struct {
+	A   string `json:"a"`
+	B   string `json:"b"`
+	Why string `json:"why"`
+}
+
+type samePair struct {
+	ab  [2]string
+	why string
+}
+
+// readPairs reads the file: the pairs of same numbering, and those known to differ.
+func readPairs(dir string) (same []samePair, differ map[[2]string]bool) {
+	differ = map[[2]string]bool{}
+	f, err := os.Open(filepath.Join(dir, SameFile))
+	if err != nil {
+		return nil, differ
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		fs := strings.Fields(sc.Text())
+		switch {
+		case len(fs) >= 3 && fs[0] == "!" && fs[1] != fs[2]:
+			differ[[2]string{Folder(fs[1]), Folder(fs[2])}] = true
+		case len(fs) >= 2 && !strings.HasPrefix(fs[0], "#") && !strings.HasPrefix(fs[0], "!") && fs[0] != fs[1]:
+			same = append(same, samePair{[2]string{Folder(fs[0]), Folder(fs[1])}, strings.Join(fs[2:], " ")})
+		}
+	}
+	return same, differ
+}
+
+// noted: the pair is in the file already (a found one as found, or from the
+// configuration if why says so: a pair found first may be set in the configuration later).
+func noted(dir, a, b, why string) bool {
+	pairs, _ := readPairs(dir)
+	cfg := strings.HasPrefix(why, "configuration")
+	for _, p := range pairs {
+		if (p.ab == [2]string{a, b} || p.ab == [2]string{b, a}) && (!cfg || strings.HasPrefix(p.why, "configuration")) {
+			return true
+		}
+	}
+	return false
+}
+
+// Differ reports whether a and b are known to count differently.
+func Differ(dir, a, b string) bool {
+	_, d := readPairs(dir)
+	a, b = Folder(a), Folder(b)
+	return d[[2]string{a, b}] || d[[2]string{b, a}]
+}
+
+// AddDifferent records that a and b count differently (why: how it was found); it
+// overrules a same numbering found from points. False if known.
+func AddDifferent(dir, a, b, why string) (bool, error) {
+	if a, b = Folder(a), Folder(b); a == b || Differ(dir, a, b) {
+		return false, nil
+	}
+	sameMu.Lock()
+	defer sameMu.Unlock()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return false, err
+	}
+	f, err := os.OpenFile(filepath.Join(dir, SameFile), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	_, err = fmt.Fprintf(f, "! %s %s %s\n", a, b, strings.ReplaceAll(why, "\n", " "))
+	return err == nil, err
+}
+
 // AddSame records that a and b count alike (why: how it was found); false if known.
 func AddSame(dir, a, b, why string) (bool, error) {
 	a, b = Folder(a), Folder(b)
 	if a == b {
 		return false, nil
 	}
+	if Differ(dir, a, b) {
+		return false, nil // (the ranges said otherwise)
+	}
 	sameMu.Lock()
 	defer sameMu.Unlock()
-	for _, x := range Same(dir)[a] {
-		if x == b {
-			return false, nil
-		}
+	if noted(dir, a, b, why) {
+		return false, nil
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return false, err
@@ -190,12 +280,11 @@ func DetectSame(dir string) [][2]string {
 			names = append(names, sv.Name())
 		}
 	}
-	known := Same(dir)
 	var found [][2]string
 	for i := range names {
 		for j := i + 1; j < len(names); j++ {
 			a, b := names[i], names[j]
-			if contains(known[a], b) {
+			if noted(dir, a, b, "") || Differ(dir, a, b) {
 				continue
 			}
 			if v, n := Compare(dir, a, b); v == SameNumbering {
@@ -206,13 +295,4 @@ func DetectSame(dir string) [][2]string {
 		}
 	}
 	return found
-}
-
-func contains(l []string, s string) bool {
-	for _, x := range l {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }

@@ -68,10 +68,15 @@ func TestCompareAndDetect(t *testing.T) {
 	if !strings.Contains(string(b), "points (") {
 		t.Fatalf("%s", b)
 	}
-	// the cache of one host reads the other's points where it has none
+	// found, the pair is only noted: each host keeps its own points
 	us := len(NewDateCache(dir, "news-us.example.com").Points("alt.binaries.a"))
-	both := len(OpenDates(dir, "news-us.example.com", "").Points("alt.binaries.a"))
-	if both <= us {
+	if both := len(OpenDates(dir, "news-us.example.com", "").Points("alt.binaries.a")); both != us {
+		t.Fatalf("%d points with the found twin, %d alone", both, us)
+	}
+	// set in the configuration, the cache of one host reads the other's points where it
+	// has none
+	AddSame(dir, "news-eu.example.com", "news-us.example.com", "configuration (dates_as)")
+	if both := len(OpenDates(dir, "news-us.example.com", "").Points("alt.binaries.a")); both <= us {
 		t.Fatalf("%d points with the twin, %d alone", both, us)
 	}
 	if n := len(OpenDates(dir, "news.other.example", "").Points("alt.binaries.a")); n != len(NewDateCache(dir, "news.other.example").Points("alt.binaries.a")) {
@@ -81,10 +86,11 @@ func TestCompareAndDetect(t *testing.T) {
 
 func TestSameTransitiveAndAs(t *testing.T) {
 	dir := t.TempDir()
-	AddSame(dir, "A.example", "b.example", "test")
-	AddSame(dir, "b.example", "c.example", "test")
-	if ok, _ := AddSame(dir, "c.example", "a.example", "test"); ok {
-		t.Fatal("a pair known through another was added")
+	const cfg = "configuration (dates_as)"
+	AddSame(dir, "A.example", "b.example", cfg)
+	AddSame(dir, "b.example", "c.example", cfg)
+	if ok, _ := AddSame(dir, "b.example", "a.example", cfg); ok {
+		t.Fatal("a pair known was added again")
 	}
 	if s := Same(dir)["a.example"]; len(s) != 2 || s[0] != "b.example" || s[1] != "c.example" {
 		t.Fatalf("%v", s)
@@ -94,5 +100,37 @@ func TestSameTransitiveAndAs(t *testing.T) {
 	OpenDates(dir, "news-us.example.com", "news-eu.example.com").Add("alt.binaries.a", []search.DatePoint{{Article: 5, Date: at}})
 	if p := NewDateCache(dir, "news-eu.example.com").Points("alt.binaries.a"); len(p) != 1 {
 		t.Fatalf("%v", p)
+	}
+}
+
+// TestFoundNotShared: pairs the index finds by itself (points, ranges) are only noted (Found),
+// not shared (Same); one set in the configuration is; a pair known to differ is neither.
+func TestFoundNotShared(t *testing.T) {
+	dir := t.TempDir()
+	AddSame(dir, "a.example", "b.example", "points (1206 compared)")
+	AddSame(dir, "b.example", "c.example", "article ranges of x")
+	if s := Same(dir); len(s) != 0 {
+		t.Fatalf("found pairs shared: %v", s)
+	}
+	if f := Found(dir); len(f) != 2 || f[0].Why != "points (1206 compared)" {
+		t.Fatalf("found: %+v", f)
+	}
+	if ok, _ := AddSame(dir, "b.example", "a.example", "points"); ok {
+		t.Fatal("a found pair was noted twice")
+	}
+	if ok, _ := AddSame(dir, "a.example", "b.example", "configuration (dates_as)"); !ok {
+		t.Fatal("the configuration's pair was not noted")
+	}
+	if s := Same(dir)["a.example"]; len(s) != 1 || s[0] != "b.example" {
+		t.Fatalf("configured pair: %v", s)
+	}
+	if ok, err := AddDifferent(dir, "b.example", "a.example", "article ranges of y"); !ok || err != nil {
+		t.Fatalf("add different: %v %v", ok, err)
+	}
+	if s := Same(dir); len(s) != 0 || !Differ(dir, "a.example", "b.example") || len(Found(dir)) != 1 {
+		t.Fatalf("after different: %v, %+v", s, Found(dir))
+	}
+	if ok, _ := AddDifferent(dir, "a.example", "b.example", "again"); ok {
+		t.Fatal("recorded twice")
 	}
 }
