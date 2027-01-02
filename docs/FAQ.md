@@ -906,6 +906,7 @@ Standardwert. Texte in Anführungszeichen, Zahlen und `true`/`false` ohne.
 | `hours`, `forward_hours` | `30`, `12` | Stunden vor bzw. nach dem Datum des Links (der alte Standard 72 und 72 wird einmal auf 30 und 12 umgestellt; andere Werte bleiben) |
 | `date_cache` | `true` | merkt sich, wo in einer Gruppe welcher Tag beginnt |
 | `header_index` | `true` | nimmt die Postnamen, die eine Suche liest, in den lokalen Index auf |
+| `parallel_groups` | `true` | durchsucht die Gruppen eines Links gleichzeitig, die Verbindungen werden geteilt (`false` = eine nach der anderen) |
 | `index` | `true` in `[directsearch]`, sonst `false` | dieser Server liest für den lokalen Index. Der erste Server mit `index = true` legt außerdem die Monate fest und holt die Gruppenliste |
 | `index_budget_mb` | `0` | höchstens so viele MB liest dieser Server pro Lauf des Index (`0` = ohne Grenze) |
 | `index_from` | – | Monat `JJJJ-MM`: der Index liest die Monate ab diesem auf diesem Server, frühere nie |
@@ -913,11 +914,11 @@ Standardwert. Texte in Anführungszeichen, Zahlen und `true`/`false` ohne.
 | `index_chunk` | `20000` | Artikel, nach denen der Index diesen Server pro Anfrage fragt; kleiner (`5000`) kann bei einem Server, der alte Monate langsam liefert, viel schneller sein. |
 | `index_compress` | `true` | der Index liest die Header dieses Servers komprimiert; `false` liest sie unkomprimiert: etwa 6,5-mal so viele Daten, aber nur die halbe CPU pro Header. Lohnt sich nur bei sehr breiter Leitung nah am Server (Rechenzentrum), wenn die Kerne die Grenze sind |
 | `index_renew_minutes` | `0` | der Index schließt eine Verbindung zu diesem Server nach etwa so vielen Minuten und öffnet eine neue (`0` = nie). Manche Server liefern auf einer Verbindung immer langsamer, je länger sie läuft; mit `3` war ein solcher Server in einem Test fast doppelt so schnell |
-| `dates_as` | – | Host, dessen Datumspunkte dieser Server nutzt (zwei Hostnamen eines Anbieters mit denselben Artikelnummern). Meist unnötig: der Index erkennt das selbst, an den Artikelbereichen beider Server und an den Datumspunkten (`dates/same-numbering.txt`) |
+| `dates_as` | – | Host, dessen Datumspunkte dieser Server nutzt (zwei Hostnamen eines Anbieters mit denselben Artikelnummern). Nur so teilen zwei Server ihre Datumspunkte: was der Index selbst als gleich gezählt erkennt (an den Artikelbereichen und Datumspunkten), notiert er nur in `dates/same-numbering.txt` und zeigt es unter Einstellungen |
 
 Alle Schlüssel gelten in jeder Sektion gleich. Ein weiterer Server übernimmt aus
 `[directsearch]` nur die Verbindung und die Suche (`port`, `ssl`, `connections`, `hours`,
-`forward_hours`, `date_cache`, `header_index`), nie `host`, Zugang, die `index…`-Schlüssel
+`forward_hours`, `date_cache`, `header_index`, `parallel_groups`), nie `host`, Zugang, die `index…`-Schlüssel
 und `dates_as`; siehe [Mehrere Server](#mehrere-server).
 
 ## Mehrere Server
@@ -929,7 +930,7 @@ Beliebig viele Server sind möglich.
 
 **Was muss in der Sektion stehen?** `host`, und meist `username` und `password`. Alles
 andere übernimmt sie aus `[directsearch]`: `port`, `ssl`, `connections`, `hours`,
-`forward_hours`, `date_cache`, `header_index`. Was der Server anders
+`forward_hours`, `date_cache`, `header_index`, `parallel_groups`. Was der Server anders
 braucht, schreibst du in seine Sektion. Benutzername und Passwort werden bewusst *nicht*
 übernommen: sie gehören zum jeweiligen Anbieter, ebenso die Schlüssel `index…` und `dates_as`.
 

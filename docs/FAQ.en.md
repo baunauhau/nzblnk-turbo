@@ -889,6 +889,7 @@ numbers and `true`/`false` without.
 | `hours`, `forward_hours` | `30`, `12` | hours before and after the date of the link (the old default of 72 and 72 is changed to 30 and 12 once; other values stay) |
 | `date_cache` | `true` | remembers where each day starts in a group |
 | `header_index` | `true` | adds the post names a search reads to the local index |
+| `parallel_groups` | `true` | searches the groups of a link at the same time, sharing the connections (`false` = one after the other) |
 | `index` | `true` in `[directsearch]`, else `false` | this server reads for the local index. The first server with `index = true` also maps the months and fetches the list of groups |
 | `index_budget_mb` | `0` | the most MB this server reads for the index in one run of it (`0` = no limit) |
 | `index_from` | – | month `YYYY-MM`: the index reads the months from this one on on this server, earlier ones never |
@@ -896,11 +897,11 @@ numbers and `true`/`false` without.
 | `index_chunk` | `20000` | articles one request of the index asks this server for; smaller (`5000`) can be much faster on a server that answers old months slowly. |
 | `index_compress` | `true` | the index reads this server's headers compressed; `false` reads them plain: about 6.5 times the data but half the CPU a header. Worth it only on a very wide line next to the server (a data centre) when the cores are the limit |
 | `index_renew_minutes` | `0` | the index closes a connection to this server after about this many minutes and opens a new one (`0` = never). Some servers serve a connection slower the longer it runs; with `3` such a server was nearly twice as fast in a test |
-| `dates_as` | – | host whose date points this server uses (two host names of one provider with the same article numbers). Mostly not needed: the index finds out by itself, from the article ranges of both servers and from the date points (`dates/same-numbering.txt`) |
+| `dates_as` | – | host whose date points this server uses (two host names of one provider with the same article numbers). Only so do two servers share date points: what the index finds counting alike by itself (from the article ranges and date points) it only notes in `dates/same-numbering.txt` and shows under Settings |
 
 Every key means the same in every section. A further server takes from `[directsearch]`
 only the connection and the search (`port`, `ssl`, `connections`, `hours`, `forward_hours`,
-`date_cache`, `header_index`), never `host`, the login, the `index…` keys and `dates_as`; see
+`date_cache`, `header_index`, `parallel_groups`), never `host`, the login, the `index…` keys and `dates_as`; see
 [Several servers](#several-servers).
 
 ## Several servers
@@ -911,7 +912,7 @@ in the messages: "Searching Direct search (block) …". Any number of servers is
 
 **What goes into the section?** `host`, and usually `username` and `password`. Everything
 else comes from `[directsearch]`: `port`, `ssl`, `connections`, `hours`, `forward_hours`,
-`date_cache`, `header_index`. Whatever the server needs differently
+`date_cache`, `header_index`, `parallel_groups`. Whatever the server needs differently
 goes into its section. User name and password are deliberately *not* taken over: they
 belong to each provider, and so do the `index…` keys and `dates_as`.
 

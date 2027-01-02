@@ -126,6 +126,9 @@ forward_hours = %d
 # index): faster next time
 date_cache = %s
 header_index = %s
+# Search the groups of a link at the same time, sharing the connections (false: one after
+# the other)
+parallel_groups = %s
 %s%s`, q(c.General.Target), c.General.SuccessWait, c.General.ErrorWait, b(c.General.Debug), b(c.General.FoundLog), b(c.General.PauseDownloader),
 		b(c.General.ChooseCategory), c.General.ChooseSeconds, c.General.DateSeconds,
 		q(c.Folder.Path), b(c.Folder.CategoryFolder), b(c.Folder.PasswordInName),
@@ -141,7 +144,7 @@ header_index = %s
 		q(strings.Join(c.Sources, ", ")),
 		q(c.DirectSearch.Host), c.DirectSearch.Port, b(c.DirectSearch.SSL), q(c.DirectSearch.Username), q(c.DirectSearch.Password),
 		c.DirectSearch.Connections, c.DirectSearch.Hours, c.DirectSearch.ForwardHours,
-		b(c.DirectSearch.DateCache), b(c.DirectSearch.HeaderIndex),
+		b(c.DirectSearch.DateCache), b(c.DirectSearch.HeaderIndex), b(c.DirectSearch.ParallelGroups),
 		c.DirectSearch.indexText(true), c.moreServersText())
 }
 
@@ -180,8 +183,8 @@ func (c Config) moreServersText() string {
 		fmt.Fprintf(&b, "\n# searched only when the sources before it found no complete NZB\n[%s]\n", d.Source)
 		fmt.Fprintf(&b, "host = %s\nport = %d\nssl = %t\nusername = %s\npassword = %s\nconnections = %d\n",
 			q(d.Host), d.Port, d.SSL, q(d.Username), q(d.Password), d.Connections)
-		fmt.Fprintf(&b, "hours = %d\nforward_hours = %d\ndate_cache = %t\nheader_index = %t\n",
-			d.Hours, d.ForwardHours, d.DateCache, d.HeaderIndex)
+		fmt.Fprintf(&b, "hours = %d\nforward_hours = %d\ndate_cache = %t\nheader_index = %t\nparallel_groups = %t\n",
+			d.Hours, d.ForwardHours, d.DateCache, d.HeaderIndex, d.ParallelGroups)
 		b.WriteString(d.indexText(false))
 	}
 	return b.String()

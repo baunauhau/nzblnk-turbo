@@ -121,6 +121,7 @@ func (r *reader) server(sec string, d *DirectSearch) {
 	r.int(sec, "forward_hours", &d.ForwardHours)
 	r.bool(sec, "date_cache", &d.DateCache)
 	r.bool(sec, "header_index", &d.HeaderIndex)
+	r.bool(sec, "parallel_groups", &d.ParallelGroups)
 	r.bool(sec, "index", &d.Index)
 	r.int(sec, "index_budget_mb", &d.IndexBudgetMB)
 	r.str(sec, "index_from", &d.IndexFrom)

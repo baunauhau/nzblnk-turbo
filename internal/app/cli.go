@@ -490,7 +490,7 @@ func Main(ctx context.Context, env Env, args []string) int {
 			defer p.Close()
 			servers = append(servers, server{d, p})
 			de := &engines.Direct{Label: strings.TrimPrefix(s, config.ServerPrefix), Pool: p, Workers: conns,
-				Hours: d.Hours, Forward: d.ForwardHours, NoDate: 72, EnoughMissing: enoughMissing(cfg.Check)}
+				Hours: d.Hours, Forward: d.ForwardHours, NoDate: 72, EnoughMissing: enoughMissing(cfg.Check), ParallelGroups: d.ParallelGroups}
 			if s == "directsearch" {
 				de.Label = ""
 			}

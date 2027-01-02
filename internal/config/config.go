@@ -149,6 +149,9 @@ type DirectSearch struct {
 	ForwardHours int // and after it
 	DateCache    bool
 	HeaderIndex  bool
+	// ParallelGroups: the groups of a link are searched at the same time, sharing the
+	// connections (false: one after the other)
+	ParallelGroups bool
 	// Index: the server reads for the local index ([directsearch]: on unless index = false,
 	// further servers: off unless index = true); the first one that does also maps the
 	// months and lists the groups. IndexBudgetMB: the most it reads in one run of the index
@@ -223,7 +226,7 @@ func Default() Config {
 		Check:   Check{MaxMissingSegmentsPercent: 1, MaxMissingFiles: 1, EnoughMissingPercent: DefaultEnoughMissing, Merge: true},
 		Sources: []string{"nzbindex", "binsearch", "directsearch"},
 		DirectSearch: DirectSearch{Source: "directsearch", Port: 563, SSL: true, Connections: 20, Hours: 30, ForwardHours: 12,
-			DateCache: true, HeaderIndex: true, Index: true, IndexCompress: true},
+			DateCache: true, HeaderIndex: true, ParallelGroups: true, Index: true, IndexCompress: true},
 	}
 }
 
