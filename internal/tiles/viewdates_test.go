@@ -49,7 +49,7 @@ func TestViewPrefersTwinDates(t *testing.T) {
 	}
 	index.NewDateCache(dates, "news-eu.example").Add("alt.binaries.test", few)
 	index.NewDateCache(dates, "news.other.example").Add("alt.binaries.test", many)
-	index.AddSame(dates, "news-us.example", "news-eu.example", "test")
+	index.AddSame(dates, "news-us.example", "news-eu.example", "configuration (dates_as)")
 	v, _ := BuildView(NewStore(t.TempDir()), cache, 4, time.Date(2017, 1, 5, 0, 0, 0, 0, time.UTC), nil, "news-us.example")
 	if g := v.Groups[0]; g.DatesFrom != "news-eu.example" {
 		t.Fatalf("%q", g.DatesFrom)
