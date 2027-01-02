@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // Subject is a parsed subject line.
@@ -135,6 +136,20 @@ type subjectCache struct {
 }
 
 const subjectCacheMax = 50_000
+
+// SubjectCache is ParseSubject for the segments of a post: each file's subject is parsed
+// once (see subjectCache). Safe for concurrent use.
+type SubjectCache struct {
+	mu sync.Mutex
+	c  subjectCache
+}
+
+// Parse is ParseSubject(s).
+func (c *SubjectCache) Parse(s string) Subject {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.c.parse(s)
+}
 
 func (c *subjectCache) parse(s string) Subject {
 	t := strings.TrimSpace(s)

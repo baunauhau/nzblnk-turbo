@@ -460,6 +460,7 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (res Result, err err
 	}
 	t0 := time.Now()
 	read := 0
+	var subjects match.SubjectCache // the hits: each file's subject parsed once
 	st, err := Scan(ctx, o, PoolHeaders(p, req.Group, req.Stall), func(n int, subject []byte) bool {
 		read++
 		if req.Subjects != nil {
@@ -481,7 +482,7 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (res Result, err err
 			nearHit(n)
 		}
 		seen.Add(hits[n])
-		if s := match.ParseSubject(hits[n]); s.NoFileCount && !par2Start && isPar2Index(s.Filename) &&
+		if s := subjects.Parse(hits[n]); s.NoFileCount && !par2Start && isPar2Index(s.Filename) &&
 			(par2Name == "" || par2Name == s.Filename) && s.TotalSegments <= par2MaxSegments {
 			par2Name, par2Segs[s.Segment] = s.Filename, n
 			if len(par2Segs) >= s.TotalSegments {

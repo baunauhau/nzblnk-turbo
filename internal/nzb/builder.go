@@ -21,6 +21,7 @@ type Builder struct {
 	group   string
 	matcher *match.Matcher
 	mu      sync.Mutex
+	subject match.SubjectCache // a post's lines differ in their segment number only
 	posts   map[string]map[string]nzbparser.NzbFile
 	order   []string // post keys in the order first seen
 }
@@ -46,7 +47,7 @@ func (b *Builder) Add(line string) bool {
 	if !b.matcher.Match([]byte(subject)) {
 		return false
 	}
-	s := match.ParseSubject(subject)
+	s := b.subject.Parse(subject)
 	date := o.Date.Unix()
 	if date < 0 {
 		date = 0

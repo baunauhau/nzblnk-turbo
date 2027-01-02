@@ -64,3 +64,23 @@ func TestBuilderGluedOf(t *testing.T) {
 		t.Fatalf("%d NZBs, total files %d", len(nzbs), nzbs[0].TotalFiles)
 	}
 }
+
+// BenchmarkBuilderAdd: the overview lines of a post of 50 files of 2,000 segments (a large
+// post has 100,000s).
+func BenchmarkBuilderAdd(b *testing.B) {
+	var lines []string
+	for f := 1; f <= 50; f++ {
+		for s := 1; s <= 2000; s++ {
+			lines = append(lines, fmt.Sprintf("%d\t[%02d/50] - \"My.Post.2026.part%02d.rar\" yEnc (%d/2000)\tposter <p@x>\tSat, 26 Dec 2026 10:00:00 +0000\t<%d.%d@x>\t\t716800\t5500",
+				f*2000+s, f, f, s, f, s))
+		}
+	}
+	b.ResetTimer()
+	for b.Loop() {
+		bl := NewBuilder("alt.binaries.test", "My.Post.2026")
+		for _, l := range lines {
+			bl.Add(l)
+		}
+	}
+	b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N)/float64(len(lines)), "ns/line")
+}
