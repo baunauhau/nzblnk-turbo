@@ -87,6 +87,9 @@ func New(cfg Config) *Pool {
 	if cfg.RefusedWait == 0 {
 		cfg.RefusedWait = 30 * time.Second
 	}
+	if cfg.NNTP.Resolver == nil {
+		cfg.NNTP.Resolver = &nntp.Resolver{} // one name lookup for all its connections
+	}
 	p := &Pool{cfg: cfg, limit: cfg.MaxConns, changed: make(chan struct{}), stop: make(chan struct{}), done: make(chan struct{}),
 		expires: map[*nntp.Conn]time.Time{}}
 	go p.janitor()

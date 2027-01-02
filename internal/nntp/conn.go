@@ -47,11 +47,14 @@ func (e *ProtocolError) Error() string { return "nntp: unexpected answer: " + e.
 
 // Config describes how to reach and log in to a server.
 type Config struct {
-	Addr        string // host:port
-	TLS         bool
-	ServerName  string // for TLS; empty = host of Addr
-	User, Pass  string // empty User = no login
-	Compress    bool   // ask for XFEATURE COMPRESS GZIP TERMINATOR
+	Addr       string // host:port
+	TLS        bool
+	ServerName string // for TLS; empty = host of Addr
+	User, Pass string // empty User = no login
+	Compress   bool   // ask for XFEATURE COMPRESS GZIP TERMINATOR
+	// Resolver (nil = a lookup per connection) looks the server's name up once for all the
+	// connections that share it (a pool): a slow lookup then costs once, not per connection
+	Resolver    *Resolver
 	DialTimeout time.Duration
 	// CommandTimeout: the most a simple command (login, GROUP, DATE, STAT) may wait for
 	// its answer; a connection that dies meanwhile would else block until the system
@@ -98,7 +101,7 @@ func Dial(ctx context.Context, cfg Config) (*Conn, error) {
 	if d.Timeout == 0 {
 		d.Timeout = 30 * time.Second
 	}
-	nc, err := d.DialContext(ctx, "tcp", cfg.Addr)
+	nc, err := cfg.Resolver.dial(ctx, &d, cfg.Addr)
 	if err != nil {
 		return nil, err
 	}
