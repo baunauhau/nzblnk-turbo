@@ -134,7 +134,7 @@ func (l *Live) wrap(code, s string) string {
 	if !l.Color {
 		return s
 	}
-	return "\x1b[" + code + "m" + s + "\x1b[0m"
+	return "\x1b[" + code + "m" + s + "\x1b[22;" + cTxt + "m" // (keeps the board's background)
 }
 
 // the run's messages

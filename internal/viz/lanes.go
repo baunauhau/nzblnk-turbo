@@ -201,7 +201,10 @@ func (b *Board) laneLines(l lane, now time.Time, nw, m int, st Style, compact bo
 	}
 	right := ""
 	if d != nil && d.Sent > 0 {
-		right = fmt.Sprintf("   %d date probes", d.Sent)
+		right = fmt.Sprintf("   %d date probe", d.Sent)
+		if d.Sent != 1 {
+			right += "s"
+		}
 		if d.Cached {
 			right += ", from the cache"
 		}

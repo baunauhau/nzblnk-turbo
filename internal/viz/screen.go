@@ -72,7 +72,8 @@ func (s *Screen) Pause() {
 	defer s.mu.Unlock()
 	s.paused = true
 	w, h := size()
-	s.write(s.frame(w, h-3))
+	s.write(s.frame(w, h-3), h-3)
+	fmt.Fprint(s.Out, "\r\n\x1b[J") // the question below, in the terminal's own colours
 	fmt.Fprint(s.Out, "\x1b[?25h")
 }
 
@@ -96,7 +97,7 @@ func (s *Screen) frame(w, h int) []string {
 	if len(lines) > h-5 {
 		lines = lines[:max(1, h-5)]
 	}
-	lines = append(lines, s.Style.dim(strings.Repeat("─", bw)))
+	lines = append(lines, s.Style.c(cFaint, strings.Repeat("─", bw)))
 	return append(lines, s.Board.LogLines(h-len(lines)-1)...)
 }
 
@@ -108,19 +109,45 @@ func (s *Screen) draw() {
 	}
 	w, h := size()
 	s.Board.Do(func(b *Board) { b.Frame++ })
-	s.write(s.frame(w, h))
+	s.write(s.frame(w, h), h)
 }
 
-func (s *Screen) write(lines []string) {
+// write draws lines from the top; with colours it fills rows rows with the background.
+func (s *Screen) write(lines []string, rows int) {
 	w, _ := size()
+	h := rows
 	var b strings.Builder
 	b.WriteString("\x1b[H")
-	for _, l := range lines {
-		b.WriteString(Cut(l, w))
-		b.WriteString("\x1b[K\r\n")
+	if !s.Style.Color {
+		for _, l := range lines {
+			b.WriteString(Cut(l, w))
+			b.WriteString("\x1b[K\r\n")
+		}
+		b.WriteString("\x1b[J")
+		fmt.Fprint(s.Out, b.String())
+		return
 	}
-	b.WriteString("\x1b[J")
+	// with colours the whole terminal is the board's: its dark background on every row,
+	// the log below it in the same style (the last row without a line break: no scroll)
+	for i := 0; i < h; i++ {
+		l := ""
+		if i < len(lines) {
+			l = lines[i]
+		}
+		b.WriteString(s.Style.onDark(l, w-1))
+		b.WriteString("\x1b[" + bgDark + "m\x1b[K")
+		if i < h-1 {
+			b.WriteString("\r\n")
+		}
+	}
+	b.WriteString("\x1b[0m")
 	fmt.Fprint(s.Out, b.String())
+}
+
+// onDark: l on the board's dark background, cut or filled to width columns.
+func (st Style) onDark(l string, width int) string {
+	l = Cut(l, width)
+	return "\x1b[" + bgDark + ";" + cTxt + "m" + l + "\x1b[" + bgDark + ";" + cTxt + "m" + strings.Repeat(" ", max(0, width-visible(l))) + "\x1b[0m"
 }
 
 // Stop leaves the alternate screen and prints the final board and the whole log once, so
@@ -131,13 +158,22 @@ func (s *Screen) Stop() {
 	fmt.Fprint(s.Out, "\x1b[?25h\x1b[?1049l")
 	w, _ := size()
 	bw := min(w-1, 100)
-	for _, l := range s.Board.Render(bw, s.Style) {
-		fmt.Fprintln(s.Out, Cut(l, w))
+	// what stays in the terminal: with colours on the same dark background, the full width
+	out := func(l string) {
+		if s.Style.Color {
+			l = s.Style.onDark(l, w-1)
+		} else {
+			l = Cut(l, w)
+		}
+		fmt.Fprintln(s.Out, l)
 	}
-	fmt.Fprintln(s.Out, s.Style.dim(strings.Repeat("─", bw)))
+	for _, l := range s.Board.Render(bw, s.Style) {
+		out(l)
+	}
+	out(s.Style.c(cFaint, strings.Repeat("─", bw)))
 	for _, l := range s.Board.LogLines(1 << 30) {
 		for _, p := range wrap.Lines(l, w-1) { // (the last column would wrap on some consoles)
-			fmt.Fprintln(s.Out, p)
+			out(p)
 		}
 	}
 }
