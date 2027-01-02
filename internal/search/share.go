@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// variables only so that tests can shorten them (ported from the fork's share.go)
+// variables only so that tests can shorten them
 var (
 	// shareSampleAfter: a scan that still has unsent ranges after this time lets the
 	// scans behind it read their samples

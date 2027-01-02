@@ -69,8 +69,8 @@ type FindRequest struct {
 	EnoughMissing float64
 	Probing       bool // battleship probing in large windows
 	ExactCenter   bool // Center is the exact time of the post (not a guess)
-	// ExactTolerance: with ExactCenter, the date lookup narrows Center to this (0 = 30 s,
-	// as monkey-turbo; before 2027-01-02 it was the window ends' 15 min)
+	// ExactTolerance: with ExactCenter, the date lookup narrows Center to this (0 = 30 s;
+	// before 2027-01-02 it was the window ends' 15 min)
 	ExactTolerance time.Duration
 	AfterCenter    bool        // the post begins at Center or after it (Request.AfterCenter)
 	Dates          DateCache   // optional
@@ -1210,8 +1210,8 @@ func phases(plan Plan, r Result, total time.Duration) string {
 }
 
 // restartSize: a scan of more articles than this that found nothing yet is started again in
-// the narrower window once another group shows when the post was made (the fork's 87fa7ed;
-// a variable for tests)
+// the narrower window once another group shows when the post was made (a variable
+// for tests)
 var restartSize = 1_000_000
 
 // shared: what findShared needs of Find
