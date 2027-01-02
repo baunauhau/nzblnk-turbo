@@ -45,6 +45,7 @@ type ShareLane struct {
 	sample  int  // samples not sent yet
 	hit     bool
 	ended   bool
+	refused time.Time // the last request the share refused (another scan's turn)
 }
 
 // NewConnShare divides total connections.
@@ -121,10 +122,29 @@ func (l *ShareLane) acquire(pending bool, sample int) bool {
 		busy += o.busy
 	}
 	if busy >= s.total || !l.turn(s.total-busy) {
+		l.refused = time.Now()
 		return false
 	}
+	l.refused = time.Time{}
 	l.busy++
 	return true
+}
+
+// waiting: the scan is held back by the share right now, while other scans read (not a
+// stall of its own).
+func (l *ShareLane) waiting() bool {
+	s := l.share
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if l.refused.IsZero() || time.Since(l.refused) > time.Second {
+		return false
+	}
+	for _, o := range s.lanes {
+		if o != l && o.busy > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func (l *ShareLane) release() {

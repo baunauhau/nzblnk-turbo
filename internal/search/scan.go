@@ -806,6 +806,12 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 			if !focused {
 				focusOn(hit)
 			}
+			// this group has the post: it comes first in the share from now on. Without it
+			// the group, its samples done, waited for every scan before it (the probe's
+			// lines do not reach the sink, where a hit of the scan marks it)
+			if opts.Lane != nil {
+				opts.Lane.setHit()
+			}
 		}
 		mu.Unlock()
 	}
@@ -1148,6 +1154,9 @@ func Scan(ctx context.Context, opts ScanOptions, fetch FetchFunc, sink func(num 
 					continue
 				}
 				locked = time.Time{}
+				if opts.Lane != nil && opts.Lane.waiting() {
+					lastMove = time.Now() // another group's turn in the share: not stalled
+				}
 				if time.Since(lastMove) <= opts.Watchdog {
 					mu.Unlock()
 					continue

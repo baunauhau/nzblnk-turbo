@@ -156,3 +156,59 @@ func TestScansShareConnections(t *testing.T) {
 		t.Fatalf("%d connections never given back", busy)
 	}
 }
+
+// TestScansShareProbeHit: a probe that hits the post puts its group first. Before, a probe
+// hit ended the group's samples without marking it, and it waited for the group before it
+// to read its whole window (2027-01-02, live: two groups lost their post to the watchdog).
+func TestScansShareProbeHit(t *testing.T) {
+	defer func(d time.Duration) { shareSampleAfter = d }(shareSampleAfter)
+	shareSampleAfter = 20 * time.Millisecond
+	share := NewConnShare(8)
+	la, lb := share.Lane(), share.Lane()
+	slow := func(ctx context.Context, first, last int, line func(int, []byte)) error {
+		select { // a big group without the post
+		case <-time.After(20 * time.Millisecond):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		for n := first; n <= last; n++ {
+			line(n, []byte("x"))
+		}
+		return nil
+	}
+	post := func(ctx context.Context, first, last int, line func(int, []byte)) error {
+		for n := first; n <= last; n++ {
+			v := "x"
+			if n >= 300_000 && n < 300_200 {
+				v = "post"
+			}
+			line(n, []byte(v))
+		}
+		return nil
+	}
+	actx, stopA := context.WithCancel(context.Background())
+	defer stopA()
+	doneA := make(chan struct{})
+	go func() {
+		defer close(doneA)
+		Scan(actx, ScanOptions{First: 1, Last: 5_000_000, Chunk: 1000, Workers: 8, Lane: la}, slow, func(int, []byte) bool { return false })
+		la.End()
+	}()
+	time.Sleep(50 * time.Millisecond)
+	probes, coarse := ProbeGrid(100_000, 1, 1_000_000, 50_000, 5_000, 1000)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	t0 := time.Now()
+	st, err := Scan(ctx, ScanOptions{First: 1, Last: 1_000_000, Center: 100_000, Chunk: 1000, Workers: 8, Lane: lb,
+		Probes: probes, ProbeCoarse: coarse, Probe: func(v []byte) bool { return string(v) == "post" }, Watchdog: 2 * time.Second},
+		post, func(n int, v []byte) bool { return n == 300_150 })
+	lb.End()
+	if err != nil || !st.Stopped || st.ProbeHit == 0 {
+		t.Fatalf("the post's group: %v, probe hit %d, stopped %v", err, st.ProbeHit, st.Stopped)
+	}
+	if d := time.Since(t0); d > 2*time.Second {
+		t.Errorf("found after %s, want soon after the probe hit (%s)", d, st.ProbeHitAfter)
+	}
+	stopA()
+	<-doneA
+}
