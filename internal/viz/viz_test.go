@@ -50,7 +50,7 @@ func TestLiveRender(t *testing.T) {
 	}
 	w.DateProbe("alt.binaries.test", 450_000)
 	out := strings.Join(l.Board.Render(80, Style{}), "\n")
-	for _, want := range []string{"7 probes, 1 out", "-2 h 46 min", "+5 h 33 min", "┃", "○", "╰zoom"} {
+	for _, want := range []string{"1 dating", "7 date probes", "(-0d 16h 40m)", "(+0d 19h 26m)", "*", "±"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q:\n%s", want, out)
 		}
@@ -72,7 +72,7 @@ func TestLiveRender(t *testing.T) {
 			t.Errorf("%d columns: %q", visible(l), l)
 		}
 	}
-	for _, want := range []string{"window 130 k articles", "■◧□", "1/3 files complete", "✓ NZBIndex"} {
+	for _, want := range []string{"a.b.test ", "3 scanning", "40 k of 130 k articles", "♦", "█", "√ NZBIndex", "a.b.test2", "2 probing"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q:\n%s", want, out)
 		}
@@ -82,7 +82,13 @@ func TestLiveRender(t *testing.T) {
 	w.ScanSample("alt.binaries.test", 470_000, 470_099, 470_050)
 	w.ScanRead("alt.binaries.test", 440_000, 480_000)
 	out = strings.Join(l.Board.Render(80, Style{}), "\n")
-	for _, want := range []string{"▌", "━", "1 samples, 1 hit", "30 % read"} {
+	w.ScanPost("alt.binaries.test", []match.FileProgress{{Number: 1, Segments: 4, Total: 4}, {Number: 2, Segments: 1, Total: 4}}, 3)
+	w.ScanDone("alt.binaries.test2", nil)
+	w.ScanDone("alt.binaries.test", nil)
+	w.LoadQueued("alt.binaries.test", 470_000, 470_100)
+	w.LoadRead("alt.binaries.test", 470_000, 470_100)
+	out = strings.Join(l.Board.Render(80, Style{}), "\n")
+	for _, want := range []string{"√ NZB ready", "1/3 files", "· not in this group", "4 reading 0"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q:\n%s", want, out)
 		}

@@ -6,7 +6,6 @@ package viz
 
 import (
 	"fmt"
-	"math"
 	"strings"
 	"sync"
 	"time"
@@ -61,6 +60,14 @@ type Dates struct {
 	Result         string // the result as shown (else Article)
 	Note           string // "from the date cache"
 	Cached         bool   // the lookup started from the date cache
+	// the dial: the group, the date dialled in on (the post's) and the bracket around it
+	// (zero: not known yet), when it was found, the probes sent
+	First, Last  int64
+	Want         time.Time
+	LoArt, HiArt int64
+	LoAt, HiAt   time.Time
+	DoneAt       time.Time
+	Sent         int
 }
 
 // Span is a range of article numbers.
@@ -75,7 +82,11 @@ type Scan struct {
 	Read        []Span
 	Samples     []Span // battleship samples read
 	Hits        []Span // articles of the post found
+	HitN        int    // the hits (Hits merges close ones)
 	Note        string // "only around the files found before"
+	Post        *Post  // what is found of the post in this group
+	Load        *Load  // its overview lines
+	Done        bool
 }
 
 // Load is the loading of the post: the overview lines of its articles (message-ids,
@@ -118,7 +129,9 @@ type Board struct {
 	// runs and after it ended, until another source takes them over
 	Owner *Source
 	Dates []*Dates // one per group
-	Scan  *Scan
+	Scans []*Scan  // one per group (the groups are searched at the same time)
+	Scan  *Scan    // the latest
+	Frame int      // redraws so far: the dial spins with it
 	Post  *Post
 	Load  *Load
 	Log   []string
@@ -146,7 +159,7 @@ func (s Style) wrap(code, text string) string {
 	if !s.Color || text == "" {
 		return text
 	}
-	return "\x1b[" + code + "m" + text + "\x1b[0m"
+	return "\x1b[" + code + "m" + text + "\x1b[22;" + cTxt + "m" // (keeps the background)
 }
 func (s Style) dim(t string) string  { return s.wrap("2", t) }
 func (s Style) bold(t string) string { return s.wrap("1", t) }
@@ -177,7 +190,6 @@ func (b *Board) render(width int, st Style, compact bool) []string {
 	if width < 40 {
 		width = 40
 	}
-	bar := width - 4 // the bars, inside "  │…│"
 	var out []string
 	end := b.End
 	if end.IsZero() {
@@ -198,11 +210,11 @@ func (b *Board) render(width int, st Style, compact bool) []string {
 		case Waiting:
 			mark = st.dim(" · ")
 		case Running:
-			mark = st.bold(" ▸ ")
+			mark = st.bold(" ► ")
 		case Done:
-			mark = st.good(" ✓ ")
+			mark = st.good(" √ ")
 		default:
-			mark = st.dim(" ✗ ")
+			mark = st.dim(" x ")
 		}
 		name := fmt.Sprintf("%-*s", nameW, s.Name)
 		right := ""
@@ -234,223 +246,16 @@ func (b *Board) render(width int, st Style, compact bool) []string {
 		if s != b.Owner {
 			continue
 		}
-		// the three phases, a blank line before each
-		for i, d := range b.Dates {
-			if i == 0 {
-				out = append(out, "")
-			}
-			out = append(out, b.renderDates(d, bar, st, compact)...)
-		}
-		if sc := b.Scan; sc != nil {
-			out = append(out, "")
-			out = append(out, b.renderScan(sc, bar, st, compact)...)
-		}
-		if p := b.Post; p != nil {
-			out = append(out, renderPost(p, bar-46, st))
-		}
-		if ld := b.Load; ld != nil {
-			out = append(out, "")
-			out = append(out, renderLoad(ld, bar, st)...)
-		}
+		out = append(out, b.renderLanes(width, st, compact)...)
 	}
-	for i, l := range out { // (the phase names take room: a long head line is cut)
+	for i, l := range out { // (a long head line is cut)
 		out[i] = Cut(l, width)
+		if st.Color { // the board's own dark background, the whole width
+			out[i] = "\x1b[" + bgDark + ";" + cTxt + "m" + out[i] + strings.Repeat(" ", max(0, width-visible(out[i]))) + "\x1b[0m"
+		}
 	}
 	return out
 }
-
-// renderDates: the probes over the whole group, the range that still holds the date in
-// normal weight, the rest grey; below, the range itself zoomed to the full width.
-func (b *Board) renderDates(d *Dates, bar int, st Style, compact bool) []string {
-	head := fmt.Sprintf("   %s%s · %s", label("Find date"), shortGroup(d.Group), d.Target)
-	switch {
-	case d.Note != "":
-		head += " · " + d.Note
-	case d.Done && d.Result != "":
-		head += " → " + d.Result
-	case d.Done:
-		head += fmt.Sprintf(" → article %s", group(d.Article))
-	case d.Cached:
-		head += fmt.Sprintf(" · from the cache, %d probes, %d out", len(d.Probes), d.InFlight)
-	case d.Round > 0:
-		head += fmt.Sprintf(" · round %d, %d probes", d.Round, len(d.Probes))
-	default:
-		head += fmt.Sprintf(" · %d probes, %d out", len(d.Probes), d.InFlight)
-	}
-	lines := []string{head}
-	if compact && d.Done {
-		return lines
-	}
-	whole := make([]string, bar)
-	for i := range whole {
-		x := (float64(i) + 0.5) / float64(bar)
-		if x >= d.Lo && x <= d.Hi {
-			whole[i] = st.bold("─")
-		} else {
-			whole[i] = st.dim("─")
-		}
-	}
-	zw := bar - 6 // "╰zoom " and "╯"
-	zoom := make([]string, zw)
-	for i := range zoom {
-		zoom[i] = st.dim("·")
-	}
-	span := math.Max(d.Hi-d.Lo, 1e-12)
-	// several probes in one cell: the one that matters most is shown
-	rank := func(s ProbeState) int { return map[ProbeState]int{Far: 1, Asking: 2, Near: 3}[s] }
-	wr, zr := make([]int, bar), make([]int, zw)
-	for _, p := range d.Probes {
-		r := rank(p.State)
-		if i := clamp(int(p.Pos*float64(bar)), bar); r > wr[i] {
-			whole[i], wr[i] = probeMark(p.State, st), r
-		}
-		if p.Pos >= d.Lo && p.Pos <= d.Hi {
-			if i := clamp(int((p.Pos-d.Lo)/span*float64(zw)), zw); r > zr[i] {
-				zoom[i], zr[i] = probeMark(p.State, st), r
-			}
-		}
-	}
-	lines = append(lines, "  │"+strings.Join(whole, "")+"│")
-	if !d.Done && d.Note == "" {
-		if !compact {
-			lines = append(lines, "  "+st.dim("╰zoom")+" "+strings.Join(zoom, "")+" "+st.dim("╯"))
-		}
-		if d.LoText != "" || d.HiText != "" {
-			lines = append(lines, pad("        "+st.hit("┃")+" "+d.LoText, d.HiText+" "+st.hit("┃")+" ", bar+4))
-		}
-	}
-	return lines
-}
-
-func probeMark(s ProbeState, st Style) string {
-	switch s {
-	case Asking:
-		return st.bold("○")
-	case Near:
-		return st.hit("┃")
-	default:
-		return st.dim("│")
-	}
-}
-
-// renderScan: the whole window over the full width. Grey dots are not read yet; thin
-// marks are battleship samples (bold yellow when they hit the post); cyan is read by the
-// outward scan; the found parts of the post are thick yellow blocks. Below, the start.
-func (b *Board) renderScan(sc *Scan, bar int, st Style, compact bool) []string {
-	size := sc.Last - sc.First + 1
-	read := SpanTotal(append(append([]Span{}, sc.Read...), sc.Samples...), sc.First, sc.Last)
-	head := fmt.Sprintf("   %s%s · %s articles · %d %% read", label("Find headers"), shortGroup(sc.Group), short(float64(size)), int(100*float64(read)/float64(max(size, 1))))
-	if n := len(sc.Samples); n > 0 {
-		head += fmt.Sprintf(" · %d samples, %d hit", n, countHits(sc.Samples, sc.Hits))
-	}
-	cells := make([]string, bar)
-	per := float64(size) / float64(bar)
-	for i := range cells {
-		from := sc.First + int64(float64(i)*per)
-		to := sc.First + int64(float64(i+1)*per) - 1
-		if to < from {
-			to = from
-		}
-		c := Span{from, to}
-		hit, sample, sampleHit := overlaps(sc.Hits, c), overlaps(sc.Samples, c), false
-		if sample && hit {
-			for _, s := range sc.Samples {
-				if s.From <= to && s.To >= from && overlaps(sc.Hits, s) {
-					sampleHit = true
-				}
-			}
-		}
-		frac := float64(SpanTotal(sc.Read, from, to)) / float64(to-from+1)
-		switch {
-		case sampleHit:
-			cells[i] = st.post("▌")
-		case hit:
-			cells[i] = st.post("█")
-		case frac >= 0.95:
-			cells[i] = st.scan("━")
-		case frac > 0.05:
-			cells[i] = st.scan("╌")
-		case sample:
-			cells[i] = "╷"
-		default:
-			cells[i] = st.dim("·")
-		}
-	}
-	at := clamp(int(float64(sc.Center-sc.First)/per), bar)
-	label := sc.Start
-	if label == "" {
-		label = "date of the link"
-	}
-	marker := strings.Repeat(" ", at) + "▲ " + label
-	if at > bar-len([]rune(label))-3 {
-		marker = strings.Repeat(" ", max(at-len([]rune(label))-1, 0)) + label + " ▲"
-	}
-	// a note goes on the side of the marker line that is free
-	if n := []rune(sc.Note); len(n) > 0 {
-		if room := bar - len([]rune(marker)) - 3; at < bar/2 && room >= len(n) {
-			marker += strings.Repeat(" ", room-len(n)+2) + sc.Note
-		} else if at >= bar/2 && at-len([]rune(label))-4 >= len(n) {
-			m := []rune(marker)
-			copy(m, n)
-			marker = string(m)
-		} else {
-			head += " · " + sc.Note
-		}
-	}
-	legend := st.post("█") + " post found  " + st.post("▌") + " sample hit  " + st.scan("━") + " read  " +
-		"╷ sample  " + st.dim("·") + " not read yet"
-	if compact {
-		return []string{head, "  │" + strings.Join(cells, "") + "│", "   " + st.dim(marker)}
-	}
-	return []string{head, "  │" + strings.Join(cells, "") + "│", "   " + st.dim(marker), "   " + legend}
-}
-
-// renderPost: one box per file (full, part, missing) and the segments.
-func renderPost(p *Post, boxes int, st Style) string {
-	var b strings.Builder
-	done := 0
-	for _, f := range p.Files {
-		if f == Complete {
-			done++
-		}
-	}
-	// at most boxes boxes: a box then stands for several files (full only when all are)
-	boxes = max(min(boxes, 40), 8)
-	per := (len(p.Files) + boxes - 1) / boxes
-	for i := 0; i < len(p.Files); i += per {
-		f := Complete
-		some := false
-		for _, g := range p.Files[i:min(i+per, len(p.Files))] {
-			if g != Complete {
-				f = Partial
-			}
-			if g != Missing {
-				some = true
-			}
-		}
-		if !some {
-			f = Missing
-		}
-		switch f {
-		case Complete:
-			b.WriteString(st.post("■"))
-		case Partial:
-			b.WriteString(st.part("◧"))
-		default:
-			b.WriteString(st.dim("□"))
-		}
-	}
-	segs := group(int64(p.Segments)) + " segments"
-	if p.Of > 0 {
-		segs = group(int64(p.Segments)) + "/" + group(int64(p.Of)) + " segments"
-	}
-	return fmt.Sprintf("   %s%s  %d/%d files complete · %s", label("  files"), b.String(), done, len(p.Files), segs)
-}
-
-// labelW: the width of the phase names, so what follows them lines up
-const labelW = 14
-
-func label(s string) string { return fmt.Sprintf("%-*s", labelW, s) }
 
 // shortGroup: alt.binaries.x as a.b.x (as on the index page)
 func shortGroup(g string) string {
@@ -458,34 +263,6 @@ func shortGroup(g string) string {
 		return "a.b." + r
 	}
 	return g
-}
-
-// renderLoad: the span of the post's ranges over the full width; grey dots are asked for,
-// green is read, blank holds none of the post.
-func renderLoad(ld *Load, bar int, st Style) []string {
-	size := ld.Last - ld.First + 1
-	want := SpanTotal(ld.Ranges, ld.First, ld.Last)
-	got := SpanTotal(ld.Read, ld.First, ld.Last)
-	head := fmt.Sprintf("   %s%s · %d ranges · %d %% loaded", label("Load posts"), shortGroup(ld.Group), len(ld.Ranges), int(100*float64(got)/float64(max(want, 1))))
-	cells := make([]string, bar)
-	per := float64(size) / float64(bar)
-	for i := range cells {
-		from := ld.First + int64(float64(i)*per)
-		to := max(from, ld.First+int64(float64(i+1)*per)-1)
-		w := SpanTotal(ld.Ranges, from, to)
-		r := SpanTotal(ld.Read, from, to)
-		switch {
-		case w == 0:
-			cells[i] = " "
-		case r >= w:
-			cells[i] = st.post("━")
-		case r > 0:
-			cells[i] = st.post("╌")
-		default:
-			cells[i] = st.dim("·")
-		}
-	}
-	return []string{head, "  │" + strings.Join(cells, "") + "│"}
 }
 
 // LogLines: the last n lines of the log.
@@ -573,16 +350,6 @@ func overlaps(list []Span, c Span) bool {
 		}
 	}
 	return false
-}
-
-func countHits(samples, hits []Span) int {
-	n := 0
-	for _, s := range samples {
-		if overlaps(hits, s) {
-			n++
-		}
-	}
-	return n
 }
 
 // SpanTotal: articles of list inside [from, to] (spans may overlap; small lists).

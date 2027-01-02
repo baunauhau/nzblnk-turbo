@@ -83,14 +83,14 @@ forward_hours = 30
 		t.Log("\n" + plain)
 		frames := strings.Split(text[:strings.LastIndex(text, "\x1b[?1049l")], "\x1b[H")
 		for _, f := range frames {
-			if strings.Contains(f, " out") {
+			if strings.Contains(f, "1 dating 1") {
 				t.Log("\n" + regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`).ReplaceAllString(f, ""))
 				break
 			}
 		}
 	}
-	for _, want := range []string{"✓ Direct search", "10/10 files", "Find headers  a.b.test", "Load posts", "Find date", "post found",
-		"■■■■■■■■■■", "Done in", "Searching Direct search ..."} {
+	for _, want := range []string{"√ Direct search", "10/10 files", "a.b.test   √ NZB ready", "date probes", "♦", "post found",
+		"1 dating 0", "Done in", "Searching Direct search ..."} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("no %q in the final board:\n%s", want, plain)
 		}

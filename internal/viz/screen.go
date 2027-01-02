@@ -107,6 +107,7 @@ func (s *Screen) draw() {
 		return
 	}
 	w, h := size()
+	s.Board.Do(func(b *Board) { b.Frame++ })
 	s.write(s.frame(w, h))
 }
 

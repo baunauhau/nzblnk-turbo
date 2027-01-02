@@ -112,8 +112,8 @@ func (l *Live) stats(stop chan struct{}) {
 			}
 			// the rate: how fast the read part of the scan grows (its spans never overlap)
 			sc, read, now := b.Scan, int64(0), time.Now()
-			if sc != nil {
-				for _, s := range sc.Read {
+			for _, c := range b.Scans {
+				for _, s := range c.Read {
 					read += s.To - s.From + 1
 				}
 			}
@@ -266,7 +266,7 @@ func (l *Live) SourceStart(name string) {
 		}
 		s.State, s.Result = Running, ""
 		l.since[s] = time.Now()
-		b.Owner, b.Dates, b.Scan, b.Post, b.Load = s, nil, nil, nil, nil
+		b.Owner, b.Dates, b.Scans, b.Scan, b.Post, b.Load = s, nil, nil, nil, nil, nil
 		b.Conns, b.MaxConns, b.Articles = 0, 0, 0
 		l.used, l.dates = nil, map[string]*liveDates{}
 	})
@@ -313,7 +313,7 @@ var _ search.Watcher = (*Live)(nil)
 
 func (l *Live) DatesStart(group string, first, last int, targets []time.Time, cached []search.DatePoint) {
 	l.Board.Do(func(b *Board) {
-		ld := &liveDates{d: &Dates{Group: group, Target: targetText(targets)}, first: first, last: last,
+		ld := &liveDates{d: &Dates{Group: group, Target: targetText(targets), First: int64(first), Last: int64(last)}, first: first, last: last,
 			targets: targets, pts: map[int]*livePoint{}}
 		for _, p := range cached {
 			if p.Article > first && p.Article < last && !p.Date.IsZero() {
@@ -350,6 +350,7 @@ func (l *Live) DateProbe(group string, n int) {
 			ld.pts[n] = p
 		}
 		p.out++
+		ld.d.Sent++
 		ld.update()
 	})
 }
@@ -383,7 +384,7 @@ func (l *Live) DatesDone(group string, res []search.Bracket, err error) {
 		}
 		ld.update()
 		d := ld.d
-		d.Done = true
+		d.Done, d.DoneAt = true, time.Now()
 		switch {
 		case err != nil:
 			d.Result = "failed"
@@ -391,6 +392,11 @@ func (l *Live) DatesDone(group string, res []search.Bracket, err error) {
 			d.Result = fmt.Sprintf("window %s articles", short(float64(res[1].High.Article-res[0].Low.Article+1)))
 		case len(res) == 1:
 			d.Result = "article " + group64(res[0].Low.Article)
+		}
+		// the article the dial ends on: that of the post's date (the centre, see update)
+		if len(res) > 0 {
+			r := res[min(2, len(res)-1)]
+			d.Article = int64((r.Low.Article + r.High.Article) / 2)
 		}
 	})
 }
@@ -464,6 +470,18 @@ func (ld *liveDates) update() {
 	if len(ld.targets) == 0 {
 		return
 	}
+	// the dial: the bracket around the post's date (the third target, the centre; a day
+	// link has a fourth, its second start)
+	want := ld.targets[min(2, len(ld.targets)-1)]
+	d.Want = want
+	wlo, whi := bracket(want)
+	d.LoArt, d.HiArt, d.LoAt, d.HiAt = 0, 0, time.Time{}, time.Time{}
+	if wlo >= 0 {
+		d.LoArt, d.LoAt = int64(known[wlo].n), known[wlo].t
+	}
+	if whi >= 0 {
+		d.HiArt, d.HiAt = int64(known[whi].n), known[whi].t
+	}
 	tLo, tHi := ld.targets[0], ld.targets[0]
 	if len(ld.targets) > 1 {
 		tHi = ld.targets[1]
@@ -482,8 +500,10 @@ func (ld *liveDates) update() {
 }
 
 func (l *Live) scanOf(group string) *Scan {
-	if sc := l.Board.Scan; sc != nil && sc.Group == group {
-		return sc
+	for _, sc := range l.Board.Scans {
+		if sc.Group == group {
+			return sc
+		}
 	}
 	return nil
 }
@@ -494,6 +514,15 @@ func (l *Live) ScanStart(group string, first, last, center int, skip [2]int) {
 		if skip[1] > 0 {
 			sc.Read = []Span{{int64(skip[0]), int64(skip[1])}}
 			sc.Note = "the middle was read before"
+		}
+		replaced := false
+		for i, o := range b.Scans {
+			if o.Group == group {
+				b.Scans[i], replaced = sc, true
+			}
+		}
+		if !replaced {
+			b.Scans = append(b.Scans, sc)
 		}
 		b.Scan, b.Load = sc, nil
 	})
@@ -508,6 +537,7 @@ func (l *Live) ScanSample(group string, first, last, hit int) {
 			sc.Samples = append(sc.Samples, Span{int64(first), int64(last)})
 			if hit > 0 {
 				sc.Hits = addSpan(sc.Hits, Span{int64(hit), int64(hit)}, sc.gap())
+				sc.HitN++
 			}
 		}
 	})
@@ -525,6 +555,7 @@ func (l *Live) ScanHit(group string, n int) {
 	l.Board.Do(func(*Board) {
 		if sc := l.scanOf(group); sc != nil {
 			sc.Hits = addSpan(sc.Hits, Span{int64(n), int64(n)}, sc.gap())
+			sc.HitN++
 		}
 	})
 }
@@ -552,7 +583,7 @@ func (l *Live) ScanPost(group string, files []match.FileProgress, total int) {
 		if len(files) == total {
 			p.Of = of
 		}
-		b.Post = p
+		b.Post, l.scanOf(group).Post = p, p
 	})
 }
 
@@ -567,7 +598,7 @@ func (l *Live) ScanNote(group, note string) {
 func (l *Live) ScanDone(group string, err error) {
 	l.Board.Do(func(*Board) {
 		if sc := l.scanOf(group); sc != nil {
-			sc.Note = ""
+			sc.Note, sc.Done = "", true
 			if err != nil {
 				sc.Note = "stopped: " + err.Error()
 			}
@@ -596,14 +627,16 @@ func addSpan(list []Span, s Span, gap int64) []Span {
 
 func (l *Live) LoadQueued(group string, first, last int) {
 	l.Board.Do(func(b *Board) {
-		if l.scanOf(group) == nil {
+		sc := l.scanOf(group)
+		if sc == nil {
 			return
 		}
-		ld := b.Load
-		if ld == nil || ld.Group != group {
+		ld := sc.Load
+		if ld == nil {
 			ld = &Load{Group: group, First: int64(first), Last: int64(last)}
-			b.Load = ld
+			sc.Load = ld
 		}
+		b.Load = ld
 		ld.First, ld.Last = min(ld.First, int64(first)), max(ld.Last, int64(last))
 		ld.Ranges = append(ld.Ranges, Span{int64(first), int64(last)})
 	})
@@ -611,8 +644,8 @@ func (l *Live) LoadQueued(group string, first, last int) {
 
 func (l *Live) LoadRead(group string, first, last int) {
 	l.Board.Do(func(b *Board) {
-		if ld := b.Load; ld != nil && ld.Group == group {
-			ld.Read = addSpan(ld.Read, Span{int64(first), int64(last)}, 1)
+		if sc := l.scanOf(group); sc != nil && sc.Load != nil {
+			sc.Load.Read = addSpan(sc.Load.Read, Span{int64(first), int64(last)}, 1)
 		}
 	})
 }
