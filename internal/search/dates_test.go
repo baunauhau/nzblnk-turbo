@@ -300,3 +300,26 @@ func TestDatesWrongSingleDates(t *testing.T) {
 		checkBracket(t, b, o)
 	}
 }
+
+// TestDatesExact: the post's own time narrows to ExactTolerance, the window's ends only to
+// Tolerance.
+func TestDatesExact(t *testing.T) {
+	p, g := datePool(t, testkit.Faults{})
+	exact := postedAt(1_300_000).Add(1500 * time.Millisecond)
+	o := DateOptions{Group: g.Name, First: g.First, Last: g.Last, Workers: 16, MinSpan: 2, Tolerance: 15 * time.Minute,
+		Exact: exact, ExactTolerance: 30 * time.Second}
+	res, err := Dates(context.Background(), p, o, []time.Time{postedAt(1_100_000), postedAt(1_500_000), exact})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, b := range res {
+		span := b.High.Date.Sub(b.Low.Date)
+		want := o.Tolerance
+		if i == 2 {
+			want = o.ExactTolerance
+		}
+		if span > want || b.Low.Date.After(b.Target) || b.High.Date.Before(b.Target) {
+			t.Errorf("target %d: %d..%d spans %s, want at most %s around %s", i, b.Low.Article, b.High.Article, span, want, b.Target)
+		}
+	}
+}

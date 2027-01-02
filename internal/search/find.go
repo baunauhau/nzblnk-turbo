@@ -67,11 +67,14 @@ type FindRequest struct {
 	// EnoughMissing: with StopWhenComplete, a post PAR2 can repair (nzb.Repairable with
 	// this limit in percent) ends the search too (0 = only a complete one)
 	EnoughMissing float64
-	Probing       bool        // battleship probing in large windows
-	ExactCenter   bool        // Center is the exact time of the post (not a guess)
-	AfterCenter   bool        // the post begins at Center or after it (Request.AfterCenter)
-	Dates         DateCache   // optional
-	Index         HeaderIndex // optional
+	Probing       bool // battleship probing in large windows
+	ExactCenter   bool // Center is the exact time of the post (not a guess)
+	// ExactTolerance: with ExactCenter, the date lookup narrows Center to this (0 = 30 s,
+	// as monkey-turbo; before 2027-01-02 it was the window ends' 15 min)
+	ExactTolerance time.Duration
+	AfterCenter    bool        // the post begins at Center or after it (Request.AfterCenter)
+	Dates          DateCache   // optional
+	Index          HeaderIndex // optional
 	// IndexWindow: articles searched on each side of a position from the header index
 	// (default 3,000,000).
 	IndexWindow int
@@ -175,7 +178,9 @@ const (
 	// the window edges need no more precision: another lookup round (1-5 s on old
 	// articles) costs more than reading up to 50,000 articles more (about 0.3 s)
 	dateTolerance = 15 * time.Minute
-	dateMinSpan   = 50_000
+	// exactTolerance: the start of the scan for an exact link time (FindRequest.ExactTolerance)
+	exactTolerance = 30 * time.Second
+	dateMinSpan    = 50_000
 	// indexCheck: articles read on each side of a remembered position to confirm it
 	indexCheck      = 25_000
 	indexCheckChunk = 5_000
@@ -756,6 +761,12 @@ func planGroup(ctx context.Context, p *pool.Pool, req FindRequest, group string,
 		MinSpan: req.DateMinSpan, Cache: req.Dates, Cap: req.dateCap, Late: req.dateLate, Watch: req.Watch}
 	if req.dateWindow != nil {
 		o.Window = func(mn, mx int) { req.dateWindow(group, mn, mx) }
+	}
+	if req.ExactCenter && center.Equal(req.Center) {
+		o.Exact, o.ExactTolerance = center, req.ExactTolerance
+		if o.ExactTolerance <= 0 {
+			o.ExactTolerance = exactTolerance
+		}
 	}
 	var st DateStats
 	o.Stats = &st

@@ -72,10 +72,15 @@ type DateOptions struct {
 	First, Last int           // the group's article range
 	Workers     int           // probes at the same time
 	Tolerance   time.Duration // default 5 min
-	MinSpan     int           // default 5,000 articles (one scan chunk)
-	Cache       DateCache     // optional
-	Stall       time.Duration // default 20 s
-	Stats       *DateStats    // optional: filled in before Dates returns
+	// Exact (zero = none): a target that is the post's own time (an exact link time): its
+	// bracket narrows to ExactTolerance instead, the start of the scan is then on the post
+	// even in a busy group; the other targets (the window's ends) keep Tolerance
+	Exact          time.Time
+	ExactTolerance time.Duration
+	MinSpan        int           // default 5,000 articles (one scan chunk)
+	Cache          DateCache     // optional
+	Stall          time.Duration // default 20 s
+	Stats          *DateStats    // optional: filled in before Dates returns
 	// Window, if set, gets bounds of the span from the first target to the second as they
 	// narrow: at least min and at most max articles (from the brackets so far; a check of
 	// a single date may still move them a little).
@@ -495,7 +500,11 @@ func (d *dateSearch) bracket(t time.Time) (int, int) {
 func (d *dateSearch) narrow(t time.Time, lo, hi int) bool {
 	dlo, okLo := d.known[lo]
 	dhi, okHi := d.known[hi]
-	return hi-lo <= d.o.MinSpan || (okLo && okHi && dhi.Sub(dlo) <= d.o.Tolerance) ||
+	tol := d.o.Tolerance
+	if d.o.ExactTolerance > 0 && !d.o.Exact.IsZero() && t.Equal(d.o.Exact) {
+		tol = d.o.ExactTolerance
+	}
+	return hi-lo <= d.o.MinSpan || (okLo && okHi && dhi.Sub(dlo) <= tol) ||
 		(lo == d.first && okLo && !dlo.Before(t)) || (hi == d.last && okHi && dhi.Before(t))
 }
 
