@@ -174,24 +174,28 @@ func Dates(ctx context.Context, p *pool.Pool, o DateOptions, targets []time.Time
 }
 
 type dateSearch struct {
-	o                DateOptions
-	targets          []time.Time
-	first, last      int
-	known            map[int]time.Time // article -> date (probed, or cached until checked)
-	checked          map[int]bool      // dated from a 5-article median
-	probed           map[int]bool      // dated by a probe of this search (not only cached)
-	noDate           map[int]bool      // probed, no date
-	fails            map[int]int       // failed probes per article
-	flight           map[int]flying    // probe id -> probe in flight
-	nextID           int
-	endKey           int // the newest end's probe
-	lastMin, lastMax int
-	fromCache        []bool
-	stats            DateStats
-	lastErr          error
-	results          chan dateResult
-	finished         chan struct{}
-	fetch            FetchFunc
+	o           DateOptions
+	targets     []time.Time
+	first, last int
+	known       map[int]time.Time // article -> date (probed, or cached until checked)
+	checked     map[int]bool      // dated from a 5-article median
+	probed      map[int]bool      // dated by a probe of this search (not only cached)
+	noDate      map[int]bool      // probed, no date
+	fails       map[int]int       // failed probes per article
+	flight      map[int]flying    // probe id -> probe in flight
+	nextID      int
+	endKey      int // the newest end's probe
+	// startAt: the group's first articles have no date (expired): the next article inward
+	// to probe, at doubling distances, until one with a date marks the real start (else a
+	// repost with old dates further in would pass for the start; luni's issue #3); 0 = none
+	startAt, startStep int
+	lastMin, lastMax   int
+	fromCache          []bool
+	stats              DateStats
+	lastErr            error
+	results            chan dateResult
+	finished           chan struct{}
+	fetch              FetchFunc
 	// the known and dateless articles sorted, with the latest date up to each known one
 	// (rebuilt when they change, not for every target and probe: with thousands of
 	// cached points that took the CPU, while the connections waited)
@@ -404,6 +408,7 @@ func median(ds []time.Time) time.Time {
 
 func (d *dateSearch) apply(r dateResult) {
 	delete(d.flight, r.id)
+	defer d.startState(r.n)
 	if w := d.o.Watch; w != nil {
 		var t time.Time
 		if r.err == nil && len(r.dates) > 0 {
@@ -439,8 +444,34 @@ func (d *dateSearch) apply(r dateResult) {
 	d.known[r.n] = median(r.dates)
 	d.stale = true
 	d.probed[r.n] = true
+
 	if check {
 		d.checked[r.n] = true
+	}
+}
+
+// startState follows the search for the real start after an answer for article n: the
+// first article (or the last one inward) without a date moves it further in, one with a
+// date (or one that cannot be probed but has a cached date) ends it.
+func (d *dateSearch) startState(n int) {
+	switch {
+	case n != d.first && n != d.startAt:
+	case n == d.first && d.startStep > 0: // (a late copy of the first probe)
+	case d.noDate[n]:
+		d.inward()
+	case d.probed[n] || d.checked[n]:
+		d.startAt = 0 // the real start
+	}
+}
+
+// inward moves the probe of the group's start further in: 5, 10, 20, ... articles past the
+// first, up to half the group.
+func (d *dateSearch) inward() {
+	d.startStep = max(probeWindow, 2*d.startStep)
+	if n := d.first + d.startStep; n < d.first+(d.last-d.first)/2 {
+		d.startAt = n
+	} else {
+		d.startAt = 0
 	}
 }
 
@@ -500,6 +531,9 @@ func (d *dateSearch) allDone() bool {
 		if f.check && (f.n == d.first || f.n == d.endKey) && !d.probed[f.n] && !d.noDate[f.n] {
 			return false
 		}
+	}
+	if d.startAt > 0 { // and for the real start
+		return false
 	}
 	for _, t := range d.targets {
 		if !d.done(t) {
@@ -599,8 +633,13 @@ func (d *dateSearch) fill(ctx context.Context) {
 		if freshN >= w {
 			return
 		}
-		// 0. a second copy of a slow probe of a group end
+		// 0. the real start, when the first articles have no date (one probe at a time, a
+		// second copy of a slow one); a second copy of a slow probe of a group end
 		started := false
+		if n := d.startAt; n > 0 && !d.probed[n] && !d.noDate[n] && d.copies(n, true) < maxCopies {
+			d.launch(ctx, n, n, min(d.last, n+probeWindow-1), true)
+			continue
+		}
 		for _, n := range []int{d.first, d.endKey} {
 			if !d.probed[n] && !d.noDate[n] && d.copies(n, true) > 0 && d.copies(n, true) < maxCopies {
 				d.launch(ctx, n, n, min(d.last, n+probeWindow-1), true)
