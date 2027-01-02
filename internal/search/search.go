@@ -193,6 +193,12 @@ func Search(ctx context.Context, p *pool.Pool, req Request) (res Result, err err
 		o.Probes, o.ProbeCoarse = ProbeGrid(center, req.First, req.Last, req.ProbeSpacing, 5_000, 40_000)
 		if req.ExactCenter {
 			o.ProbeCoarse = 0
+		} else {
+			// a guessed time: after the coarse grid half the connections go on probing (a
+			// fifth before 2027-01-02: a narrow post between the coarse probes was found by
+			// the finer grid only after the others had read far; monkey-turbo 2cfd29e). With
+			// an exact time the others read at the start point: the default fifth
+			o.KeepProbing = max(4, req.Workers/2)
 		}
 		o.Probe = m.Match
 	}
