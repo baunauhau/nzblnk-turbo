@@ -429,7 +429,7 @@ func Main(ctx context.Context, env Env, args []string) int {
 	}
 	a := &App{Target: buildTarget(cfg), UI: u, Log: log, Version: env.Version, DryRun: dryRun,
 		DateTimeout: time.Duration(cfg.General.DateSeconds) * time.Second, WidenTimeout: 10 * time.Second,
-		Limits: Limits{MaxMissingFiles: cfg.Check.MaxMissingFiles, MaxMissingSegmentsPercent: cfg.Check.MaxMissingSegmentsPercent},
+		Limits: Limits{MaxMissingFiles: cfg.Check.MaxMissingFiles, MaxMissingSegmentsPercent: cfg.Check.MaxMissingSegmentsPercent, EnoughMissingPercent: enoughMissing(cfg.Check)},
 		Merge:  cfg.Check.Merge}
 	if live != nil {
 		a.Board = live
@@ -490,7 +490,7 @@ func Main(ctx context.Context, env Env, args []string) int {
 			defer p.Close()
 			servers = append(servers, server{d, p})
 			de := &engines.Direct{Label: strings.TrimPrefix(s, config.ServerPrefix), Pool: p, Workers: conns,
-				Hours: d.Hours, Forward: d.ForwardHours, NoDate: 72}
+				Hours: d.Hours, Forward: d.ForwardHours, NoDate: 72, EnoughMissing: enoughMissing(cfg.Check)}
 			if s == "directsearch" {
 				de.Label = ""
 			}
@@ -1455,4 +1455,13 @@ func abs(x int) int {
 		return -x
 	}
 	return x
+}
+
+// enoughMissing: the limit of a repairable post, never above what still counts as
+// acceptable (max_missing_segments_percent); 0 = off.
+func enoughMissing(c config.Check) float64 {
+	if c.EnoughMissingPercent <= 0 {
+		return 0
+	}
+	return min(c.EnoughMissingPercent, c.MaxMissingSegmentsPercent+1e-9)
 }

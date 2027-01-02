@@ -28,7 +28,7 @@ func TestLoad(t *testing.T) {
 		c.DirectSearch.Connections != 40 || !reflect.DeepEqual(c.Sources, []string{"binsearch", "directsearch"}) {
 		t.Fatalf("%+v", c)
 	}
-	if c.DirectSearch.Hours != 30 || c.DirectSearch.ForwardHours != 12 || c.Check.MaxMissingFiles != 1 { // defaults kept
+	if c.DirectSearch.Hours != 30 || c.DirectSearch.ForwardHours != 12 || c.Check.MaxMissingFiles != 1 || c.Check.EnoughMissingPercent != 0.5 { // defaults kept
 		t.Fatalf("%+v", c)
 	}
 }
@@ -65,6 +65,7 @@ func TestLoadErrors(t *testing.T) {
 func TestWriteRoundTrip(t *testing.T) {
 	c := Default()
 	c.General.Target, c.SABnzbd.APIKey, c.Check.MaxMissingSegmentsPercent = "sabnzbd", `a"b\c`, 0.5
+	c.Check.EnoughMissingPercent = 0 // (switched off, and kept so)
 	c.Folder.Path = `C:\Users\x\nzb`
 	c.Sources = []string{"directsearch", "nzbindex"}
 	c.DirectSearch.Host, c.DirectSearch.Password = "news.example.com", "pw with # and ;"

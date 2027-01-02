@@ -886,6 +886,7 @@ Standardwert. Texte in Anführungszeichen, Zahlen und `true`/`false` ohne.
 |---|---|---|
 | `max_missing_segments_percent` | `1` | so viel Prozent der Segmente dürfen fehlen |
 | `max_missing_files` | `1` | so viele Dateien dürfen fehlen |
+| `enough_missing_segments_percent` | `0.5` | hat ein Post alle Dateien, fehlen ihm weniger Prozent der Segmente und reparieren seine PAR2-Dateien sie, endet die Suche sofort, statt die übrigen Gruppen nach den letzten Segmenten zu lesen (`0` = weitersuchen) |
 | `merge` | `true` | Teile eines Posts aus mehreren Quellen zusammensetzen |
 
 **`[sources]`**

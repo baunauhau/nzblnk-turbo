@@ -27,6 +27,8 @@ type Direct struct {
 	Index                  search.HeaderIndex // optional
 	Now                    func() time.Time   // for tests
 	DateMinSpan            int                // for tests: see search.FindRequest
+	// EnoughMissing: search.FindRequest.EnoughMissing (0 = search on for a complete post)
+	EnoughMissing float64
 	// Turn (optional) waits for the direct searches of other programs on the same server;
 	// release ends this one's turn
 	Turn func(ctx context.Context, progress func(string)) (release func(), err error)
@@ -71,7 +73,7 @@ func (d *Direct) Search(ctx context.Context, q Query) (*nzbparser.Nzb, error) {
 		q.note(narrowed(q, from, to, d.Hours, d.Forward, d.NoDate, now))
 	}
 	freq := search.FindRequest{Header: q.Header, Groups: q.Groups,
-		From: from, To: to, Center: center, Workers: d.Workers, StopWhenComplete: true, Probing: true, ExactCenter: q.Exact && q.PostFrom.IsZero() || q.seenExact(), AfterCenter: q.seenExact(),
+		From: from, To: to, Center: center, Workers: d.Workers, StopWhenComplete: true, EnoughMissing: d.EnoughMissing, Probing: true, ExactCenter: q.Exact && q.PostFrom.IsZero() || q.seenExact(), AfterCenter: q.seenExact(),
 		Dates: d.Dates, Index: d.Index, Log: q.Progress, Warn: q.Warn, Note: q.Note, Detail: q.Detail, DateMinSpan: d.DateMinSpan}
 	if !q.Exact && q.PostFrom.IsZero() && !q.Date.IsZero() {
 		freq.Also = q.Date.Add(DayAlso) // a day only: the morning too

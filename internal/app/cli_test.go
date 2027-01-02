@@ -1059,3 +1059,13 @@ func TestIndexHandsOver(t *testing.T) {
 		t.Fatalf("%q", b)
 	}
 }
+
+func TestEnoughMissing(t *testing.T) {
+	for _, c := range []struct {
+		enough, max, want float64
+	}{{0.5, 1, 0.5}, {0, 1, 0}, {0.5, 0.2, 0.2 + 1e-9}} {
+		if got := enoughMissing(config.Check{EnoughMissingPercent: c.enough, MaxMissingSegmentsPercent: c.max}); got != c.want {
+			t.Errorf("%+v: %v", c, got)
+		}
+	}
+}

@@ -512,3 +512,56 @@ func TestRunStats(t *testing.T) {
 		t.Fatalf("%v %+v", err, sink.got[1])
 	}
 }
+
+// parPost: a post of 2 files: a.rar of 1,000 segments (missing of them left out) and a PAR2
+// volume of par segments.
+func parPost(missing, par int) *nzbparser.Nzb {
+	var b strings.Builder
+	b.WriteString(`<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb">`)
+	for f, c := range []struct {
+		name      string
+		segs, got int
+	}{{"a.rar", 1000, 1000 - missing}, {"a.vol00+20.par2", par, par}} {
+		fmt.Fprintf(&b, `<file poster="p" date="1700000000" subject="Post [%d/2] - &quot;%s&quot; yEnc (1/%d)"><groups><group>a.b.t</group></groups><segments>`, f+1, c.name, c.segs)
+		for s := 1; s <= c.got; s++ {
+			fmt.Fprintf(&b, `<segment bytes="10" number="%d">%d-%d@x</segment>`, s, f, s)
+		}
+		b.WriteString(`</segments></file>`)
+	}
+	b.WriteString(`</nzb>`)
+	n, err := nzbparser.ParseString(b.String())
+	if err != nil {
+		panic(err)
+	}
+	return n
+}
+
+// TestRunRepairable: a post PAR2 repairs ends the search like a complete one (the next
+// engine is not asked, no "incomplete" warning, an info line says why); with the limit 0
+// the search goes on.
+func TestRunRepairable(t *testing.T) {
+	l, _ := link.Parse("nzblnk:?h=Post&t=T&g=a.b.t&d=01.12.2026")
+	a1, a2 := &fakeEngine{name: "A", n: parPost(3, 20)}, &fakeEngine{name: "B", err: engines.ErrNotFound}
+	a, tg, u := newApp(a1, a2)
+	a.Limits.EnoughMissingPercent = 0.5
+	res, err := a.Run(context.Background(), l)
+	lines := strings.Join(u.lines, "\n")
+	if err != nil || !res.Check.Repairable || res.Check.Missing != 3 || res.Check.Recovery != 20 || a2.calls != 0 || tg.got == nil {
+		t.Fatalf("%v %+v %d\n%s", err, res.Check, a2.calls, lines)
+	}
+	if !strings.Contains(lines, "INFO Only 3 of 1020 segments missing") || strings.Contains(lines, "probably incomplete") {
+		t.Fatalf("%s", lines)
+	}
+	// too little PAR2 data, or switched off: the next engine is asked
+	for _, c := range []struct {
+		par    int
+		enough float64
+	}{{6, 0.5}, {20, 0}} {
+		a1, a2 = &fakeEngine{name: "A", n: parPost(3, c.par)}, &fakeEngine{name: "B", err: engines.ErrNotFound}
+		a, _, u = newApp(a1, a2)
+		a.Limits.EnoughMissingPercent = c.enough
+		if res, _ := a.Run(context.Background(), l); res.Check.Repairable || a2.calls != 1 {
+			t.Fatalf("%+v: %+v %d %v", c, res.Check, a2.calls, u.lines)
+		}
+	}
+}

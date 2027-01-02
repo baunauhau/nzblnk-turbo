@@ -64,11 +64,14 @@ type FindRequest struct {
 	Also             time.Time
 	Workers          int
 	StopWhenComplete bool
-	Probing          bool        // battleship probing in large windows
-	ExactCenter      bool        // Center is the exact time of the post (not a guess)
-	AfterCenter      bool        // the post begins at Center or after it (Request.AfterCenter)
-	Dates            DateCache   // optional
-	Index            HeaderIndex // optional
+	// EnoughMissing: with StopWhenComplete, a post PAR2 can repair (nzb.Repairable with
+	// this limit in percent) ends the search too (0 = only a complete one)
+	EnoughMissing float64
+	Probing       bool        // battleship probing in large windows
+	ExactCenter   bool        // Center is the exact time of the post (not a guess)
+	AfterCenter   bool        // the post begins at Center or after it (Request.AfterCenter)
+	Dates         DateCache   // optional
+	Index         HeaderIndex // optional
 	// IndexWindow: articles searched on each side of a position from the header index
 	// (default 3,000,000).
 	IndexWindow int
@@ -138,6 +141,9 @@ type FindResult struct {
 	Groups   []GroupResult
 	NZBs     []*nzbparser.Nzb // every post found, in the order found
 	Complete bool             // one of them is complete
+	// Repairable: none is complete, but one is all but complete and its PAR2 volumes
+	// repair it (FindRequest.EnoughMissing): the search ended there
+	Repairable bool
 }
 
 // Read is what a search read in one group: all of First..Last, and the hits there.
@@ -417,6 +423,24 @@ func Find(ctx context.Context, p *pool.Pool, req FindRequest) (FindResult, error
 				logf("Complete post found in %s: skipping the remaining groups", plan.Group)
 			}
 			return gr, true
+		}
+		if !complete && req.StopWhenComplete && req.EnoughMissing > 0 && (!gr.Result.Uncounted || gr.Result.Par2Listed) {
+			for _, nz := range gr.Result.NZBs {
+				if ok, miss, rec := nzb.Repairable(nz, req.EnoughMissing); ok {
+					msg := fmt.Sprintf("%s: only %d of %d segments missing and PAR2 volumes of %d segments repair them: not searching the remaining groups for them",
+						plan.Group, miss, nz.TotalSegments, rec)
+					if last {
+						msg = fmt.Sprintf("%s: only %d of %d segments missing and PAR2 volumes of %d segments repair them", plan.Group, miss, nz.TotalSegments, rec)
+					}
+					if req.Note != nil {
+						req.Note(msg)
+					} else {
+						logf("%s", msg)
+					}
+					out.Repairable = true
+					return gr, true
+				}
+			}
 		}
 		if !complete && postSpan == nil {
 			postSpan = dateSpan(gr.Result.NZBs)

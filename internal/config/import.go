@@ -94,6 +94,11 @@ func Import(path string) (c Config, notes []string, err error) {
 		}
 	}
 	r.int("nzbcheck", "max_missing_files", &c.Check.MaxMissingFiles)
+	if v, ok := in["nzbcheck"]["enough_missing_segments_percent"]; ok {
+		if p, err := strconv.ParseFloat(v, 64); err == nil && p >= 0 {
+			c.Check.EnoughMissingPercent = p
+		}
+	}
 
 	// [SEARCHENGINES]: 0 = off, 1-9 = order
 	type eng struct {

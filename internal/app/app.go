@@ -47,6 +47,9 @@ type Board interface {
 type Limits struct {
 	MaxMissingFiles           int
 	MaxMissingSegmentsPercent float64
+	// EnoughMissingPercent: a post PAR2 can repair (nzb.Repairable with this limit) ends
+	// the search like a complete one (0 = search on)
+	EnoughMissingPercent float64
 }
 
 // App runs requests.
@@ -94,6 +97,10 @@ type Check struct {
 	Segments, TotalSegments int
 	MissingSegmentsPercent  float64
 	Acceptable, Complete    bool
+	// Repairable: not complete, but every file there and PAR2 volumes repair the missing
+	// segments (Limits.EnoughMissingPercent); Missing, Recovery: their segments
+	Repairable        bool
+	Missing, Recovery int
 }
 
 // ErrNothingFound: no source had an NZB; ErrIncomplete: only NZBs beyond the limits.
@@ -111,6 +118,9 @@ func (l Limits) Evaluate(n *nzbparser.Nzb) Check {
 	}
 	c.Complete = c.Files == c.TotalFiles && c.Segments == c.TotalSegments
 	c.Acceptable = c.TotalFiles-c.Files <= l.MaxMissingFiles && c.MissingSegmentsPercent <= l.MaxMissingSegmentsPercent
+	if !c.Complete && c.Acceptable && l.EnoughMissingPercent > 0 {
+		c.Repairable, c.Missing, c.Recovery = nzb.Repairable(n, l.EnoughMissingPercent)
+	}
 	return c
 }
 
@@ -424,6 +434,12 @@ func (a *App) run(ctx context.Context, l link.Link, rec *stats.Record) (Result, 
 		if a.Merge && prev != nil && !best.Check.Complete {
 			a.merge(prev, &Result{Engine: e.Name(), NZB: n, Check: c}, &best)
 		}
+		if best.Check.Repairable && !best.Check.Complete {
+			a.UI.Info("Only %d of %d segments missing and the post's PAR2 volumes (%d segments) repair them: not searching on (enough_missing_segments_percent = 0 searches on)",
+				best.Check.Missing, best.Check.TotalSegments, best.Check.Recovery)
+			log.Info("repairable", "engine", best.Engine, "missing", best.Check.Missing, "segments", best.Check.TotalSegments, "recovery", best.Check.Recovery)
+			return true, false
+		}
 		return best.Check.Complete, windowed && !best.Check.Complete
 	}
 	// run tries the engines in order until one has a complete post; it returns those whose
@@ -481,7 +497,7 @@ func (a *App) run(ctx context.Context, l link.Link, rec *stats.Record) (Result, 
 	if !best.Check.Acceptable {
 		return *best, fmt.Errorf("%w: best from %s with %d/%d files", ErrIncomplete, best.Engine, best.Check.Files, best.Check.TotalFiles)
 	}
-	if !best.Check.Complete {
+	if !best.Check.Complete && !best.Check.Repairable {
 		a.UI.Warn("The NZB is probably incomplete")
 	}
 	n := best.NZB

@@ -869,6 +869,7 @@ numbers and `true`/`false` without.
 |---|---|---|
 | `max_missing_segments_percent` | `1` | this many percent of the segments may be missing |
 | `max_missing_files` | `1` | this many files may be missing |
+| `enough_missing_segments_percent` | `0.5` | a post with every file, fewer percent of its segments missing and PAR2 volumes that repair them ends the search at once instead of reading the other groups for the last few segments (`0` = search on) |
 | `merge` | `true` | put the parts of a post from several sources together |
 
 **`[sources]`**

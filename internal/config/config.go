@@ -126,6 +126,10 @@ func (c Config) CategoryFor(title string) Category {
 type Check struct {
 	MaxMissingSegmentsPercent float64
 	MaxMissingFiles           int
+	// EnoughMissingPercent: a post with every file, fewer than this many percent of its
+	// segments missing and PAR2 volumes that repair them ends the search at once instead
+	// of reading the other groups for the last few segments (0 = search on)
+	EnoughMissingPercent float64
 	// Merge: put the parts of a post that several sources found together into one NZB
 	Merge bool
 }
@@ -173,6 +177,9 @@ type DirectSearch struct {
 	DatesAs string
 }
 
+// DefaultEnoughMissing: see Check.EnoughMissingPercent.
+const DefaultEnoughMissing = 0.5
+
 // Sources known to this version; further servers are directsearch.<name>.
 var Sources = []string{"nzbindex", "binsearch", "nzbking", "easynews", "directsearch"}
 
@@ -213,7 +220,7 @@ func Default() Config {
 		Folder:  Folder{Path: filepath.Join(home(), "Downloads", "nzb"), PasswordInName: true},
 		SABnzbd: SABnzbd{Host: "localhost", Port: 8080},
 		NZBGet:  NZBGet{Host: "localhost", Port: 6789},
-		Check:   Check{MaxMissingSegmentsPercent: 1, MaxMissingFiles: 1, Merge: true},
+		Check:   Check{MaxMissingSegmentsPercent: 1, MaxMissingFiles: 1, EnoughMissingPercent: DefaultEnoughMissing, Merge: true},
 		Sources: []string{"nzbindex", "binsearch", "directsearch"},
 		DirectSearch: DirectSearch{Source: "directsearch", Port: 563, SSL: true, Connections: 20, Hours: 30, ForwardHours: 12,
 			DateCache: true, HeaderIndex: true, Index: true, IndexCompress: true},
@@ -300,6 +307,13 @@ func Load(path string) (Config, error) {
 			r.err = fmt.Errorf("[check] max_missing_segments_percent: not a number: %q", v)
 		}
 		c.Check.MaxMissingSegmentsPercent = p
+	}
+	if v, ok := in["check"]["enough_missing_segments_percent"]; ok && v != "" {
+		p, err := strconv.ParseFloat(v, 64)
+		if err != nil && r.err == nil {
+			r.err = fmt.Errorf("[check] enough_missing_segments_percent: not a number: %q", v)
+		}
+		c.Check.EnoughMissingPercent = p
 	}
 	for sec, kv := range in {
 		if !ownSections[sec] && !strings.HasPrefix(sec, ServerPrefix) && sec != "" {
@@ -450,7 +464,7 @@ func (c Config) Validate() error {
 	if c.General.ChooseSeconds < 0 {
 		bad("[general] choose_category_seconds must not be negative")
 	}
-	if c.Check.MaxMissingSegmentsPercent < 0 || c.Check.MaxMissingFiles < 0 {
+	if c.Check.MaxMissingSegmentsPercent < 0 || c.Check.MaxMissingFiles < 0 || c.Check.EnoughMissingPercent < 0 {
 		bad("[check] limits must not be negative")
 	}
 	return errors.Join(errs...)
